@@ -26,7 +26,7 @@ The game uses macOS frameworks and needs no extra assets or libraries.
 
 ## Run it on Linux
 
-You’ll need the X11, OpenGL and ALSA development headers (`libx11-dev`, `libgl-dev`, `libasound2-dev` on Debian/Ubuntu) and `libcairo2` installed at runtime (loaded via `dlopen`).
+You’ll need Clang along with the X11, OpenGL and ALSA development headers (`clang`, `libx11-dev`, `libgl-dev`, `libasound2-dev` on Debian/Ubuntu) and `libcairo2` installed at runtime (loaded via `dlopen`).
 
 ```sh
 clang++ -std=c++17 -O2 gridlock.cpp -o gridlock \
@@ -54,4 +54,4 @@ Press **G** to grab your skateboard, **W** to push and **Space** to ollie. Land 
 | Tab | Show all controls |
 | Esc | Pause |
 
-Progress is saved in `~/Library/Application Support/GRIDLOCK 02/save.txt` on macOS, or `~/.local/share/GRIDLOCK 02/save.txt` (`$XDG_DATA_HOME/GRIDLOCK 02/save.txt`) on Linux.
+Progress is saved in `~/Library/Application Support/GRIDLOCK 02/save.txt` on macOS, or `$XDG_DATA_HOME/GRIDLOCK 02/save.txt` on Linux when `XDG_DATA_HOME` is an absolute path (otherwise `~/.local/share/GRIDLOCK 02/save.txt`).

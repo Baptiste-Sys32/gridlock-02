@@ -163,7 +163,7 @@ struct cairo_t;
 struct cairo_surface_t;
 struct cairo_text_extents_t { double x_bearing, y_bearing, width, height, x_advance, y_advance; };
 
-enum { CAIRO_FORMAT_ARGB32 = 0, CAIRO_FORMAT_A8 = 2 };
+enum { CAIRO_FORMAT_ARGB32 = 0, CAIRO_FORMAT_RGB24 = 1, CAIRO_FORMAT_A8 = 2 };
 enum { CAIRO_OPERATOR_CLEAR = 0, CAIRO_OPERATOR_OVER = 2 };
 enum { CAIRO_FONT_SLANT_NORMAL = 0, CAIRO_FONT_SLANT_ITALIC = 1, CAIRO_FONT_SLANT_OBLIQUE = 2 };
 enum { CAIRO_FONT_WEIGHT_NORMAL = 0, CAIRO_FONT_WEIGHT_BOLD = 1 };
@@ -309,9 +309,9 @@ static inline CGContextRef CGBitmapContextCreate(void *data, size_t width, size_
   ctx->gray = cs && cs->gray;
   ctx->userBuf = (uint8_t *)data;
   ctx->userStride = (int)bytesPerRow;
-  int fmt = ctx->gray ? CairoDyn::CAIRO_FORMAT_A8 : CairoDyn::CAIRO_FORMAT_ARGB32;
+  int fmt = ctx->gray ? CairoDyn::CAIRO_FORMAT_RGB24 : CairoDyn::CAIRO_FORMAT_ARGB32;
   ctx->cairoStride = c.format_stride_for_width(fmt, ctx->w);
-  if (data && ctx->cairoStride == ctx->userStride) {
+  if (data && !ctx->gray && ctx->cairoStride == ctx->userStride) {
     ctx->surf = c.image_surface_create_for_data((unsigned char *)data, fmt, ctx->w, ctx->h, ctx->cairoStride);
     ctx->copyBack = false;
   } else {
@@ -332,8 +332,16 @@ static inline void CGContextRelease(CGContextRef g) {
   if (g->copyBack && g->userBuf) {
     const unsigned char *src = c.image_surface_get_data(g->surf);
     int ss = c.image_surface_get_stride(g->surf);
-    int rowBytes = std::min(ss, g->userStride);
-    for (int y = 0; y < g->h; y++) memcpy(g->userBuf + (size_t)y * g->userStride, src + (size_t)y * ss, rowBytes);
+    if (g->gray) {
+      for (int y = 0; y < g->h; y++) {
+        const unsigned char *srow = src + (size_t)y * ss;
+        unsigned char *drow = g->userBuf + (size_t)y * g->userStride;
+        for (int x = 0; x < g->w; x++) drow[x] = srow[x * 4];  // blue byte = gray on little-endian RGB24
+      }
+    } else {
+      int rowBytes = std::min(ss, g->userStride);
+      for (int y = 0; y < g->h; y++) memcpy(g->userBuf + (size_t)y * g->userStride, src + (size_t)y * ss, rowBytes);
+    }
   }
   c.destroy(g->cr);
   c.surface_destroy(g->surf);
@@ -43926,8 +43934,26 @@ struct Audio : Mixer {
           out[i * 2] = (int16_t)(l * 32767.f);
           out[i * 2 + 1] = (int16_t)(r * 32767.f);
         }
-        snd_pcm_sframes_t written = snd_pcm_writei(unit, out, N);
-        if (written < 0) snd_pcm_recover(unit, (int)written, 1);
+        const int16_t *p = out;
+        snd_pcm_uframes_t left = N;
+        bool fatal = false;
+        while (left > 0 && audioRun.load(std::memory_order_relaxed)) {
+          snd_pcm_sframes_t written = snd_pcm_writei(unit, p, left);
+          if (written < 0) {
+            if (snd_pcm_recover(unit, (int)written, 1) < 0) {
+              fatal = true;
+              break;
+            }
+            continue;
+          }
+          if (written == 0) {
+            fatal = true;
+            break;
+          }
+          p += written * 2;
+          left -= (snd_pcm_uframes_t)written;
+        }
+        if (fatal) break;  // keep audioRun set so stop() still joins
       }
     });
   }
@@ -74524,7 +74550,11 @@ static Game game;
 
 // ---- what the window needs besides Cocoa, kept apart so that it can be tried without one ----
 // Everything that can be held down: key codes 0-127, then shift, control and the two mouse buttons.
+#ifdef __linux__
+enum { SRC_SHIFT = 128, SRC_RSHIFT, SRC_CTRL, SRC_RCTRL, SRC_LEFT, SRC_RIGHT, SRC_N };
+#else
 enum { SRC_SHIFT = 128, SRC_CTRL, SRC_LEFT, SRC_RIGHT, SRC_N };
+#endif
 #ifdef __linux__
 enum {
   LX_W = 0, LX_S, LX_A, LX_D, LX_UP, LX_DOWN, LX_LEFT, LX_RIGHT,
@@ -74544,7 +74574,7 @@ static int mapKey(int code) {
       {LX_Q, K_Q},         {LX_X, K_X},        {LX_V, K_V},        {LX_T, K_T},
       {LX_1, K_1},         {LX_2, K_2},        {LX_3, K_3},        {LX_4, K_4},
       {LX_5, K_5},         {LX_RETURN, K_OK},
-      {SRC_SHIFT, K_MANUAL}, {SRC_CTRL, K_FIRE}, {SRC_LEFT, K_FIRE}, {SRC_RIGHT, K_AIM}};
+      {SRC_SHIFT, K_MANUAL}, {SRC_RSHIFT, K_MANUAL}, {SRC_CTRL, K_FIRE}, {SRC_RCTRL, K_FIRE}, {SRC_LEFT, K_FIRE}, {SRC_RIGHT, K_AIM}};
   for (auto &q : k)
     if (q.first == code) return q.second;
   return -1;
@@ -74591,10 +74621,10 @@ static int keysymToCode(KeySym ks) {
     case XK_5: return LX_5;
     case XK_Return:
     case XK_KP_Enter: return LX_RETURN;
-    case XK_Shift_L:
-    case XK_Shift_R: return SRC_SHIFT;
-    case XK_Control_L:
-    case XK_Control_R: return SRC_CTRL;
+    case XK_Shift_L: return SRC_SHIFT;
+    case XK_Shift_R: return SRC_RSHIFT;
+    case XK_Control_L: return SRC_CTRL;
+    case XK_Control_R: return SRC_RCTRL;
     default: return -1;
   }
 }
@@ -75185,8 +75215,8 @@ struct Window {
   Held held;
   Pacer pace;
   bool quit = false, ready = false, fresh = true, grabbed = false, busy = false, menus = true;
-  bool isFocused = true, isFullscreen = false, warping = false;
-  int pw = 1280, ph = 720;
+  bool isFocused = true, isFullscreen = false, warping = false, skipUntilWarp = false, f11Held = false;
+  int pw = 1280, ph = 720, lastMx = 0, lastMy = 0, warpX = 0, warpY = 0;
   float scale = 1;
   double touched = 0;
 
@@ -75195,8 +75225,21 @@ struct Window {
     grabbed = on;
     if (on) {
       XGrabPointer(dpy, win, True, ButtonPressMask | ButtonReleaseMask | PointerMotionMask, GrabModeAsync, GrabModeAsync, win, blankCursor, CurrentTime);
-      XWarpPointer(dpy, None, win, 0, 0, 0, 0, pw / 2, ph / 2);
-      warping = true;
+      warpX = pw / 2;
+      warpY = ph / 2;
+      lastMx = warpX;
+      lastMy = warpY;
+      X11Window rr, cr;
+      int rx, ry, wx, wy;
+      unsigned int mask;
+      if (XQueryPointer(dpy, win, &rr, &cr, &rx, &ry, &wx, &wy, &mask) && wx == warpX && wy == warpY) {
+        warping = false;
+        skipUntilWarp = false;
+      } else {
+        warping = true;
+        skipUntilWarp = true;
+        XWarpPointer(dpy, None, win, 0, 0, 0, 0, warpX, warpY);
+      }
       XFlush(dpy);
     } else {
       XUngrabPointer(dpy, CurrentTime);
@@ -75218,6 +75261,7 @@ struct Window {
     XFlush(dpy);
   }
   void away() {
+    f11Held = false;
     held.none(game.in);
     front.press = false;
     grab(false);
@@ -75379,8 +75423,9 @@ struct Window {
         }
         bool down = (ev.type == KeyPress);
         KeySym ks = XLookupKeysym(&ev.xkey, 0);
-        if (down && ks == XK_F11) {
-          toggleFullscreen();
+        if (ks == XK_F11) {
+          if (down && !f11Held) toggleFullscreen();
+          f11Held = down;
           continue;
         }
         int c = keysymToCode(ks);
@@ -75389,18 +75434,26 @@ struct Window {
       }
       if (ev.type == MotionNotify) {
         if (grabbed) {
-          int cx = pw / 2, cy = ph / 2;
-          if (warping && ev.xmotion.x == cx && ev.xmotion.y == cy) {
+          if (warping && ev.xmotion.x == warpX && ev.xmotion.y == warpY) {
             warping = false;
+            skipUntilWarp = false;
+            lastMx = warpX;
+            lastMy = warpY;
             continue;
           }
-          int dx = ev.xmotion.x - cx;
-          int dy = ev.xmotion.y - cy;
+          if (skipUntilWarp) continue;
+          int dx = ev.xmotion.x - lastMx;
+          int dy = ev.xmotion.y - lastMy;
+          lastMx = ev.xmotion.x;
+          lastMy = ev.xmotion.y;
           in.mx += (float)dx;
           in.my += (float)dy;
-          if (dx != 0 || dy != 0) {
+          int cx = pw / 2, cy = ph / 2;
+          if (!warping && (ev.xmotion.x != cx || ev.xmotion.y != cy)) {
+            warpX = cx;
+            warpY = cy;
             warping = true;
-            XWarpPointer(dpy, None, win, 0, 0, 0, 0, cx, cy);
+            XWarpPointer(dpy, None, win, 0, 0, 0, 0, warpX, warpY);
           }
         } else if (game.mode == Game::TITLE || game.mode == Game::PAUSE) {
           front.point((float)ev.xmotion.x / std::max(1, pw), (float)ev.xmotion.y / std::max(1, ph));
@@ -75410,6 +75463,10 @@ struct Window {
       if (ev.type == ButtonPress || ev.type == ButtonRelease) {
         bool down = (ev.type == ButtonPress);
         unsigned btn = ev.xbutton.button;
+        if (!down) {
+          if (btn == Button1) held.set(SRC_LEFT, false, in);
+          if (btn == Button3) held.set(SRC_RIGHT, false, in);
+        }
         if (game.mode == Game::TITLE || game.mode == Game::PAUSE) {
           front.point((float)ev.xbutton.x / std::max(1, pw), (float)ev.xbutton.y / std::max(1, ph));
           if (down && btn == Button4) front.wheel += 1.f;
