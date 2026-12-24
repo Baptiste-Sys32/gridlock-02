@@ -76,4 +76,8 @@ The city map (**M**) marks the stations. Press **T** there for the transport map
 
 West of Bergenline Avenue in New Jersey stands a hill with narrow, winding streets in the manner of Montmartre: tall houses wall to wall, lanes, long stairs, and a square with a white domed church at the top.
 
+## Cars
+
+Besides the game's own makes, a few real ones drive around, without badges: the DeLorean, Tesla Model 3, Model Y and Model X, Honda Civic, Toyota Prius, Aston Martin DB5, Rivian R1T and Rivian's electric delivery van, here for a parcel firm that does not exist. Very rarely a DeLorean turns up with extra hardware on the back. Take it to 88 mph.
+
 Progress is saved in `~/Library/Application Support/GRIDLOCK 02/save.txt` on macOS, or `$XDG_DATA_HOME/GRIDLOCK 02/save.txt` on Linux when `XDG_DATA_HOME` is an absolute path (otherwise `~/.local/share/GRIDLOCK 02/save.txt`).
