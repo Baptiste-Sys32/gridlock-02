@@ -5460,6 +5460,25 @@ struct RailPath {  // straight runs and arcs on the map, with the height of the 
     return *this;
   }
   RailPath &turn(float ang, float r) { return run(fabsf(ang) * r, sgn(ang) / r); }  // to the right when ang is above 0
+  // Over to a parallel course d metres to the right (left when below 0) within `span` metres, with curves of radius r, as gently as there is room for.
+  RailPath &jog(float span, float d, float r) {
+    const float e = fabsf(d);
+    float a = acosf(std::max(-1.f, 1 - e / (2 * r))), L = 0;
+    for (float q = .06f; q < std::min(a, 1.35f); q += .01f) {
+      const float l = (e - 2 * r * (1 - cosf(q))) / sinf(q);
+      if (2 * r * sinf(q) + l * cosf(q) > span) continue;
+      a = q;
+      L = l;
+      break;
+    }
+    const float rest = std::max(0.f, span - 2 * r * sinf(a) - L * cosf(a)) * .5f;
+    if (rest > .1f) run(rest);
+    turn(sgn(d) * a, r);
+    if (L > .1f) run(L);
+    turn(-sgn(d) * a, r);
+    if (rest > .1f) run(rest);
+    return *this;
+  }
   // Out of one track and back into the one gap metres to its left: right, round to the left, right again.
   static float bulge(float r, float gap) { return acosf((r + gap * .5f) / (2 * r)); }
   RailPath &loop(float r, float gap) {
@@ -5837,7 +5856,24 @@ struct MetroMap {
     const char *name;
     float at;  // along the line's axis
     int out0, out1, look;
-    float land = 0, lead = 0;
+    float land = 0, lead = 0, st = 0;  // st: see MetroStation, 0 for the same as the others of its line
+  };
+  // The course of a line, laid from stop to stop.
+  struct Route {
+    RailPath a;
+    std::vector<Halt> halt;
+    float half, past;  // half a platform; how far beyond it the track stays straight and level
+    Route(float half_, float past_ = 14) : half(half_), past(past_) {}
+    Route &level(float y, float back = 0) { return a.lev.push_back({a.total - back, y + Dug::RAIL}), *this; }  // the height of the platforms as from here, or `back` metres ago
+    Route &stop(const char *name, float y, int e0, int e1, int look, float st = 0, float land = 0, float lead = 0) {
+      level(y);
+      a.run(half + past);
+      halt.push_back({name, a.total, e0, e1, look, land, lead, st});
+      a.run(half + past);
+      return level(y);
+    }
+    Route &jog(float span, float d, float r) { return a.jog(span, d, r), *this; }
+    Route &run(float L) { return a.run(L), *this; }
   };
   void addStation(const Halt &q, int line_, vec3 p, float yaw, float half, float st) {
     MetroStation s{q.name, line_, p.x, p.z, yaw, p.y, half, {q.out0, q.out1}, q.look, st};
@@ -5871,7 +5907,7 @@ struct MetroMap {
     for (int i = 0; i < n; i++) {
       float a;
       const vec3 p = axis.at(std::min(halt[i].at, axis.total - .01f), &a);
-      addStation(halt[i], k, {p.x, p.y - Dug::RAIL, p.z}, a, h, st);
+      addStation(halt[i], k, {p.x, p.y - Dug::RAIL, p.z}, a, h, halt[i].st > 0 ? halt[i].st : st);
       l.stop.push_back({n0 + i, 1, along(halt[i].at, 1)});
     }
     for (int i = n - 1; i >= 0; i--) l.stop.push_back({n0 + i, 1, back + T - along(halt[i].at, -1)});
@@ -5896,35 +5932,6 @@ struct MetroMap {
     }
     for (float s0 : {along(axis.total, 1), back + T}) {
       const float e = s0 < back ? back : l.tr.total;
-      for (int i = 0; i < 3; i++) addPart(2, k, lerp(s0, e, i / 3.f), lerp(s0, e, (i + 1) / 3.f));
-    }
-  }
-  // A straight line on two tracks from stop to stop, with a loop at either end. (x, z): where its axis is at 0; a: heading of the first direction.
-  void addLine(MetroLine l, float x, float z, float a, float y, float r, float more, float st, const std::vector<Halt> &halt) {
-    const float h = l.length() * .5f, g = l.gap() * .5f, c = cosf(a), s = sinf(a);
-    const int n0 = (int)stn.size(), n = (int)halt.size(), k = (int)line.size();
-    for (auto &q : halt) addStation(q, k, {x + c * q.at, y, z + s * q.at}, a, h, st);
-    const float u0 = halt[0].at - h - more, u1 = halt[n - 1].at + h + more, D = u1 - u0;
-    l.tr.from(x + c * u0 - s * g, z + s * u0 + c * g, a).run(D).loop(r, l.gap());
-    const float back = l.tr.total;
-    l.tr.run(D).loop(r, l.gap());
-    l.tr.lev = {{0, y + Dug::RAIL}};
-    for (int i = 0; i < n; i++) l.stop.push_back({n0 + i, 1, halt[i].at - u0});
-    for (int i = n - 1; i >= 0; i--) l.stop.push_back({n0 + i, 1, back + u1 - halt[i].at});
-    l.plan();
-    line.push_back(l);
-    auto two = [&](float s0, float s1) {
-      const int m = std::max(1, (int)ceilf((s1 - s0) / 80));
-      for (int i = 0; i < m; i++) addPart(1, k, lerp(s0, s1, (float)i / m), lerp(s0, s1, (i + 1.f) / m));
-    };
-    for (int i = 0; i < n; i++) {
-      addRooms(n0 + i);
-      if (i + 1 < n) two(halt[i].at - u0 + h, halt[i + 1].at - u0 - h);
-    }
-    two(0, more);
-    two(D - more, D);
-    for (float s0 : {D, back + D}) {
-      const float e = s0 == D ? back : l.tr.total;
       for (int i = 0; i < 3; i++) addPart(2, k, lerp(s0, e, i / 3.f), lerp(s0, e, (i + 1) / 3.f));
     }
   }
@@ -5991,53 +5998,118 @@ struct MetroMap {
     mask.assign((size_t)MX * MZ, 0);
     walk.clear();
     portal.clear();
-    {  // Line 1, under 42nd Street
+    // The stations lie under the streets, where there is room for their stairs; in between the lines go their own way under the houses, up and down as well.
+    // (54.1 and the like: from the middle of a stop to where its hall begins.)
+    const float NAR = 7.1f, WID = 10.3f, AVE = 9.2f;  // from the axis to the stairs in a street, a wide street, an avenue
+    {  // Line 1: from the river at 38th Street up to 42nd, round by the south of Bryant Park, and off to the north-east
+      Route q(45);
+      q.a.from(-176 - 89, stZ(38), 0).run(30);
+      q.stop("Javits Center", -9, 1, 1, LK_ONE, NAR);
+      q.jog(410, stZ(42) - stZ(38), 95).level(-15, 230).level(-9, 60);
+      q.stop("Times Square", -9, 1, 1, LK_ONE, WID);
+      q.jog(234, stZ(40) - stZ(42), 80).level(-13, 110);
+      q.stop("Bryant Park", -9, 1, 1, LK_ONE, NAR);
+      q.jog(150, 40, 90).level(-15.5f).jog(260, stZ(42) - stZ(40) - 40, 95);
+      q.stop("Grand Central", -9, 1, 1, LK_ONE, WID).run(50).level(-9);
+      q.jog(272, stZ(45) - stZ(42), 90);
+      q.stop("2 Av-45", -16.5f, 1, 1, LK_ONE, NAR).run(16);
       MetroLine l{"1", 0xffce00, 0x101010, MP05, 16, 1.25f, 8, {}, {}, {}, 0};
       l.gates = true;
-      addLine(l, 0, stZ(42), 0, -9, 30, 30, 10.3f,
-              {{"Javits Center", avX(A11), 1, 1, LK_ONE}, {"Times Square", 352, 1, 1, LK_ONE}, {"Bryant Park", 704, -1, -1, LK_ONE}, {"Grand Central", 1232, 1, 1, LK_ONE}, {"2 Avenue", avX(A2), 1, 1, LK_ONE}});
+      addBent(l, q.a, 30, WID, q.halt, 1e9f, -1e9f);
     }
     // Lines 12 and 10 run downtown first: their right side is the west. The middle of a station lies halfway between two streets, so the stairs do too.
-    addLine({"12", 0x00814f, 0xffffff, MF67, 15, 1.1f, 7, {}, {}, {}, 0}, avX(A8), 0, PI / 2, -16.5f, 30, 30, 9.2f,
-            {{"Columbus Circle", -874, 1, 1, LK_NORDSUD}, {"47 Street", 38, 2, 1, LK_NORDSUD}, {"Times Square", 418, 2, 1, LK_NORDSUD_X}, {"34 Street", 950, 2, 2, LK_NORDSUD}});
-    addLine({"10", 0xdfb039, 0x101010, MF19, 16, 1.2f, 7, {}, {}, {}, 0}, avX(ALEX), 0, PI / 2, -16.5f, 30, 30, 9.2f,
-            {{"59 Street", -874, 2, 2, LK_NEW}, {"Lexington-47", 38, 2, -1, LK_NEW}, {"Grand Central", 418, 2, -1, LK_COPPER}, {"Lexington-34", 950, 2, 2, LK_NEW}});
-    join(1, 1, 7, 1);
-    join(3, 0, 11, 1);
+    {  // Line 12: 8th Avenue by way of 7th, then right across the Garment District
+      Route q(37.5f);
+      q.a.from(avX(A8), -874 - 81.5f, PI / 2).run(30);
+      q.stop("Columbus Circle", -9, 1, 1, LK_NORDSUD, 0, 0, 9);  // longer stairs, to come up clear of the corners
+      q.jog(277, avX(A8) - avX(A7), 85);
+      q.stop("7 Av-53", -16.5f, 2, 2, LK_NORDSUD);
+      q.jog(260, avX(A7) - avX(A8) + 54, 90).level(-23, 60).jog(169, -54, 80);
+      q.stop("47 Street", -16.5f, 2, 1, LK_NORDSUD);
+      q.jog(138.5f, 42, 75).level(-13.5f).jog(138.5f, -42, 75).level(-16.5f, 40);
+      q.stop("Times Square", -16.5f, 2, 1, LK_NORDSUD_X);
+      q.jog(429, avX(A8) - avX(A5), 85).level(-22, 220);
+      q.stop("5 Av-34", -16.5f, 2, 2, LK_NORDSUD).run(16);
+      addBent({"12", 0x00814f, 0xffffff, MF67, 15, 1.1f, 7, {}, {}, {}, 0}, q.a, 30, AVE, q.halt, 1e9f, -1e9f);
+    }
+    {  // Line 10: Lexington Avenue by way of 3rd, then to the hospitals by the East River
+      Route q(38.5f);
+      q.a.from(avX(ALEX), -874 - 82.5f, PI / 2).run(30);
+      q.stop("59 Street", -9, 2, 2, LK_NEW, 0, 0, 9);
+      q.jog(275, avX(ALEX) - avX(A3), 85);
+      q.stop("3 Av-53", -16.5f, 2, 2, LK_NEW);
+      q.jog(260, avX(A3) - avX(ALEX) + 60, 90).level(-22, 60).jog(167, -60, 80);
+      q.stop("Lexington-47", -16.5f, 2, -1, LK_NEW);
+      q.jog(137.5f, -38, 75).level(-13.5f).jog(137.5f, 38, 75).level(-16.5f, 40);
+      q.stop("Grand Central", -16.5f, 2, -1, LK_COPPER);
+      q.jog(427, avX(ALEX) - avX(A2), 90).level(-19, 260);
+      q.stop("2 Av-34", -9, 2, 2, LK_NEW, 0, 0, 9).run(16);
+      addBent({"10", 0xdfb039, 0x101010, MF19, 16, 1.2f, 7, {}, {}, {}, 0}, q.a, 30, AVE, q.halt, 1e9f, -1e9f);
+    }
+    auto find = [&](int l, const char *n) {
+      for (size_t i = 0; i < stn.size(); i++)
+        if (stn[i].line == l && !strcmp(stn[i].name, n)) return (int)i;
+      return 0;
+    };
+    const int T1 = find(0, "Times Square"), G1 = find(0, "Grand Central"), T12 = find(1, "Times Square"), G10 = find(2, "Grand Central");
+    join(T1, 1, T12, 1);
+    join(G1, 0, G10, 1);
     {  // Line 6: from the cliff of New Jersey over the river, down into the river wall, under two blocks to 47th Street and along it
       const float X0 = -1400, Z = River6::Z1, turn_ = .25f, wide = 400, sag = .06f, L1 = (River6::Z0 - Z - 2 * wide * (1 - cosf(turn_))) / sinf(turn_), c45 = cosf(PI / 4), r = 120,
                   L2 = (0 - River6::Z0 - 2 * r * (1 - c45)) / c45, xa = -1010, xb = xa + 2 * wide * sinf(turn_) + L1 * cosf(turn_), xc = -435;
       RailPath a;
+      float mid6[3];  // the middles of its last three stops
       a.from(X0, Z, 0).run(xa - X0).turn(turn_, wide).run(L1).turn(-turn_, wide).run(xc - xb).turn(PI / 4, r).run(L2).turn(-PI / 4, r);
       const float s47 = a.total, x47 = a.pen.x, wall = a.bit[4].s + SHORE_W - xb;  // where it is on 47th Street, and where it goes through the wall
-      a.run(1340 - x47);
+      {  // along it, but for a swing to the north before 8th Avenue and another as far as 50th Street
+        const float h = 51.5f, p = -99.4f + h, u = 344.5f - h, v = 344.5f + h, w = 800 - h, t = 800 + h, e = 1239.5f - h;
+        a.run(p - x47).jog((u - p - 45) * .5f, -72, 80).jog((u - p - 45) * .5f, 72, 80).run(45);  // straight again where it passes the stairs of Line 12
+        mid6[0] = a.total + h;
+        a.run(v - u).jog(w - v, stZ(50) - stZ(47), 90);
+        mid6[1] = a.total + h;
+        a.run(t - w).jog(e - t, stZ(47) - stZ(50), 90);
+        mid6[2] = a.total + h;
+        a.run(1340 - e);
+      }
       const float top = 31 + Dug::RAIL, low = -4.4f, deep = -9 + Dug::RAIL;
-      a.lev = {{0, top}, {wall - (top - low) / sag, top}, {wall + (low - deep) / sag, deep}, {a.total, deep}};
+      a.lev = {{0, top}, {wall - (top - low) / sag, top}, {wall + (low - deep) / sag, deep}, {mid6[0] - 340, deep}, {mid6[0] - 240, deep - 4.4f}, {mid6[0] - 145, deep}, {mid6[0] + 70, deep}, {mid6[1] - 70, deep - 7.5f},
+               {mid6[1] + 70, deep - 7.5f}, {mid6[2] - 150, deep - 1}, {mid6[2] - 60, deep}, {a.total, deep}};
       auto on = [&](float x) { return s47 + x - x47; };
       addBent({"6", 0x75c695, 0x101010, MP73, 16.5f, 1.15f, 9, {}, {}, {}, 0}, a, 30, 7.1f,
-              {{"Boulevard East", River6::FACE + 37.5f - X0, MetroStation::NONE, 2, LK_IRON, NJ_Y, 7}, {"10 Av-47", on(-99.4f), 1, 2, LK_HONEY}, {"8 Av-47", on(344.5f), 2, 1, LK_HONEY},
-               {"Rockefeller", on(800), 2, 2, LK_HONEY}, {"Lexington-47", on(1239.5f), 1, 2, LK_HONEY}},
+              {{"Boulevard East", River6::FACE + 37.5f - X0, MetroStation::NONE, 2, LK_IRON, NJ_Y, 7}, {"10 Av-47", on(-99.4f), 1, 2, LK_HONEY}, {"8 Av-47", mid6[0], 2, 1, LK_HONEY},
+               {"Rockefeller", mid6[1], -1, 2, LK_HONEY}, {"Lexington-47", mid6[2], 1, 2, LK_HONEY}},
               River6::FACE + 75 - X0, wall);
       portal = {{{SHORE_W, low, River6::Z0}, -1}, {{River6::FACE, top, Z}, 1}};
     }
-    join(15, 1, 6, 1);
-    join(17, 0, 10, 1);
-    {  // the RER: deep under 43rd Street from one side of the city to the other, under the river and up into the rock of New Jersey
-      const float Z = stZ(43), ZW = NJ_ST[8], HALF = 56, OUT_ = Dug::OUT0, y = -25, yw = 5, k3 = 1.732f, up = HALF + 1 + (Dug::HALL - y) * k3, west = HALF + 1 + (NJ_Y + Dug::HALL - yw) * k3;
-      const float xb = -1577 - west, xt = walk[0].x1 + up + OUT_, xg = walk[1].x0 - up - OUT_, x1 = avX(A1) - 117;  // Bergenline, Times Square, Grand Central, 1 Avenue
-      const float a_ = .2f, wide = 600, L1 = (Z - ZW - 2 * wide * (1 - cosf(a_))) / sinf(a_), X0 = xb - HALF - 6, xa = -1100, xc = xa + 2 * wide * sinf(a_) + L1 * cosf(a_);
-      RailPath a;
-      a.from(X0, ZW, 0).run(xa - X0).turn(a_, wide).run(L1).turn(-a_, wide);
-      const float s1 = a.total;
-      a.run(x1 + HALF + 14 - xc);
-      auto on = [&](float x) { return s1 + x - xc; };
-      const float r0 = xb + HALF + 30 - X0;
-      a.lev = {{0, yw + Dug::RAIL}, {r0, yw + Dug::RAIL}, {r0 + (yw - y) / .06f, y + Dug::RAIL}, {a.total, y + Dug::RAIL}};
-      addBent({"A", 0xe3051c, 0xffffff, MI09, 28, 1.2f, 8, {}, {}, {}, 0}, a, 55, 7.1f,
-              {{"Bergenline", xb - X0, 2, MetroStation::NONE, LK_RER, NJ_Y}, {"Times Square", on(xt), 1, -1, LK_RER}, {"Grand Central", on(xg), -1, 2, LK_RER}, {"1 Avenue", on(x1), 2, 2, LK_RER}}, 1e9f, -1e9f);
+    join(find(3, "8 Av-47"), 1, find(1, "47 Street"), 1);
+    join(find(3, "Lexington-47"), 0, find(2, "Lexington-47"), 1);
+    {  // the RER: out of the rock of New Jersey, in wide curves under the river and Midtown; in the east it climbs above the metro
+      const float Z = stZ(43), ZW = NJ_ST[8], HALF = 56, OUT_ = Dug::OUT0, y = -25, yw = 5, y1 = -13, k3 = 1.732f, up = HALF + 1 + (Dug::HALL - y) * k3, west = HALF + 1 + (NJ_Y + Dug::HALL - yw) * k3;
+      const float xb = -1577 - west, xt = walk[0].x1 + up + OUT_, xg = walk[1].x0 - up - OUT_, x1 = avX(A2);  // Bergenline, Times Square, Grand Central, 2 Av-41
+      Route q(HALF);
+      const float F = HALF + 14;
+      q.a.from(xb - HALF - 6, ZW, 0);
+      q.level(yw);
+      q.a.run(HALF + 6);
+      q.halt.push_back({"Bergenline", q.a.total, 2, MetroStation::NONE, LK_RER, NJ_Y});
+      q.a.run(HALF + 30);
+      q.level(yw);
+      const float x0 = xb + HALF + 30, t = xt - F;
+      const float s0 = q.a.total;
+      q.jog(-1230 - x0, -95, 260).jog(580, 290, 320).jog(410, Z - ZW - 195 - 60, 300).jog(t + 240, 60, 300);
+      q.a.lev.push_back({s0 + (yw - y) / .06f, y + Dug::RAIL});
+      q.level(y, t + 340).level(-15, t - 20).level(y, 75);
+      q.stop("Times Square", y, 1, -1, LK_RER);
+      const float g = xg - xt - 2 * F;
+      q.jog(g * .5f, -130, 210).level(-16).jog(g * .5f, 130, 210).level(y, 60);
+      q.stop("Grand Central", y, -1, 2, LK_RER).run(60).level(y);
+      q.a.jog(x1 - xg - 2 * F - 60, stZ(41) - Z, 160);
+      q.level(y1, 5);
+      q.stop("2 Av-41", y1, 2, 2, LK_RER);
+      addBent({"A", 0xe3051c, 0xffffff, MI09, 28, 1.2f, 8, {}, {}, {}, 0}, q.a, 55, NAR, q.halt, 1e9f, -1e9f);
     }
-    joinOn(0, 19, 1);
-    joinOn(1, 20, 0);
+    joinOn(0, find(4, "Times Square"), 1);
+    joinOn(1, find(4, "Grand Central"), 0);
     moving.clear();
     for (auto &q : stn)
       if (q.rer())
@@ -43746,11 +43818,11 @@ struct Mouth {
 
 // What the loudspeakers in the trains say, for the mouth above. Every name is there twice, first asking and then telling, as in Paris; the last is for the end of the line.
 static const char *const STOPS[][2] = {{"Javits Center", "j'AvIts s'entr"},      {"Times Square", "t'aImz skw'er"},           {"Bryant Park", "bR'aIEnt p'aRk"},
-                                       {"Grand Central", "gR'And s'entREl"},     {"2 Avenue", "s'ekEnd 'AvEnyu"},             {"Columbus Circle", "kEl'UmbEs s'rkEl"},
-                                       {"47 Street", "f'ORti s'evEnT stR'it"},   {"34 Street", "T'rdi f'ORT stR'it"},         {"59 Street", "f'Ifti n'aInT stR'it"},
+                                       {"Grand Central", "gR'And s'entREl"},     {"2 Av-45", "s'ekEnd 'AvEnyu, f'ORti f'aIv"},             {"Columbus Circle", "kEl'UmbEs s'rkEl"},
+                                       {"47 Street", "f'ORti s'evEnT stR'it"},   {"5 Av-34", "f'ifT 'AvEnyu, T'rdi f'OR"},         {"59 Street", "f'Ifti n'aInT stR'it"},
                                        {"Boulevard East", "b'UlEvaRd 'ist"},     {"10 Av-47", "t'enT 'AvEnyu"},               {"8 Av-47", "'eItT 'AvEnyu"},
-                                       {"Rockefeller", "R'akEfelr"},             {"Lexington-47", "l'eksINtEn, f'ORti s'evEn"}, {"Lexington-34", "l'eksINtEn, T'rdi f'OR"},
-                                       {"Bergenline", "b'rgEnlaIn"},             {"1 Avenue", "f'rst 'AvEnyu"},               {"", "l'Ast st'Op, t'rmInEs"}};
+                                       {"Rockefeller", "R'akEfelr"},             {"Lexington-47", "l'eksINtEn, f'ORti s'evEn"}, {"2 Av-34", "s'ekEnd 'AvEnyu, T'rdi f'OR"},      {"7 Av-53", "s'evEnT 'AvEnyu, f'Ifti TR'i"},   {"3 Av-53", "T'rd 'AvEnyu, f'Ifti TR'i"},
+                                       {"Bergenline", "b'rgEnlaIn"},             {"2 Av-41", "s'ekEnd 'AvEnyu, f'ORti w'Vn"},               {"", "l'Ast st'Op, t'rmInEs"}};
 static const int STOPS_N = sizeof STOPS / sizeof *STOPS;
 
 // ---- the noises of the city, rendered once -----------------------------------
