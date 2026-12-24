@@ -54,4 +54,18 @@ Press **G** to grab your skateboard, **W** to push and **Space** to ollie. Land 
 | Tab | Show all controls |
 | Esc | Pause |
 
+## The metro
+
+A metro modelled on Paris runs under the city: five lines, 22 stations and 62 street entrances. Walk down the stairs, wait for the doors to open and step in; there is no key to press. While the doors are shut nobody gets on or off. At the end of a line the train goes into the tunnel, turns round and comes back, and you can stay on board.
+
+| Line | Modelled on | Stops |
+| --- | --- | --- |
+| **1** | Driverless MP 05, platform doors | Javits Center, Times Square, Bryant Park, Grand Central, 2 Avenue |
+| **6** | MP 73 on tyres, over the Hudson on a bridge | Boulevard East (New Jersey), 10 Av-47 (at the skate block), 8 Av-47, Rockefeller, Lexington-47 |
+| **10** | MF 19, the newest trains | 59 Street, Lexington-47, Grand Central, Lexington-34 |
+| **12** | MF 67, the old classic | Columbus Circle, 47 Street, Times Square, 34 Street |
+| **RER A** | Double-deck MI 09, under the river from one side of the map to the other | Bergenline (New Jersey), Times Square, Grand Central, 1 Avenue |
+
+Change lines on foot, underground, at Times Square (1, 12, RER A), Grand Central (1, 10, RER A), 8 Av-47 / 47 Street (6, 12) and Lexington-47 (6, 10). The city map shows every line and entrance.
+
 Progress is saved in `~/Library/Application Support/GRIDLOCK 02/save.txt` on macOS, or `$XDG_DATA_HOME/GRIDLOCK 02/save.txt` on Linux when `XDG_DATA_HOME` is an absolute path (otherwise `~/.local/share/GRIDLOCK 02/save.txt`).
