@@ -5628,6 +5628,7 @@ struct MetroWalk {  // from the hall of a station on a line running east and wes
   float x0, x1, z0, z1, za, xb;  // the leg along z lies between x0 and x1 and starts at za, the other between z0 and z1 and ends at xb
   int c = -1;
   float zc = 0;  // where the leg along z goes on to the hall of a third station, c, and ends at zc
+  int ec = 0;
 };
 struct Escalator {
   vec3 a, b;  // foot and head
@@ -5968,9 +5969,48 @@ struct MetroMap {
     const float side = sgn((w.z0 + w.z1) * .5f - p.z);
     p.walk[e] = (int)(side * sgn(cosf(p.yaw)));
     w.c = c;
+    w.ec = e;
     w.zc = p.z + side * Dug::HALL_V;
     for (auto &q : part)
       if (q.kind == 5 && q.a == w_) q.z0 = std::min(q.z0, w.zc - .4f), q.z1 = std::max(q.z1, w.zc + .4f);
+  }
+  std::vector<int> links(int i, int e) const {  // the stations one can walk to from the hall at end e of station i
+    std::vector<int> o;
+    for (auto &w : walk) {
+      const int all[3] = {w.a, w.b, w.c}, end[3] = {w.ea, w.eb, w.ec};
+      for (int k = 0; k < 3; k++)
+        if (all[k] == i && end[k] == e)
+          for (int j : all)
+            if (j >= 0 && j != i) o.push_back(j);
+    }
+    return o;
+  }
+  int whereIs(vec3 p) const {  // the station somebody below the street is in, -1 for none, -2 for a way between two lines
+    if (!under(p)) return -1;
+    for (auto &w : walk) {
+      const float z0 = std::min(std::min(w.za, w.z0), w.c < 0 ? w.z0 : w.zc), z1 = std::max(std::max(w.za, w.z1), w.c < 0 ? w.z1 : w.zc);
+      if (fabsf(p.y - Dug::HALL) < 2 && ((p.x > w.x0 && p.x < w.x1 && p.z > z0 && p.z < z1) || (p.z > w.z0 && p.z < w.z1 && p.x > std::min(w.xb, w.x0) && p.x < std::max(w.xb, w.x1)))) return -2;
+    }
+    int best = -1;
+    float d = 4;
+    for (size_t i = 0; i < stn.size(); i++) {
+      const MetroStation &q = stn[i];
+      const vec3 o = p - vec3{q.x, 0, q.z};
+      const float u = fabsf(o.x * cosf(q.yaw) + o.z * sinf(q.yaw)), v = fabsf(o.z * cosf(q.yaw) - o.x * sinf(q.yaw)), h = q.hall0();
+      if (q.outside() || u > h + Dug::HALL_L || v > (u > h ? q.st + Dug::ST_W + .5f : 9.f)) continue;
+      const float y = lerp(q.y, q.land + Dug::HALL, sat((u - q.half) / (h - q.half))), e = u > h && p.y > y ? 0 : fabsf(p.y - y);
+      if (e < d) d = e, best = (int)i;
+    }
+    return best;
+  }
+  std::string lineName(int l) const { return (line[l].wide() ? "RER " : "Line ") + std::string(line[l].name); }
+  std::string changes(int i) const {  // "Line 12 and RER A", or nothing
+    std::vector<int> all;
+    for (int e = 0; e < 2; e++)
+      for (int j : links(i, e)) all.push_back(stn[j].line);
+    std::string o;
+    for (size_t k = 0; k < all.size(); k++) o += (k ? k + 1 == all.size() ? " and " : ", " : "") + lineName(all[k]);
+    return o;
   }
   void addPart(int kind, int a, float s0, float s1) {
     const RailPath &t = line[a].tr;
@@ -6025,7 +6065,7 @@ struct MetroMap {
       q.jog(277, avX(A8) - avX(A7), 85);
       q.stop("7 Av-53", -16.5f, 2, 2, LK_NORDSUD);
       q.jog(260, avX(A7) - avX(A8) + 54, 90).level(-23, 60).jog(169, -54, 80);
-      q.stop("47 Street", -16.5f, 2, 1, LK_NORDSUD);
+      q.stop("8 Av-47", -16.5f, 2, 1, LK_NORDSUD);
       q.jog(138.5f, 42, 75).level(-13.5f).jog(138.5f, -42, 75).level(-16.5f, 40);
       q.stop("Times Square", -16.5f, 2, 1, LK_NORDSUD_X);
       q.jog(429, avX(A8) - avX(A5), 85).level(-22, 220);
@@ -6081,7 +6121,7 @@ struct MetroMap {
               River6::FACE + 75 - X0, wall);
       portal = {{{SHORE_W, low, River6::Z0}, -1}, {{River6::FACE, top, Z}, 1}};
     }
-    join(find(3, "8 Av-47"), 1, find(1, "47 Street"), 1);
+    join(find(3, "8 Av-47"), 1, find(1, "8 Av-47"), 1);
     join(find(3, "Lexington-47"), 0, find(2, "Lexington-47"), 1);
     {  // the RER: out of the rock of New Jersey, in wide curves under the river and Midtown; in the east it climbs above the metro
       const float Z = stZ(43), ZW = NJ_ST[8], HALF = 56, OUT_ = Dug::OUT0, y = -25, yw = 5, y1 = -13, k3 = 1.732f, up = HALF + 1 + (Dug::HALL - y) * k3, west = HALF + 1 + (NJ_Y + Dug::HALL - yw) * k3;
@@ -29263,6 +29303,7 @@ static Finish tiles(TileLook k, unsigned col, float rough = .16f) { return S(col
 struct MetroSigns {
   inline static std::vector<vec4> plate, onto, disc, strip;  // plate: per station; onto: per line, two directions; strip: per line, the map over the doors
   inline static std::vector<vec4> mosaic, toward, onward;     // mosaic: a name in tiles; toward: the same for directions; onward: the way to a line, arrow right, left, ahead
+  inline static std::vector<vec4> change;  // per end of a station: which lines one changes to there, with an arrow up (straight on) and down (behind)
   inline static vec4 metropolitain, hublot[3], nogo, train;
   inline static vec4 out, way, metro, digit[10], mn, board, step_, mind, plan, tick, cloth;
   static void arrow(Paint &p, unsigned c, float x, float y, float r, float a) {
@@ -29326,6 +29367,25 @@ struct MetroSigns {
           p.text(far_.c_str(), F_HELV, 32, o + 100, 42, 0x16357f, 410, -1);
         }));
     }
+    change.assign(gMetro.stn.size() * 4, {});
+    for (int i = 0; i < (int)gMetro.stn.size(); i++)
+      for (int e = 0; e < 2; e++) {
+        const std::vector<int> to = gMetro.links(i, e);
+        if (to.empty()) continue;
+        for (int d = 0; d < 2; d++)
+          change[i * 4 + e * 2 + d] = A.add(560, 110, [&](Paint &p) {
+            p.all(0xffc21e);
+            p.frame(0x141414, 4, 4);
+            p.text("CHANGE", F_HELV, 60, 24, 55, 0x141414, 250, -1);
+            const float x0 = 296 + (to.size() < 2 ? 50.f : 0);
+            for (size_t k = 0; k < to.size(); k++) {
+              const MetroLine &l = gMetro.line[gMetro.stn[to[k]].line];
+              p.disc(0xffffff, x0 + 40 + k * 96, 55, 43);
+              bullet(p, l, x0 + 40 + k * 96, 55, 39);
+            }
+            arrow(p, 0x141414, 512, 55, 32, d ? -PI / 2 : PI / 2);
+          });
+      }
     metropolitain = A.add(720, 120, [](Paint &p) {
       p.all(0xf2e3a4);
       p.frame(0x2f6a4c, 5, 6);
@@ -29530,6 +29590,15 @@ struct Dig {  // a corner of the metro in its own frame: x is u, z is v
     picture(mid - r * .5f - u * .5f, r, u, uv, emis);
   }
   void lamp(vec3 p, vec3 c, float r) { k.lights.push_back({xform(m.X, p), c, r, {0, 0, 0}, 0}); }
+  // A coloured line on the floor from a to b, along one of the axes, and a sign lying on the floor to be read on the way there.
+  void trail(vec2 a, vec2 b, float w, float y, unsigned col) {
+    const vec2 h = fabsf(b.x - a.x) > fabsf(b.y - a.y) ? vec2{0, w * .5f} : vec2{w * .5f, 0};
+    deck(std::min(a.x, b.x) - h.x, std::max(a.x, b.x) + h.x, std::min(a.y, b.y) - h.y, std::max(a.y, b.y) + h.y, y + .008f, S(col, M_PLAIN, .45f));
+  }
+  void onFloor(vec2 c, vec2 way, float w, float y, vec4 uv) {
+    const vec3 f = vec3{way.x, 0, way.y} * w, r{-f.z, 0, f.x};
+    picture(vec3{c.x, y + .016f, c.y} - r * .5f - f * .5f, r, f, uv, .04f);
+  }
 };
 static const vec3 NEON{1, .97f, .90f};
 
@@ -29931,6 +30000,14 @@ static void metroHall(Kit &k, const MetroStation &s, int e) {
       const float wide = nt > 1 ? 1.42f : 1.9f;
       d.sign({g * (o0 + o1) * .5f + (i - (nt - 1) * .5f) * 1.46f, low + .09f, w * (HV - .015f)}, wide, wide * .174f, {0, 0, -(float)w}, MetroSigns::onward[to[i] * 3 + 2], .04f);
     }
+    for (int i = 0; i < nt; i++) {  // on the floor, from the gates to the passage
+      const float ua = g * (u1 + 6.4f), ub = g * ((o0 + o1) * .5f + (i - (nt - 1) * .5f) * .9f), va = -(float)w * 3.6f + (i - (nt - 1) * .5f) * -(float)w * .9f;
+      const unsigned c = gMetro.line[to[i]].col;
+      for (float m : {va, -va}) d.trail({ua, m}, {ub, m}, .16f, H, c);
+      d.trail({ub, -(float)w * fabsf(va)}, {ub, w * HV}, .16f, H + .002f, c);
+      d.onFloor({ub, w * (HV - 1.1f)}, {0, (float)w}, .80f, H + .002f, MetroSigns::disc[to[i]]);
+      for (float m : {va, -va}) d.onFloor({ua + g * 1.1f, m}, {g, 0}, .70f, H + .002f, MetroSigns::disc[to[i]]);
+    }
     const vec3 q{g * (o0 - 1.2f), H + 2.36f, 0};  // hanging, seen from the gates and from the far wall
     for (float f : {-1.f, 1.f}) {
       const bool right = (f * g > 0) == (w > 0);  // of somebody who looks along -f * g
@@ -29971,6 +30048,29 @@ static void metroHall(Kit &k, const MetroStation &s, int e) {
   d.sign({g * (u1 + .02f), H + 2.0f, 0}, 2.6f, .52f, {g, 0, 0}, MetroSigns::plate[(size_t)(&s - gMetro.stn.data())]);
   d.sign({g * (u1 + 2.8f), H + 1.5f, -side * (HV - .02f)}, 3.1f, 1.5f, {0, 0, side}, Kit::tAds[(int)fabsf(s.x) / 7 % 8]);
   if (both) d.sign({g * (u1 + 2.8f), H + 1.5f, side * (HV - .02f)}, 3.1f, 1.5f, {0, 0, -side}, Kit::tAds[(int)fabsf(s.z + s.x) / 7 % 8]);
+}
+// On a platform: the way to the other lines. Over the signs that say where the trains go, over the passage at that end, and as lines on the floor.
+static void changeSigns(Dig &d, const MetroStation &s, const std::vector<float> &at, float v, float y, float wide, float yEnd) {
+  const int i = (int)(&s - gMetro.stn.data());
+  for (int e = 0; e < 2; e++) {
+    const std::vector<int> to = gMetro.links(i, e);
+    if (to.empty()) continue;
+    const float g = e ? -1.f : 1.f, tall = wide * 110 / 560;
+    const vec4 *pic = &MetroSigns::change[i * 4 + e * 2];
+    for (float w : {-1.f, 1.f}) {
+      for (float u : at) {
+        d.block({u - .04f, y - tall * .5f - .02f, w * v - wide * .5f - .02f}, {u + .04f, y + tall * .5f + .02f, w * v + wide * .5f + .02f}, S(0x141414, M_PLAIN, .4f));
+        for (float f : {-1.f, 1.f}) d.sign({u + f * .047f, y, w * v}, wide, tall, {f, 0, 0}, pic[f == g ? 1 : 0], .22f);
+      }
+      d.sign({g * (s.half - .03f), yEnd, w * (Dug::IN0 + s.in1()) * .5f}, 2.0f, 2.0f * 110 / 560, {-g, 0, 0}, pic[0], .22f);
+      for (size_t k = 0; k < to.size(); k++) {
+        const float c = w * (4.85f + k * .30f);
+        const int l = gMetro.stn[to[k]].line;
+        d.trail({-g * (s.half - 3), c}, {g * (s.half + Dug::FLAT), c}, .16f, 0, gMetro.line[l].col);
+        for (float u : {-.7f, -.2f, .3f, .8f}) d.onFloor({g * s.half * u + g * k * .75f, c}, {g, 0}, .62f, 0, MetroSigns::disc[l]);
+      }
+    }
+  }
 }
 static void ironEntrance(Dig &d, const std::function<vec3(float, float, float)> &F, float h0, float lip, float S0, float S1, float y1, vec4 name);
 static void metroExit(Kit &k, const MetroStation &s, int e, float side) {
@@ -30224,6 +30324,7 @@ static void rerStation(Kit &k, const MetroPart &q) {
       for (float g : {-1.1f, 1.1f}) d.m.cyl({u, y + .3f, v + g}, {u, top(fabsf(v + g)), v + g}, .016f, .016f, 5, false);
     }
   }
+  changeSigns(d, s, {-30.f, 0.f, 30.f}, 5.5f, 3.80f, 2.5f, 3.62f);
   for (float g : {-1.f, 1.f}) {
     const bool way = s.exits[g > 0 ? 0 : 1] != MetroStation::NONE;
     const int C = 68;
@@ -30483,6 +30584,7 @@ static void metroStation(Kit &k, const MetroPart &q) {
       for (float g : {-.7f, .7f}) d.m.cyl({u, y + .2f, v + g}, {u, 4.9f, v + g}, .014f, .014f, 5, false);
     }
   }
+  changeSigns(d, s, {-20.f, 20.f}, 4.4f, 3.42f, 1.85f, 3.24f);
 }
 // A passage from one line to another: white tiles under a low vault, a bend, posters, and the number of the line one is walking to.
 static void metroPassage(Kit &k, const MetroWalk &q) {
@@ -30560,6 +30662,17 @@ static void metroPassage(Kit &k, const MetroWalk &q) {
   leg(true, sz > 0 ? q.z1 : q.z0, q.za, q.x0, q.x1, a.line, b.line);
   if (q.c >= 0) leg(true, zb, q.zc, q.x0, q.x1, gMetro.stn[q.c].line, a.line);
   leg(false, sx > 0 ? q.x1 : q.x0, q.xb, q.z0, q.z1, b.line, a.line);
+  // on the floor: from the bend to each hall a line in the colour of the one that is there
+  const vec2 mid_{(q.x0 + q.x1) * .5f, (q.z0 + q.z1) * .5f};
+  auto lead = [&](vec2 to, int l) {
+    const vec2 w = norm(to - mid_), a = mid_ + w * 1.0f;
+    d.trail(a, to, .30f, H, gMetro.line[l].col);
+    d.onFloor(a, w, .95f, H, MetroSigns::disc[l]);
+    for (float x = 8; x < len(to - a) - 1; x += 8) d.onFloor(a + w * x, w, .80f, H, MetroSigns::disc[l]);
+  };
+  lead({mid_.x, q.za}, a.line);
+  lead({q.xb, mid_.y}, b.line);
+  if (q.c >= 0) lead({mid_.x, q.zc}, gMetro.stn[q.c].line);
   // in the bend: which way for which line
   const float bx = sx > 0 ? q.x0 + .02f : q.x1 - .02f, bz = sz > 0 ? q.z0 + .02f : q.z1 - .02f;
   const vec4 there = MetroSigns::onward[b.line * 3 + (sx * sz > 0 ? 0 : 1)], back = MetroSigns::onward[b.line * 3 + (sx * sz > 0 ? 1 : 0)];
@@ -43819,7 +43932,7 @@ struct Mouth {
 // What the loudspeakers in the trains say, for the mouth above. Every name is there twice, first asking and then telling, as in Paris; the last is for the end of the line.
 static const char *const STOPS[][2] = {{"Javits Center", "j'AvIts s'entr"},      {"Times Square", "t'aImz skw'er"},           {"Bryant Park", "bR'aIEnt p'aRk"},
                                        {"Grand Central", "gR'And s'entREl"},     {"2 Av-45", "s'ekEnd 'AvEnyu, f'ORti f'aIv"},             {"Columbus Circle", "kEl'UmbEs s'rkEl"},
-                                       {"47 Street", "f'ORti s'evEnT stR'it"},   {"5 Av-34", "f'ifT 'AvEnyu, T'rdi f'OR"},         {"59 Street", "f'Ifti n'aInT stR'it"},
+                                          {"5 Av-34", "f'ifT 'AvEnyu, T'rdi f'OR"},         {"59 Street", "f'Ifti n'aInT stR'it"},
                                        {"Boulevard East", "b'UlEvaRd 'ist"},     {"10 Av-47", "t'enT 'AvEnyu"},               {"8 Av-47", "'eItT 'AvEnyu"},
                                        {"Rockefeller", "R'akEfelr"},             {"Lexington-47", "l'eksINtEn, f'ORti s'evEn"}, {"2 Av-34", "s'ekEnd 'AvEnyu, T'rdi f'OR"},      {"7 Av-53", "s'evEnT 'AvEnyu, f'Ifti TR'i"},   {"3 Av-53", "T'rd 'AvEnyu, f'Ifti TR'i"},
                                        {"Bergenline", "b'rgEnlaIn"},             {"2 Av-41", "s'ekEnd 'AvEnyu, f'ORti w'Vn"},               {"", "l'Ast st'Op, t'rmInEs"}};
@@ -66226,15 +66339,35 @@ static void metroGuide() {
   const bool got = was < 0;
   was = r;
   if (t.stop >= 0 && !got) {
-    if (said != t.stop + 100 && t.since < 1) gDash.hint(name(t.stop), 5), said = t.stop + 100;
+    if (said != t.stop + 100 && t.since < 1) {
+      const std::string c = gMetro.changes(l.stop[t.stop].station);
+      gDash.hint(name(t.stop) + (c.empty() ? "" : ". Change here for " + c), c.empty() ? 5 : 9);
+      said = t.stop + 100;
+    }
     if (t.since < MetroLine::SHUT + MetroLine::SHUTS) return;
   }
   if (said == t.next) return;
   said = t.next;
   const bool turns = t.stop >= 0 ? l.stop[t.stop].station == l.stop[t.next].station : false;
   gDash.hint((l.wide() ? "RER " : "Line ") + std::string(l.name) + (turns ? ", end of the line. The train turns round for " : " to ") + name(t.next < half ? half - 1 : (int)l.stop.size() - 1) +
-                 (turns ? "" : ". Next stop " + name(t.next)),
-             6);
+                 (turns ? "" : ". Next stop " + name(t.next) + (gMetro.changes(l.stop[t.next].station).empty() ? "" : ", change for " + gMetro.changes(l.stop[t.next].station))),
+             7);
+}
+// On foot on a platform from where one can walk to another line: at which end.
+static void changeGuide() {
+  static int told = -1;
+  static float calm = 0;
+  if (gTrains.ride >= 0) return;
+  const int i = gMetro.whereIs(hero.p);
+  if (i == -1 && (calm += 1) > 600) told = -1;  // back in the street: next time again
+  if (i < 0 || i == told) return;
+  const MetroStation &s = gMetro.stn[i];
+  if (hero.p.y > s.y + .5f || gDash.tipT > 0) return;
+  told = i;
+  calm = 0;
+  for (int e = 0; e < 2; e++)
+    if (!gMetro.links(i, e).empty())
+      gDash.hint("To " + gMetro.changes(i) + ": follow the coloured lines on the floor to the " + (fabsf(cosf(s.yaw)) > .5f ? e ? "west" : "east" : e ? "north" : "south") + " end of the platform", 9);
 }
 // The doors of the train nearest to the player: their tone, their motors. dt: since the last call.
 static void metroDoors(float dt) {
@@ -77086,6 +77219,15 @@ struct Hud {
       distNew = districtAt(s.pos);
       streetNew = address(gMap.nameAt(s.pos), s.pos);
       if (distNew == DS_PARK || streetNew == DS_NAME[distNew]) streetNew.clear();
+      if (gMetro.under(s.pos)) {  // below the street the station counts, and the line
+        const int i = gMetro.whereIs(s.pos);
+        if (i >= 0) {
+          distNew = 1000 + i;
+          streetNew = gMetro.lineName(gMetro.stn[i].line);
+          for (char &c : streetNew) c = (char)toupper((unsigned char)c);
+        } else if (dist >= 0)
+          distNew = dist, streetNew = i == -2 ? "TRANSFER" : street;
+      }
       if (distNew != dist || streetNew != street)
         newT += .25f;
       else
@@ -77116,7 +77258,9 @@ struct Hud {
       const float up = b > .01f ? 1.f : 0.f;
       lift = a < .3f ? up : damp(lift, up, 16, dt);
       y -= 32 * lift;
-      std::string n = DS_NAME[dist];
+      std::string n = dist >= 1000 ? gMetro.stn[dist - 1000].name : DS_NAME[dist];
+      if (dist >= 1000)
+        for (char &c : n) c = (char)toupper((unsigned char)c);
       Fx f = ol(2.8f, Ink::NIGHT, 2);
       f.track = .02f;
       Ink::Turn r(ink, 30, y, -.03f);
@@ -78240,6 +78384,29 @@ struct Chart {
         band(p, 2.6f, 1.3f, C(0x201e25));
         band(p, 1.7f, .8f, C(l.col));
       }
+    for (auto &s : gMetro.stn) {  // the platforms as a bar along the line
+      const vec2 a = MetroMap::place(s, -s.half, 0), b = MetroMap::place(s, s.half, 0);
+      band({a, b}, 5.4f, 2.6f, C(0x201e25));
+      band({a, b}, 3.8f, 1.8f, C(gMetro.line[s.line].col));
+    }
+    for (int pass = 0; pass < 2; pass++)  // where one can change from line to line below the street
+      for (auto &w : gMetro.walk) {
+        const vec2 m{(w.x0 + w.x1) * .5f, (w.z0 + w.z1) * .5f};
+        const float hw = pass ? 4.2f : 6.4f, least = pass ? 2.2f : 3.4f;
+        const vec4 c = pass ? C(0xffffff) : C(0x141218);
+        for (int i : {w.a, w.b, w.c}) {
+          if (i < 0) continue;
+          const MetroStation &s = gMetro.stn[i];
+          const bool ew = fabsf(cosf(s.yaw)) > .5f;  // from the junction to the line, then along it to the middle of the platforms
+          const vec2 k = ew ? vec2{m.x, s.z} : vec2{s.x, m.y};
+          band({m, k}, hw, least, c);
+          band({k, {s.x, s.z}}, hw, least, c);
+          disc(k.x, k.y, hw, c);
+          disc(s.x, s.z, hw * 1.9f, c);
+          if (pass) disc(s.x, s.z, hw * 1.1f, C(gMetro.line[s.line].col));
+        }
+        disc(m.x, m.y, hw, c);
+      }
     for (auto &l : gTram.line) {  // the trams, which run in the open: an unbroken line and a dot for each stop
       const vec3 a = l.place(l.a0, 0), b = l.place(l.a1, 0);
       const std::vector<vec2> p{{a.x, a.z}, {b.x, b.z}};
@@ -78883,7 +79050,11 @@ struct Chart {
       ink.line(cur + d * 8.f, cur + d * 19.f, 2, Ink::C(0xffffff));
     }
     if (hover) {
-      const std::string what_ = !hover->tag ? hover->name : fmt("%s %s: %s", isdigit(hover->tag[0]) ? "LINE" : hover->tag[1] ? "TRAM" : "RER", hover->tag, hover->name);
+      const std::string what_ = !hover->tag ? hover->name : fmt("%s %s: %s", isdigit(hover->tag[0]) ? "LINE" : hover->tag[1] ? "TRAM" : "RER", hover->tag, hover->name) + [&] {
+        for (int i = 0; i < (int)gMetro.stn.size(); i++)
+          if (gMetro.stn[i].name == hover->name && gMetro.line[gMetro.stn[i].line].name == hover->tag && !gMetro.changes(i).empty()) return ", change for " + gMetro.changes(i);
+        return std::string();
+      }();
       float hw = ink.width(FN_CAPS, 14, what_) + 22, hx = clampf(cur.x + 18, 8, W_ - hw - 8);
       ink.box(hx, cur.y - 38, hw, 25, 5, Ink::C(Ink::CAB));
       ink.text(FN_CAPS, 14, hx + 11, cur.y - 25.5f, Ink::C(Ink::NIGHT), what_);
@@ -80436,6 +80607,7 @@ struct Game {
         }
     metroDoors(DT);
     metroGuide();
+    changeGuide();
     tramGuide();
     tramSounds();
     if (vec3 v, to; (hero.mode == PM_FOOT || hero.mode == PM_BOARD) && !hero.dead && gTrams.strikes(hero.p, v, to)) player.byTrain(v, to);
