@@ -37194,10 +37194,10 @@ static const VehSpec VEH[VK_N] = {
      {.14f, .60f, -.35f}, {.25f, 0, -1.45f}, 9000},
     {"Aston Martin DB5", VC_CAR, {2.285f, .60f, .85f}, .745f, .335f, .175f, 1.425f, -1.065f, .69f, 1468, 210, 65, 1.02f, .92f, .60f, .46f, 0, 4,
      {-.24f, .50f, -.35f}, {.0f, 0, -1.45f}, 98000},
-    {"Rivian Delivery Van", VC_CAR, {3.15f, 1.27f, 1.02f}, 1.61f, .38f, .24f, 2.20f, -1.79f, .86f, 3300, 130, 34, .88f, .84f, .54f, .85f, 0, 3,
-     {1.52f, 1.16f, -.47f}, {1.45f, 0, -1.7f}, 52000},
+    {"Rivian Delivery Van", VC_CAR, {3.15f, 1.27f, 1.15f}, 1.61f, .38f, .24f, 2.20f, -1.79f, .985f, 3300, 130, 34, .88f, .84f, .54f, .85f, 0, 3,
+     {1.52f, 1.16f, -.53f}, {1.45f, 0, -1.83f}, 52000},
     {"Rivian R1T",     VC_CAR, {2.755f, .77f, 1.03f}, 1.13f, .42f, .28f, 1.90f, -1.55f, .87f, 3130, 520, 51, 1.02f, .98f, .58f, .58f, .5f, 5,
-     {.34f, .86f, -.43f}, {.45f, 0, -1.65f}, 71000},
+     {.56f, .86f, -.43f}, {.67f, 0, -1.65f}, 71000},
     {"Shuriken 900R",  VC_MOTO, {1.02f, .46f, .33f}, .62f, .31f, .16f, .70f, -.72f, 0, 285, 98, 78, 1.18f, 1.15f, .55f, .55f, 0, 2, {-.12f, .82f, 0},
      {-.1f, 0, -.75f}, 11000},
     {"Night Shift",   VC_MOTO, {1.22f, .50f, .42f}, .62f, .33f, .17f, .95f, -.72f, 0, 390, 62, 54, 1.02f, .90f, .50f, .48f, 0, 2, {-.30f, .70f, 0},
@@ -37299,6 +37299,7 @@ struct VehCtl {
   bool hand = false, horn = false, jump = false;
 };  // thr -1..1 (negative reverses), steer -1..1 (positive turns right), lean -1..1 forward/back on two wheels
 enum DriverKind { DR_NONE = -1, DR_PLAYER = 0, DR_CIVIL = 1, DR_COP = 2, DR_RACER = 3, DR_GANG = 4 };
+static bool blinkPhase(float t, int id) { return fmodf(t * 1.45f + (id & 15) / 16.f, 1.f) < .5f; }  // indicators: lit or dark
 struct Vehicle {  // PARKED and RAIL cars turn into SIM ones when something hits them, and a driverless SIM car that has come to rest goes back to PARKED
   bool on = false;
   int kind = 0, id = 0;
@@ -39123,8 +39124,8 @@ struct CarBuild {
         d.edge = .06f;
         break;
       case VK_EDV:  // the electric parcel van: a tall box with a round forehead and hardly any nose
-        d.plan = {{3.15f, 0},    {3.13f, .40f},  {3.05f, .72f},  {2.88f, .90f},   {2.55f, .985f}, {2.1f, 1.0f}, {.8f, 1.0f},
-                  {-1.8f, 1.0f}, {-2.9f, 1.0f}, {-3.10f, .985f}, {-3.145f, .93f}, {-3.15f, .6f}, {-3.15f, 0}};
+        d.plan = {{3.15f, 0},    {3.13f, .451f},  {3.05f, .812f},  {2.88f, 1.015f},   {2.55f, 1.111f}, {2.1f, 1.127f}, {.8f, 1.127f},
+                  {-1.8f, 1.127f}, {-2.9f, 1.127f}, {-3.10f, 1.111f}, {-3.145f, 1.049f}, {-3.15f, .676f}, {-3.15f, 0}};
         d.sh = {{-3.15f, 1.42f}, {1.9f, 1.42f}, {2.35f, 1.36f}, {2.65f, 1.25f}, {2.9f, 1.17f}, {3.15f, 1.12f}};
         d.ctr = {{-3.15f, 1.42f}, {2.1f, 1.50f}, {2.6f, 1.34f}, {2.95f, 1.21f}, {3.15f, 1.12f}};
         d.side = {{.32f, .10f}, {.40f, .04f}, {.52f, .008f}, {.70f, 0}, {1.2f, 0}, {1.34f, .006f}, {1.42f, .014f}};
@@ -39145,7 +39146,7 @@ struct CarBuild {
         d.C[2] = {-3.06f, 2.63f};
         d.roofUp = .012f;
         d.crown = .13f;
-        d.roofW = .84f;
+        d.roofW = .955f;
         d.bulge = .045f;
         d.bowF = .22f;
         d.bowR = .02f;
@@ -39155,12 +39156,12 @@ struct CarBuild {
       case VK_R1T:  // the electric pickup: upright nose, five seats, a short open bed
         d.plan = {{2.755f, 0},   {2.75f, .45f},   {2.70f, .78f},  {2.58f, .93f},  {2.32f, 1.0f},  {1.8f, 1.022f}, {.5f, 1.028f},
                   {-1.55f, 1.028f}, {-2.3f, 1.015f}, {-2.62f, .98f}, {-2.73f, .86f}, {-2.75f, .5f}, {-2.755f, 0}};
-        d.sh = {{-2.755f, 1.21f}, {-1, 1.21f}, {.9f, 1.18f}, {1.6f, 1.16f}, {2.3f, 1.12f}, {2.755f, 1.09f}};
-        d.ctr = {{-2.755f, 1.21f}, {1.1f, 1.26f}, {1.8f, 1.235f}, {2.4f, 1.17f}, {2.65f, 1.11f}, {2.755f, 1.09f}};
+        d.sh = {{-2.755f, 1.21f}, {-1, 1.21f}, {1.12f, 1.18f}, {1.7f, 1.16f}, {2.3f, 1.12f}, {2.755f, 1.09f}};
+        d.ctr = {{-2.755f, 1.21f}, {1.36f, 1.26f}, {1.9f, 1.235f}, {2.4f, 1.17f}, {2.65f, 1.11f}, {2.755f, 1.09f}};
         d.side = {{.36f, .11f}, {.44f, .055f}, {.56f, .012f}, {.72f, 0}, {.98f, 0}, {1.10f, .012f}, {1.21f, .030f}};
         d.nose = {{.36f, .13f}, {.46f, .03f}, {.54f, 0}, {.74f, 0}, {.80f, .012f}, {1.0f, .018f}, {1.06f, .034f}, {1.2f, .045f}};
         d.tail = {{.36f, .13f}, {.46f, .02f}, {.54f, 0}, {.72f, 0}, {.78f, .018f}, {1.21f, .028f}};
-        d.over = {{-3, .016f}, {1.12f, .014f}, {1.26f, .070f}};
+        d.over = {{-3, .016f}, {1.38f, .014f}, {1.52f, .070f}};
         d.overR = .016f;
         d.y0 = .36f;
         d.yb = .46f;
@@ -39168,9 +39169,9 @@ struct CarBuild {
         d.yR = .76f;
         d.ra = .485f;
         d.flare = .022f;
-        d.A[0] = {1.12f, 1.185f};
-        d.A[1] = {.80f, 1.55f};
-        d.A[2] = {.42f, 1.785f};
+        d.A[0] = {1.38f, 1.185f};
+        d.A[1] = {1.06f, 1.55f};
+        d.A[2] = {.68f, 1.785f};
         d.C[0] = {-1.02f, 1.21f};
         d.C[1] = {-.95f, 1.55f};
         d.C[2] = {-.82f, 1.80f};
@@ -41517,7 +41518,7 @@ struct CarBuild {
     hood(2.90f, 2.57f, c.bowF * .8f);
     // face: one black panel with two rings of light in it
     fascia(o.body, false, 0, sh.uOf(2.70f), c.yF + .006f, {}, paint);
-    const float lt = .69f, lw = .905f;
+    const float lt = .78f, lw = .905f;
     band(o.body, false, 0, .87f, .79f, 1.022f, gloss, .012f, 2);
     o.head = F(lt, lw, 0);
     pair(o.part[VP_LAMP_L], o.part[VP_LAMP_R], [&](Pen &k) {
@@ -41548,8 +41549,8 @@ struct CarBuild {
     doorStrips(.565f, .30f, 1.70f, .87f, 0, 0, clad);
     archRings(clad, .085f, .016f);
     door(0, b, a, inner, 1.04f, 1.12f);
-    o.pivot[VP_DOOR_FL] = {2.0f, .9f, -.97f};
-    o.pivot[VP_DOOR_FR] = {2.0f, .9f, .97f};
+    o.pivot[VP_DOOR_FL] = {2.0f, .9f, -1.09f};
+    o.pivot[VP_DOOR_FR] = {2.0f, .9f, 1.09f};
     glasshouse({{{0, .06f, 0}, {2, 2.08f, 1.52f}, -1}, {{2, 2.01f, 1.45f}, {2, .96f, .94f}, 0}}, .70f, .76f, trim, trim, false);
     // the back: a blue door that rolls up, in a thick dark frame with the lamps let into it
     {
@@ -41576,27 +41577,27 @@ struct CarBuild {
       const int sl = hi ? 9 : 1;
       for (int i = 0; i < sl; i++) {  // its slats
         const float a_ = lerp(y0, y1, (float)i / sl), b_ = lerp(y0, y1, (i + 1.f) / sl);
-        m.bbox({x0 - .010f, a_ + (hi ? .006f : 0), -.74f}, {x0 + .03f, b_, .74f});
+        m.bbox({x0 - .010f, a_ + (hi ? .006f : 0), -.86f}, {x0 + .03f, b_, .86f});
       }
       if (hi) {
         m.st = S(0x123555, M_PLAIN, .7f);
-        m.bbox({x0 - .004f, y0, -.74f}, {x0 + .02f, y1, .74f});
+        m.bbox({x0 - .004f, y0, -.86f}, {x0 + .02f, y1, .86f});
         m.st = trim;
         m.roundBox({x0 - .022f, 1.02f, 0}, {.014f, .022f, .11f}, .01f);
       }
       MB f(&o.body);
       f.st = clad;
-      for (float z : {-.80f, .80f}) {
+      for (float z : {-.925f, .925f}) {
         if (hi)
           f.roundBox({-H + .012f, 1.67f, z}, {.042f, .95f, .068f}, .035f);
         else
           f.box({-H + .012f, 1.67f, z}, {.042f, .95f, .068f});
       }
-      f.box({-H + .012f, 2.59f, 0}, {.042f, .055f, .80f});
+      f.box({-H + .012f, 2.59f, 0}, {.042f, .055f, .925f});
       f.st = S(0x30343a, M_PLAIN, .8f);  // the step
-      f.bbox({-H - .055f, .70f, -.80f}, {-H + .06f, .755f, .80f});
+      f.bbox({-H - .055f, .70f, -.925f}, {-H + .06f, .755f, .925f});
       f.st = S(0x7fd0f0, M_GLOW, .5f, .22f);
-      f.bbox({-H - .058f, .722f, -.70f}, {-H - .05f, .734f, .70f}, 0);
+      f.bbox({-H - .058f, .722f, -.82f}, {-H - .05f, .734f, .82f}, 0);
       const float xl = -H - .032f;
       o.tail = {-H, 1.55f, 0};
       auto lamp = [&](Mesh &q, Finish st, float y, float h, float w, float z, float dx) {
@@ -41605,7 +41606,7 @@ struct CarBuild {
         n.box({xl - dx, y, z}, {.004f, h, w});
       };
       const Finish ruby = S(0x8e0d13, M_PLAIN, .10f), red = S(0xa80f12, M_GLOW, .5f, 0), stop = S(0xff2214, M_GLOW, .5f, .28f), amber = S(0xff9a1e, M_GLOW, .5f, .30f), white = S(0xf4f8ff, M_GLOW, .5f, .25f);
-      for (float z : {-.80f, .80f}) {
+      for (float z : {-.925f, .925f}) {
         lamp(o.body, ruby, 1.67f, .84f, .012f, z, 0);
         lamp(o.body, ruby, 1.62f, .13f, .034f, z, .001f);
         lamp(o.body, S(0xc46a12, M_PLAIN, .1f), 1.40f, .06f, .034f, z, .001f);
@@ -41615,10 +41616,10 @@ struct CarBuild {
         lamp(o.lit[LT_REV], white, 1.26f, .05f, .034f, z, .004f);
         lamp(o.lit[z < 0 ? LT_IND_L : LT_IND_R], amber, 1.40f, .06f, .034f, z, .004f);
       }
-      lamp(o.body, ruby, 2.59f, .012f, .70f, 0, 0);
-      lamp(o.lit[LT_TAIL], red, 2.59f, .012f, .70f, 0, .003f);
+      lamp(o.body, ruby, 2.59f, .012f, .82f, 0, 0);
+      lamp(o.lit[LT_TAIL], red, 2.59f, .012f, .82f, 0, .003f);
       lamp(o.lit[LT_BRAKE], stop, 2.59f, .012f, .30f, 0, .005f);
-      o.pivot[VP_TRUNK] = {-H + .06f, 1.5f, -.96f};
+      o.pivot[VP_TRUNK] = {-H + .06f, 1.5f, -1.09f};
     }
     seats({s.seat}, 0);
     cockpit(2.40f, .70f, 1.42f, .86f, inner, .50f, false);
@@ -41640,11 +41641,11 @@ struct CarBuild {
       ln(.82f);
       ln(-2.62f);
       k.m.st = S(0x9fc4dc, M_PLAIN, .3f, .06f);  // side marker
-      k.m.roundBox({-2.4f, .69f, 1.0f}, {.05f, .010f, .012f}, .006f);
+      k.m.roundBox({-2.4f, .69f, 1.13f}, {.05f, .010f, .012f}, .006f);
     });
     MB m(&o.body);  // the wall behind the driver
     m.st = S(0x4a5058, M_PLAIN, .8f);
-    m.bbox({.62f, .5f, -.80f}, {.66f, 2.40f, .80f});
+    m.bbox({.62f, .5f, -.92f}, {.66f, 2.40f, .92f});
   }
   void r1t() {
     const CarDef &c = sh.d;
@@ -41657,7 +41658,7 @@ struct CarBuild {
     inner = S(0x4a4640, M_PLAIN, .7f);
     const Finish clad = S(0x232629, M_PLAIN, .65f), gloss = S(0x0b0c0e, M_PLAIN, .10f), led = S(0xeef2f5, M_PLAIN, .12f, .10f), beam = S(0xf4f8ff, M_GLOW, .5f, .36f), silver = S(0xb4b9bd, M_METAL, .3f, 0, .8f);
     setHelm(.46f, .31f);
-    hood(2.52f, 1.28f, c.bowF * .8f);
+    hood(2.52f, 1.54f, c.bowF * .8f);
     // face: a line of light from wing to wing, and two upright lamps standing across it
     fascia(o.body, false, 0, sh.uOf(2.40f), c.yF + .006f, {}, paint);
     const float lt = .60f, lw = .905f, y0 = .958f, y1 = .986f, te = sh.uOf(2.46f);
@@ -41729,11 +41730,11 @@ struct CarBuild {
     both(o.lit[LT_BRAKE], [&](Pen &k) { line_(k, stop, .30f, rt - .01f, v0 + .020f, v1 - .010f, .0105f); });
     both(o.lit[LT_REV], [&](Pen &k) { line_(k, S(0xf4f8ff, M_GLOW, .5f, .25f), lipT + .01f, rt - .02f, v0 - .060f, v0 - .032f, .0085f); });
     pair(o.lit[LT_IND_L], o.lit[LT_IND_R], [&](Pen &k) { line_(k, S(0xff9a1e, M_GLOW, .5f, .30f), lipT + .01f, rt - .02f, v0 - .020f, v0 + .010f, .0085f); });
-    side4(line(1.07f, 1.08f), line(.05f, .04f), line(.04f, .03f), line(-.965f, -.945f, .5f, 1.1f, .01f), 2.40f, xt, clad);
+    side4(line(1.32f, 1.33f), line(.19f, .18f), line(.18f, .17f), line(-.965f, -.945f, .5f, 1.1f, .01f), 2.40f, xt, clad);
     archRings(clad, .060f, .015f);
-    both(o.body, [&](Pen &k) { strip(k, c.axF - c.ra, 1.08f, .515f, .11f, .014f, clad), strip(k, c.axR - c.ra, xt, .515f, .11f, .014f, clad); });
-    doorStrips(.515f, .11f, 1.07f, .05f, .04f, -.96f, clad);
-    glasshouse({{{0, .06f, 0}, {2, .085f, .035f}, 0}, {{2, .000f, -.045f}, {1, .30f, 0}, 1}}, .86f, .92f, trim, gloss);
+    both(o.body, [&](Pen &k) { strip(k, c.axF - c.ra, 1.33f, .515f, .11f, .014f, clad), strip(k, c.axR - c.ra, xt, .515f, .11f, .014f, clad); });
+    doorStrips(.515f, .11f, 1.32f, .19f, .18f, -.96f, clad);
+    glasshouse({{{0, .06f, 0}, {2, .225f, .175f}, 0}, {{2, .140f, .095f}, {1, .30f, 0}, 1}}, .86f, .92f, trim, gloss);
     sleek(o.body, .02f, .98f, -.90f, .90f, S(0x0c1013, M_METAL, .06f, 0, .35f), .0025f);
     // the bed
     {
@@ -41780,12 +41781,12 @@ struct CarBuild {
       g.bbox({-H + .055f, yt - .006f, -zi - .02f}, {x0, yt + .012f, zi + .02f});
       o.pivot[VP_TRUNK] = {-H + .09f, yf - .02f, 0};
     }
-    seats({s.seat, {-.60f, s.seat.y + .02f, 0}}, .66f);
-    cockpit(1.16f, -1.0f, 1.18f, .90f, inner, .50f, true);
+    seats({s.seat, {-.52f, s.seat.y + .02f, 0}}, .66f);
+    cockpit(1.42f, -1.0f, 1.18f, .90f, inner, .50f, true);
     underside(.38f, 2.5f, -2.6f, .86f);
-    boot(1.32f, 2.44f, .66f, .70f, 1.02f);
+    boot(1.58f, 2.44f, .66f, .70f, 1.02f);
     plates(.675f, .650f, VP_BUMP_R, .022f, .026f);
-    mirrors(.86f, 1.30f, trim, {.06f, .085f, .115f});
+    mirrors(1.12f, 1.30f, trim, {.06f, .085f, .115f});
   }
   void truck() {
     const CarDef &c = sh.d;
@@ -56766,7 +56767,7 @@ inline void Garage::draw(const Snap &s, const View &vw) {
     vec3 c = lerp(lerp(o.col, vec3{.36f, .33f, .28f}, dirt), vec3{.030f, .026f, .024f}, char_ * .94f);
     vec4 tint{c.x, c.y, c.z, 1};
     // lamps burn at any distance
-    const bool on = fmodf(s.t * 1.45f + (id & 15) / 16.f, 1.f) < .5f;
+    const bool on = blinkPhase(s.t, id);
     const int L = char_ > .85f ? o.lights & VL_FIRE : o.lights;
     const uint32_t gone = o.broken;
     auto lit = [&](int m, int def = -1) {
@@ -64175,6 +64176,8 @@ struct Player {
     c.locked = false;
     c.in = VehCtl();
     hero.veh = target;
+    turned = 0;
+    yawWas = c.yaw();
     mode(c.s().cls == VC_CAR ? PM_CAR : PM_BIKE);
     wire = c.engine || c.s().cls == VC_BICYCLE ? 0 : .5f;
     c.engine = c.s().cls != VC_BICYCLE;
@@ -65695,6 +65698,31 @@ struct Player {
   }
 
   // ---- at the wheel ----
+  static const int BLINK = VL_LEFT | VL_RIGHT;
+  float turned = 0, yawWas = 0;  // how far the car has come round since the blinker went on
+  bool blinkOn = false;
+  // The stalk: VL_LEFT, VL_RIGHT or both for the hazard lights. The same again switches it off, and so does either of them while the hazards are on.
+  void signal(int side) {
+    Vehicle &c = cars.v[hero.veh];
+    if (c.s().cls != VC_CAR) return;
+    const int was = c.lights & BLINK;
+    c.lights = (c.lights & ~BLINK) | (was == side ? 0 : side);
+    turned = 0;
+    yawWas = c.yaw();
+    snd.play(SX_CLICK, .22f, 0, was == side ? 1.1f : 1.5f);
+  }
+  void blinkers(Vehicle &c) {
+    const float y = c.yaw();
+    const int b = c.lights & BLINK;
+    if (b == VL_LEFT || b == VL_RIGHT) {
+      turned += wrapPi(y - yawWas) * (b == VL_RIGHT ? 1 : -1);
+      if (turned > .8f && fabsf(c.in.steer) < .1f) c.lights &= ~BLINK;  // round the corner: it springs back
+    }
+    yawWas = y;
+    const bool on = b && blinkPhase(gTime, c.id);
+    if (on != blinkOn && b) snd.play(SX_CLICK, .09f, 0, on ? 2.1f : 1.7f);
+    blinkOn = on;
+  }
   void driving(const Input &in, float dt) {
     Vehicle &c = cars.v[hero.veh];
     if (!c.on) {
@@ -65730,6 +65758,11 @@ struct Player {
     k.horn = in.down[K_HORN] && c.kind != VK_POLICE;
     if (in.hit[K_HORN] && c.kind == VK_POLICE) c.siren = !c.siren;
     if (k.horn && in.hit[K_HORN]) gEvents.push(EV_HORN, c.p, 1, c.id, 0);
+    if (!two) {
+      if (in.hit[K_Q]) signal(VL_LEFT);
+      if (in.hit[K_X]) signal(BLINK);  // the right one is on E, once nobody else wants that key: see Missions
+      blinkers(c);
+    }
     k.lean = two ? (in.down[K_MANUAL] || in.down[K_X] ? 1.f : air ? -go_ : 0) : 0;
     if (in.hit[K_RESET] && len(c.v) < 3 && c.up().y < .7f) {
       vec3 f = flat(c.fwd());
@@ -79110,6 +79143,7 @@ void Missions::step(float dt) {
   if (!enter) t += dt;
   total += dt;
   for (auto &a : act) a.step(dt);
+  if (gKeys.act && !talking() && hero.mode == PM_CAR && hero.veh >= 0 && !hero.dead && !hero.busted) player.signal(VL_RIGHT);
   gKeys = Keys();
 }
 // ============================================================================
@@ -80131,7 +80165,7 @@ static const KeySheet &keySheet(int g) {
        IC_CAR,
        {{"W", "Gas"}, {"S", "Brake"}, {"A D", "Steer"}, {"SPACE", "Handbrake"}, {"F", "Get out"}, {"B", "Radio"}, {"M", "Map"}, {"H", "Horn"}},
        {{"DRIVE", {{"W", "Gas"}, {"S", "Brake, reverse"}, {"A D", "Steer"}, {"SPACE", "Handbrake"}, {"V", "Look back"}, {"MOUSE", "Look around"}}},
-        {"CAR", {{"F", "Get out, bail at speed"}, {"H", "Horn, siren in a patrol car"}, {"R", "Back on the wheels"}, {"C", "Chase, far, hood view"}}},
+        {"CAR", {{"F", "Get out, bail at speed"}, {"H", "Horn, siren in a patrol car"}, {"Q E", "Blinkers left, right"}, {"X", "Hazard lights"}, {"R", "Back on the wheels"}, {"C", "Chase, far, hood view"}}},
         DIAL}},
       {"IN THE WATER",
        IC_SWIM,
@@ -80606,6 +80640,10 @@ struct Hud {
       float x = cx + (i & 1 ? B + 1 : -B - 4), y = i < 2 ? cy - L * .60f : cy + L * .62f;
       ink.box(x, y - 5, 3, 10, 1.4f, C(gone ? Ink::STOP : 0xc9c3b4, gone && fmodf(t, .5f) < .25f ? .3f : 1));
     }
+    if (blinkPhase(gTime, c.id))
+      for (int q : {-1, 1})
+        if (c.lights & (q < 0 ? VL_LEFT : VL_RIGHT))
+          for (float y : {cy - L + 1, cy + L - 8}) ink.box(cx + q * B * .86f - 5, y, 10, 7, 2.5f, C(0xffa21f));
     if (c.lights & VL_FIRE || c.health < .3f) ink.icon(IC_FLAME, cx, cy - L * .55f, 25, C(fmodf(t, .36f) < .18f ? 0xffffff : 0xff7a1f), ol(2.2f));
   }
 
@@ -81393,6 +81431,7 @@ struct Hud {
             if (gun()) row.insert(row.begin() + (long)i + 1, {"Q", "Aim"});
             break;
           }
+      if (g == GU_CAR && s.veh >= 0 && (cars.v[s.veh].lights & Player::BLINK) == Player::BLINK) row.insert(row.begin(), {"X", "Hazards off"});
       if (g == GU_CAR && s.veh >= 0 && cars.v[s.veh].kind == VK_POLICE)
         for (auto &r : row)
           if (!strcmp(r.d, "Horn")) r.d = "Siren";
