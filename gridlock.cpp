@@ -3174,9 +3174,11 @@ struct Renderer {
     t = Target();
   }
   void resize(int w, int h) {
-    if (w == W && h == H) return;
+    const int smp = lite ? liteSamples : 4;
+    if (w == W && h == H && smp == samples) return;
     W = w;
     H = h;
+    samples = smp;
     if (msFb) {
       glDeleteFramebuffers(1, &msFb);
       glDeleteRenderbuffers(1, &msCol);
@@ -3186,11 +3188,11 @@ struct Renderer {
     glBindFramebuffer(GL_FRAMEBUFFER, msFb);
     glGenRenderbuffers(1, &msCol);
     glBindRenderbuffer(GL_RENDERBUFFER, msCol);
-    glRenderbufferStorageMultisample(GL_RENDERBUFFER, 4, GL_RGBA16F, w, h);
+    glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA16F, w, h);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, msCol);
     glGenTextures(1, &msDep);
     glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, msDep);
-    glTexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, 4, GL_DEPTH_COMPONENT32F, w, h, GL_TRUE);
+    glTexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, samples, GL_DEPTH_COMPONENT32F, w, h, GL_TRUE);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D_MULTISAMPLE, msDep,
                            0);  // a texture, so the post passes can read depth without a resolve
     for (Target *t : {&hdr, &refl, &zT, &ssrT, &aoT, &aoB, &airT}) freeTarget(*t);
@@ -3290,6 +3292,7 @@ struct Renderer {
     fr.envA.x *= 1 - below;  // down there it is never night
   }
   // Lights go into a texture, and each 7 m cell of a grid around the camera lists the ones that reach it.
+  int liteLamps = 8, liteSamples = 2, samples = 0;  // for slow graphics: lamps to a patch of ground, and samples to a pixel
   void gridLights(vec3 eye) {
     const float R = CELL * GRID * .5f;
     float x0 = floorf(eye.x / CELL) * CELL - R, z0 = floorf(eye.z / CELL) * CELL - R;
@@ -3322,6 +3325,7 @@ struct Renderer {
     static std::vector<uint8_t> cnt;
     cell.resize((size_t)GRID * GRID * 16);
     cnt.assign((size_t)GRID * GRID, 0);
+    const int most = lite ? liteLamps : 16;  // each lamp costs time in every pixel it may reach
     for (int n = 0; n < (int)ord.size(); n++) {
       const Light &l = lights[ord[n].i];
       bool spot = l.cone > 0;
@@ -3345,9 +3349,9 @@ struct Renderer {
           int ci = b * GRID + a;
           Slot *s = &cell[(size_t)ci * 16];
           int nn = cnt[ci];
-          if (nn == 16) {
-            if (s[15].k >= k) continue;
-            nn = 15;
+          if (nn == most) {
+            if (s[most - 1].k >= k) continue;
+            nn = most - 1;
           }
           int at = nn;
           while (at > 0 && s[at - 1].k < k) {
@@ -7419,6 +7423,7 @@ struct Kit {
     s.hz = h.z;
     s.cs = cosf(yaw);
     s.sn = sinf(yaw);
+    if (y0 == 0 && ya > 12) y0 = std::max(y0, std::min(terrainY(c.x, c.z), ya) - 2.f);  // what stands on the heights does not reach down into the tunnels below
     s.y0 = y0;
     s.ya = ya;
     s.yb = yb;
@@ -70906,6 +70911,7 @@ inline float Traffic::density(int id) const {
   if (q.kind == RK_STREET) k *= stHW(33) < q.hw ? .85f : ds == DS_HELLS || ds == DS_TURTLE ? .55f : .72f;
   if (q.kind == RK_BROADWAY) k *= 1.05f;
   if (l.spd > 16) k = std::min(k, 3.4f);
+  if (q.kind == RK_JERSEY && q.hw < UnionHill::HW + .1f) k *= .65f;  // narrow streets on the hill, crossings without lights
   return k * day * .01f * geo[id].ease;
 }
 inline int Traffic::kindFor(int id) {
