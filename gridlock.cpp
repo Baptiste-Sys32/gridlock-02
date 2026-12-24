@@ -25728,7 +25728,7 @@ struct Kit {
       for (float s : {-1.f, 1.f}) {
         const vec3 u = P(e * L, s * W, H), v = P(e * (L + R_), s * W, .02f), w = P(e * L, s * W, 0);
         const vec3 out = P(0, s, 0) - P(0, 0, 0);
-        if (dot(cross(v - u, w - u), out) > 0) m.quad(u, v, w, w); else m.quad(w, w, v, u);
+        if (dot(cross(v - u, w - u), out) > 0) m.quad(u, v, w, w); else m.quad(v, u, w, w);
       }
       if (fine) {
         const vec3 c = P(e * (L + R_ * .5f), 0, 0);
@@ -31272,6 +31272,503 @@ struct MetroNow {
 };
 static MetroNow gTrains;
 
+// ---- the trams that run ----
+// Citadis 402: seven bodies on four bogies, 43.7 m. They are driven, not timed: the lights, the stop ahead, the tram in front, whoever stands on the track.
+struct TramS {
+  float at = 0, v = 0, open = 0, since = 0;       // its middle along the street, speed, its doors, seconds it has been standing
+  int8_t line = -1, way = 0, stop = -1, next = 0;  // stop: where it stands or -1; next: the stop ahead, or the one it stands at
+  uint8_t flags = 0;                               // 1 brakes
+};
+struct TramBody {
+  static const int N = 7;
+  enum Kind { CAB, LONG, SHORT };
+  static constexpr float HALF = 21.85f, OUT = 1.325f, IN = 1.215f, FLOOR = .33f, DOOR = 2.26f, CEIL = 2.46f, ROOF = 2.98f, WAY = .60f, BULK = 1.45f, NOSE = 3.675f, FRAME = .20f;
+  static Kind kind(int i) { return i == 0 || i == N - 1 ? CAB : i & 1 ? LONG : SHORT; }
+  static float len_(int i) { return kind(i) == CAB ? 7.35f : kind(i) == LONG ? 7.4f : 3.4f; }
+  static float mid(int i) {  // from the middle of the tram towards the end the line counts to, where body 0 is
+    float x = HALF;
+    for (int k = 0; k < i; k++) x -= len_(k);
+    return x - len_(i) * .5f;
+  }
+  struct Door {
+    float x, hw;
+  };
+  static const std::vector<Door> &doors(Kind k) {
+    static const std::vector<Door> cab{{-1.95f, .42f}}, lng{{-1.95f, .66f}, {1.95f, .66f}}, none;
+    return k == CAB ? cab : k == LONG ? lng : none;
+  }
+  struct Box {
+    float x0, x1, z0, z1, y1;  // from the floor up to y1
+    bool seat;
+    int back;
+  };
+  static const std::vector<Box> &inside(Kind k) {  // the casings over the wheels, the seats. back: 1 leans against x1, -1 against x0
+    static std::vector<Box> all[3];
+    auto &o = all[k];
+    if (!o.empty()) return o;
+    for (float s : {-1.f, 1.f}) {
+      auto add = [&](float a, float b, float y, bool seat, int back, float in = .40f) { o.push_back({a, b, std::min(s * in, s * IN), std::max(s * in, s * IN), y, seat, back}); };
+      if (k == LONG) {
+        add(-1.16f, -.70f, FLOOR + .92f, true, -1);
+        add(.70f, 1.16f, FLOOR + .92f, true, 1);
+      } else {
+        const float a = k == CAB ? -1.10f : -1.30f, b = k == CAB ? 1.30f : 1.30f;
+        add(a, b, FLOOR + .24f, false, 0, .38f);
+        add(a, a + .46f, FLOOR + 1.16f, true, -1);
+        add(b - .46f, b, FLOOR + 1.16f, true, 1);
+      }
+    }
+    return o;
+  }
+};
+struct TramNow {
+  static const int MAX = 14;
+  struct Car {
+    int tram, mod, side;  // side: where the platform is in its own frame, 1 right -1 left 0 none
+    TramBody::Kind kind;
+    CarPose P;
+    float open, v;
+  };
+  struct Thing {
+    vec3 p, f, v;
+    float hx, hz;
+  };  // what may be in the way
+  struct Mind {
+    float shut = -1, bell = 0, look = 0, slow = 0;  // shut: seconds since the doors were told to close; look: until the lights are looked at again
+    bool pass = false, tone = false, rang = false, opens = false, shuts = false;
+  };
+  std::vector<TramS> t;
+  std::vector<Mind> mind;
+  std::vector<Thing> thing;
+  double leftAt[4][2] = {};  // when a tram last left either end of a line
+  double clock = 0;
+  bool ready = false;
+  std::vector<Car> car;
+  int ride = -1;  // tram * 10 + body the player is in
+  bool onFoot = true;
+  vec3 speed, at_;
+  static constexpr float VM = 13.9f, ACC = 1.0f, BRK = 1.1f, SLOW = 5.5f, GAP = 4.6f;  // GAP: from the edge of a side street to where a tram waits
+  static float edge(int n) { return stHW(n); }
+
+  static CarPose pose(const TramS &q, int i) {
+    const TramLine &l = gTram.line[q.line];
+    const float m = q.at + TramBody::mid(i), h = TramBody::len_(i) * .5f;
+    vec3 a = l.place(m + h, l.v(q.way, m + h)), b = l.place(m - h, l.v(q.way, m - h));
+    if (i == TramBody::N - 1) std::swap(a, b);  // the other cab looks the other way
+    const vec3 d = a - b;
+    return {(a + b) * .5f, atan2f(d.z, d.x), 0};
+  }
+  static int side(const TramS &q, int i) {  // of the platform
+    const TramLine &l = gTram.line[q.line];
+    const int s = l.v(q.way, q.at) > 0 ? -1 : 1;
+    return i == TramBody::N - 1 ? -s : s;
+  }
+  static void around(const std::vector<TramS> &t, vec3 p, float R, std::vector<Car> &o) {
+    o.clear();
+    for (int k = 0; k < (int)t.size(); k++) {
+      const TramS &q = t[k];
+      if (q.line < 0) continue;
+      const TramLine &l = gTram.line[q.line];
+      if (len(flat(l.place(q.at, 0) - p)) > R + TramBody::HALF + 4) continue;
+      for (int i = 0; i < TramBody::N; i++) {
+        Car c{k, i, q.stop >= 0 ? side(q, i) : 0, TramBody::kind(i), pose(q, i), q.stop >= 0 ? q.open : 0, q.v};
+        if (len(flat(c.P.p - p)) < R + TramBody::len_(i) * .5f) o.push_back(c);
+      }
+    }
+  }
+
+  // ---- driving ----
+  static float reach(float v, float d) { return sqrtf(v * v + 2 * BRK * std::max(0.f, d)); }
+  static float wantV(const TramLine &l, const TramS &q, float at, int next) {  // what the track and the next stop allow with its middle at `at`
+    const float d = q.way ? -1.f : 1.f, nose = at + d * TramBody::HALF, tail = at - d * TramBody::HALF;
+    const float c0 = q.way ? l.x1 : l.x0, c1 = q.way ? l.x1 - TramLine::OVER : l.x0 + TramLine::OVER;
+    float v = VM;
+    if ((c0 - nose) * d > 0) v = std::min(v, reach(SLOW, (c0 - nose) * d));
+    else if ((c1 - tail) * d > 0) v = std::min(v, SLOW);
+    const float D = (l.stop[next].at - at) * d;
+    return std::min(v, reach(0, D));
+  }
+  // The side street ahead of a front end. n: its number; d: how far to the line where one waits, INF without one.
+  static float cross_(const TramLine &l, int way, float nose, int &n) {
+    float best = 1e9f;
+    n = -1;
+    if (l.ns)
+      for (int k = ST_LO; k <= ST_HI; k++) {
+        const float d = way ? nose - (stZ(k) + edge(k) + GAP) : stZ(k) - edge(k) - GAP - nose;
+        if (d > -1.2f && d < best) best = d, n = k;
+      }
+    return best;
+  }
+  // May tram k, starting after `delay` seconds, go over street n without anybody having to wait for its tail?
+  bool passable(int k, int n, float delay, float time) const {
+    const TramS &q = t[k];
+    const TramLine &l = gTram.line[q.line];
+    const float d = q.way ? -1.f : 1.f, line_ = stZ(n) - d * (edge(n) + GAP), far_ = stZ(n) + d * (edge(n) + 1);
+    const int nd = gMap.grid[A12][n];
+    for (int u = 0; u < (int)t.size(); u++)
+      if (const TramS &o = t[u]; u != k && o.line == q.line) {
+        if (o.way == q.way && (o.at - q.at) * d > 0 && (o.at - d * TramBody::HALF - far_) * d < TramBody::HALF * 2 + 6 && o.v < 6) return false;  // no room beyond
+        // the end of the line is taken by one at a time
+        const float e = q.way ? l.x0 + TramLine::OVER : l.x1 - TramLine::OVER;
+        if (fabsf(line_ - e) < 40 && (o.at + d * TramBody::HALF - e) * d > -8) return false;
+      }
+    if (nd < 0 || !gMap.node[nd].signal) return true;
+    float at = q.at, v = q.v, T = delay, t0 = -1;
+    int next = q.next;
+    if (q.stop >= 0) next += q.way ? -1 : 1;
+    if (next < 0 || next >= (int)l.stop.size()) return true;
+    const float dt = .2f;
+    for (int i = 0; i < 400; i++) {
+      if (t0 < 0 && (at + d * TramBody::HALF - line_) * d >= 0) t0 = T;
+      if ((at - d * TramBody::HALF - far_) * d >= 0) break;
+      const float w = wantV(l, q, at, next);
+      v += clampf(w - v, -BRK * 1.3f * dt, ACC * dt);
+      v = std::max(v, .2f);
+      at += d * v * dt;
+      T += dt;
+    }
+    if (t0 < 0) t0 = 0;
+    const float t1 = std::max(t0, T - RoadMap::YEL - RoadMap::ALLRED + 1.2f);
+    return t1 - t0 < RoadMap::G_AV && gMap.light(nd, 0, time + t0 - .2f) == SG_GREEN && gMap.light(nd, 0, time + t1) == SG_GREEN;
+  }
+  void drive(int k, float dt, float time) {
+    TramS &q = t[k];
+    Mind &m = mind[k];
+    const TramLine &l = gTram.line[q.line];
+    const int last = (int)l.stop.size() - 1;
+    m.bell -= dt;
+    m.look -= dt;
+    m.rang = m.tone = m.opens = m.shuts = false;
+    if (q.stop >= 0) {
+      q.v = 0;
+      q.flags = 1;
+      const float was = q.since;
+      q.since += dt;
+      if (q.stop == (q.way ? 0 : last) && q.since > 3) q.way ^= 1;  // the driver walks to the other end
+      const bool first = q.stop == (q.way ? last : 0);
+      if (m.shut < 0) {
+        if (was < .7f && q.since >= .7f) m.opens = true;
+        q.open = smooth(.7f, 2.2f, q.since);
+        if (q.since < (first ? 22.f : 14.f) || (first && clock - leftAt[q.line][q.way] < l.every) || m.look > 0) return;
+        m.look = .25f;
+        int n;
+        const float nose = q.at + (q.way ? -1.f : 1.f) * TramBody::HALF;
+        cross_(l, q.way, nose, n);
+        if (n >= 0 && !passable(k, n, 3.6f, time)) return;
+        m.shut = 0;
+        m.tone = true;
+        return;
+      }
+      const float s0 = m.shut;
+      m.shut += dt;
+      if (s0 < 1.3f && m.shut >= 1.3f) m.shuts = true;
+      q.open = 1 - smooth(1.3f, 2.9f, m.shut);
+      if (m.shut < 3.5f) return;
+      if (first) leftAt[q.line][q.way] = clock;
+      q.stop = -1;
+      q.next += q.way ? -1 : 1;
+      q.since = 0;
+      q.open = 0;
+      m.shut = -1;
+      m.look = 0;
+      m.pass = true;
+      return;
+    }
+    const float d = q.way ? -1.f : 1.f, nose = q.at + d * TramBody::HALF, tail = q.at - d * TramBody::HALF;
+    float want = wantV(l, q, q.at, q.next), brake = BRK * 1.35f;
+    int n;
+    const float far_ = cross_(l, q.way, nose, n);
+    if (n >= 0 && far_ < q.v * q.v / (2 * BRK) + 12) {
+      if (m.look <= 0) {
+        m.look = .25f;
+        const bool ok = passable(k, n, 0, time);
+        if (ok || q.v * q.v / 2.7f < far_ - .3f) m.pass = ok;  // too late to stop: go on
+      }
+      if (!m.pass) want = std::min(want, reach(0, far_ - .3f));
+    } else
+      m.pass = false, m.look = 0;
+    for (int u = 0; u < (int)t.size(); u++)
+      if (const TramS &o = t[u]; u != k && o.line == q.line && o.way == q.way && (o.at - q.at) * d > 0) want = std::min(want, o.v + reach(0, (o.at - d * TramBody::HALF - nose) * d - 5));
+    bool block = false;
+    for (const Thing &g : thing) {
+      const vec2 e = l.local(g.p);
+      const float ahead = (e.x - nose) * d;
+      if (ahead < -1 || ahead > 70) continue;
+      const float fa = l.ns ? g.f.z : g.f.x, fv = l.ns ? -g.f.x : g.f.z, va = (l.ns ? g.v.z : g.v.x) * d, vv = l.ns ? -g.v.x : g.v.z;
+      const float ea = fabsf(fa) * g.hx + fabsf(fv) * g.hz, ev = fabsf(fv) * g.hx + fabsf(fa) * g.hz;
+      const float off = e.y - l.v(q.way, e.x), gap = ahead - ea, half = TramBody::OUT + ev + .15f;
+      if (gap < -.6f) continue;
+      const float t0 = gap / std::max(q.v, 1.5f), t1 = (gap + 2 * ea + 1) / std::max(q.v, 1.5f);
+      if (fabsf(off) < half) {
+        if (fabsf(vv) > .9f && (half - off * sgn(vv)) / fabsf(vv) + .3f < t0) continue;  // gone by then
+      } else {
+        if (off * vv >= 0 || fabsf(vv) < .8f || fabsf(off) > 9) continue;
+        const float in = (fabsf(off) - half) / fabsf(vv), out = (fabsf(off) + half) / fabsf(vv);
+        if (in > t1 || out + .3f < t0 || in > 3) continue;
+      }
+      const float room = gap - 1.6f, w = gap < .4f && va < q.v + .5f ? 0.f : std::max(0.f, va) + reach(0, room);  // whatever it has run into: stop
+      if (w < want) {
+        want = w;
+        block = block || w < q.v - .4f || q.v < .3f;
+        if (w <= 0) brake = 2.9f;
+        else if (q.v > va) brake = std::max(brake, std::min(2.9f, 1.15f * (q.v - std::max(0.f, va)) * (q.v - std::max(0.f, va)) / (2 * std::max(.3f, room))));
+      }
+    }
+    if (block && m.bell <= 0) m.rang = true, m.bell = q.v > 2 ? 2.2f : 6;
+    const float v0 = q.v;
+    q.v = std::max(0.f, q.v + clampf(want - q.v, -brake * dt, ACC * dt));
+    q.flags = q.v < v0 - 1e-5f || q.v < .05f;
+    q.at += d * (v0 + q.v) * .5f * dt;
+    if (n >= 0 && !m.pass) {  // never creeps over the line
+      const float to = nose + d * far_;
+      if (far_ > 0 && (q.at + d * TramBody::HALF - to) * d > 0) q.at = to - d * TramBody::HALF, q.v = 0;
+    }
+    (void)tail;
+    const float D = (l.stop[q.next].at - q.at) * d;
+    if (D < .05f) {
+      q.at = l.stop[q.next].at;
+      q.v = 0;
+      q.stop = q.next;
+      q.since = q.open = 0;
+      m.shut = -1;
+    }
+  }
+  void start(float time) {
+    t.clear();
+    mind.clear();
+    thing.clear();
+    ride = -1;
+    for (int i = 0; i < (int)gTram.line.size(); i++) {
+      const TramLine &l = gTram.line[i];
+      const int n = (int)l.stop.size(), half = l.trams / 2;
+      for (int k = 0; k < l.trams; k++) {
+        TramS q;
+        q.line = (int8_t)i;
+        q.way = k >= half;
+        q.stop = q.next = (int8_t)(k < half ? k * (n - 1) / half : n - 1 - (k - half) * (n - 1) / (l.trams - half));
+        q.at = l.stop[q.stop].at;
+        t.push_back(q);
+        mind.push_back({});
+      }
+      leftAt[i][0] = leftAt[i][1] = -1000;
+    }
+    const float dt = .05f;
+    const int warm = 9000;
+    clock = -warm * dt;
+    for (int i = 0; i < warm; i++) {
+      clock += dt;
+      for (int k = 0; k < (int)t.size(); k++) drive(k, dt, time + (float)clock);
+    }
+    clock = 0;
+    for (auto &l : leftAt)
+      for (double &q : l) q = std::min(q, 0.);
+    for (Mind &m : mind) m.rang = m.tone = m.opens = m.shuts = false;
+    ready = true;
+  }
+  // Will a tram be at `at` on the track of way w while a car crosses there, from t0 to t1 seconds from now?
+  bool comes(int line, float at, float t0, float t1) const {
+    for (const TramS &q : t) {
+      if (q.line != line) continue;
+      const float d = q.way ? -1.f : 1.f, nose = (at - (q.at + d * TramBody::HALF)) * d, tail = (at - (q.at - d * TramBody::HALF)) * d;
+      if (tail < -1.6f) continue;
+      if (nose < 1.6f) {
+        if (q.v < .1f || (tail + 1.6f) / std::max(q.v, 1.f) + .3f > t0) return true;
+        continue;
+      }
+      if (nose > 110) continue;
+      const Mind &m = mind[&q - t.data()];
+      if (q.stop >= 0 && (m.shut < 0 || m.shut + t1 < 3)) continue;
+      if (q.v < .1f && q.stop < 0) continue;  // waits for its light
+      const float t = (sqrtf(q.v * q.v + 2 * ACC * (nose - 1.6f)) - q.v) / ACC;
+      if (t < t1 + .8f) return true;
+    }
+    return false;
+  }
+
+  // ---- whoever is in one ----
+  bool near(vec3 p) const { return !car.empty() && len(p - at_) < 40; }
+  template <class F>
+  static void walls(const Car &c, bool feet, F &&box) {  // box(x0, x1, z0, z1, top over the rail). feet: only those on foot get in
+    const float H = TramBody::len_(c.mod) * .5f, IN = TramBody::IN, OUT = TramBody::OUT, W_ = TramBody::WAY, E = H - TramBody::FRAME;
+    for (float w : {-1.f, 1.f}) {
+      const float o = w == c.side && feet ? c.open : 0;
+      float a = -H;
+      for (auto &q : TramBody::doors(c.kind)) {
+        box(a, q.x - q.hw, w * IN, w * OUT, 9.f);
+        if (o < .98f) {
+          box(q.x - q.hw, q.x - q.hw * o, w * IN, w * OUT, 9.f);
+          box(q.x + q.hw * o, q.x + q.hw, w * IN, w * OUT, 9.f);
+        }
+        a = q.x + q.hw;
+      }
+      box(a, H, w * IN, w * OUT, 9.f);
+      if (w > 0 && c.kind == TramBody::CAB)
+        box(TramBody::BULK, TramBody::NOSE, -OUT, OUT, 9.f);
+      else
+        for (float s : {-1.f, 1.f}) box(w * E, w * (H + .02f), s * W_, s * OUT, 9.f);
+    }
+    for (auto &b : TramBody::inside(c.kind)) box(b.x0, b.x1, b.z0, b.z1, b.y1);
+  }
+  bool collide(vec3 &p, float r, float step, float height, vec3 &n) const {
+    bool hit = false;
+    for (auto &c : car) {
+      vec3 l = c.P.in(p);
+      const float H = TramBody::len_(c.mod) * .5f;
+      if (fabsf(l.x) > H + r || fabsf(l.z) > TramBody::OUT + r || l.y > TramBody::ROOF - .1f || l.y + height < .15f) continue;
+      const vec3 was = l;
+      walls(c, onFoot, [&](float x0, float x1, float z0, float z1, float top) {
+        if (l.y + step < top) hit |= MetroNow::pushBox(l.x, l.z, r, x0, x1, z0, z1);
+      });
+      if (l.x == was.x && l.z == was.z) continue;
+      vec3 d = c.P.at(l) - c.P.at(was);
+      d.y = 0;
+      p += d;
+      n += d;
+    }
+    return hit;
+  }
+  float floor(float x, float z, float yMax) const {
+    float y = -1e9f;
+    for (auto &c : car) {
+      const vec3 l = c.P.in({x, c.P.p.y, z});
+      if (fabsf(l.x) > TramBody::len_(c.mod) * .5f + .12f || fabsf(l.z) > (c.open > 0 && l.z * c.side > 0 ? TramBody::OUT + .1f : TramBody::OUT)) continue;
+      for (float h : {TramBody::FLOOR, TramBody::ROOF})
+        if (const float t = c.P.p.y + h; t <= yMax && t > y) y = t;
+    }
+    return y;
+  }
+  float ray(vec3 o, vec3 d, float best) const {
+    const int in = inside(o - vec3{0, .3f, 0});
+    for (auto &c : car) {
+      if (in >= 0 && in / 10 == c.tram && in % 10 != c.mod) continue;
+      const vec3 a = c.P.in(o), e = c.P.in(o + d) - a;
+      const float L = TramBody::len_(c.mod) * .5f;
+      if (fabsf(a.x) > L + best || fabsf(a.z) > TramBody::OUT + best) continue;
+      if (in >= 0 && in % 10 == c.mod) {  // the lining
+        auto wall = [&](float p, float v, float w, float to) {
+          if (v * to > 1e-6f) best = std::min(best, std::max(0.f, (w - p) / v));
+        };
+        wall(a.z, e.z, 1.12f, 1);
+        wall(a.z, e.z, -1.12f, -1);
+        wall(a.y, e.y, TramBody::FLOOR + .02f, -1);
+        wall(a.y, e.y, 2.36f, 1);
+        for (float w : {-1.f, 1.f}) {
+          if (e.x * w < 1e-6f) continue;
+          const bool cab = w > 0 && c.kind == TramBody::CAB;
+          const float t = (w * (cab ? TramBody::BULK - .06f : L - .25f) - a.x) / e.x;
+          if (cab || fabsf(a.z + e.z * t) > TramBody::WAY - .05f || a.y + e.y * t > 2.2f) best = std::min(best, std::max(0.f, t));
+          best = std::min(best, (w * (L + 1.6f) - a.x) / e.x);
+        }
+        continue;
+      }
+      float t0 = 0, t1 = best;
+      auto slab = [&](float p, float v, float lo, float hi) {
+        if (fabsf(v) < 1e-6f) {
+          if (p < lo || p > hi) t1 = -1;
+          return;
+        }
+        const float x = (lo - p) / v, y = (hi - p) / v;
+        t0 = std::max(t0, std::min(x, y));
+        t1 = std::min(t1, std::max(x, y));
+      };
+      slab(a.x, e.x, -L, L);
+      slab(a.y, e.y, .15f, TramBody::ROOF);
+      slab(a.z, e.z, -TramBody::OUT, TramBody::OUT);
+      if (t0 <= t1 && t0 > 0) best = std::min(best, t0);
+    }
+    return best;
+  }
+  int inside(vec3 p) const {
+    for (auto &c : car) {
+      const vec3 l = c.P.in(p);
+      if (fabsf(l.z) < TramBody::OUT && l.y > TramBody::FLOOR - .25f && l.y < TramBody::ROOF - .4f && fabsf(l.x) <= TramBody::len_(c.mod) * .5f) return c.tram * 10 + c.mod;
+    }
+    return -1;
+  }
+  void step(float dt, float time, vec3 &p, float &yaw, bool walks) {
+    if (!ready || time < last_ - .5f || time > last_ + 5) start(time);
+    last_ = time;
+    clock += dt;
+    speed = {0, 0, 0};
+    onFoot = walks;
+    static std::vector<TramS> was;
+    if (ride >= 0) was = t;
+    for (int k = 0; k < (int)t.size(); k++) drive(k, dt, time);
+    if (ride >= 0 && walks && ride / 10 < (int)t.size()) {
+      const CarPose a = pose(was[ride / 10], ride % 10), b = pose(t[ride / 10], ride % 10);
+      const vec3 q = b.at(a.in(p));
+      speed = (q - p) / dt;
+      p = q;
+      yaw = wrapPi(yaw + wrapPi(b.yaw - a.yaw));
+    }
+    at_ = p;
+    around(t, p, 14, car);
+    ride = walks ? inside(p + vec3{0, .05f, 0}) : -1;
+    if (!walks) return;
+    for (auto &c : car) {  // whoever stands in the way of the closing doors is moved to the side he is nearer to
+      const float s = mind[c.tram].shut;
+      if (!c.side || s < 1.2f) continue;
+      vec3 l = c.P.in(p);
+      const float z = l.z * c.side;
+      if (z < .82f || z > 1.80f || l.y < -.3f || l.y > 1.2f) continue;
+      for (auto &q : TramBody::doors(c.kind)) {
+        if (fabsf(l.x - q.x) > q.hw + .30f) continue;
+        l.z += c.side * (z < 1.36f ? -1.f : 1.f) * (s > 2.2f ? 8.f : 2.f) * dt;
+        const vec3 to = c.P.at(l);
+        p.x = to.x;
+        p.z = to.z;
+        break;
+      }
+    }
+  }
+  float last_ = -1e9f;
+  // Does one run into somebody on the track at p? v: how fast it goes, to: beside the track.
+  bool strikes(vec3 p, vec3 &v, vec3 &to) const {
+    if (ride >= 0) return false;
+    for (auto &c : car) {
+      const TramS &q = t[c.tram];
+      if (c.mod != (q.way ? TramBody::N - 1 : 0) || q.v < .9f) continue;
+      const vec3 l = c.P.in(p);
+      if (l.y > 1.2f || l.y < -1 || fabsf(l.z) > TramBody::OUT + .1f || l.x < 2.4f || l.x > TramBody::NOSE + .42f) continue;
+      const vec3 f = yawDir(c.P.yaw);
+      const TramLine &w = gTram.line[q.line];
+      const float out = sgn(w.v(q.way, q.at));  // away from the other track
+      const vec3 o = w.place(0, out) - w.place(0, 0);
+      v = f * q.v;
+      to = p + o * std::max(.1f, TramBody::OUT + .55f - dot(p - c.P.p, o));
+      return true;
+    }
+    return false;
+  }
+  // Seconds until the next trams of a way call at a stop, by the usual pace.
+  void due(int line, int way, int stop, float &a, float &b) const {
+    a = b = 1e9f;
+    const TramLine &l = gTram.line[line];
+    const int n = (int)l.stop.size();
+    auto run = [&](int w, float from, int s, int e) {  // from there to stop e, s: the first one it still has to come to
+      float T = fabsf(l.stop[e].at - from) / 9.0f;
+      for (int i = s; i != e && i >= 0 && i < n; i += w ? -1 : 1) T += 26;
+      return T;
+    };
+    for (const TramS &q : t) {
+      if (q.line != line) continue;
+      float T;
+      const bool past = way ? q.next < stop : q.next > stop;
+      if (q.way == way && !past)
+        T = q.stop == stop ? 0 : run(way, q.at, q.next, stop);
+      else {
+        const int e = q.way ? 0 : n - 1;
+        T = run(q.way, q.at, q.next, e) + 40;
+        if (q.way == way) T += run(!way, l.stop[e].at, e, n - 1 - e) + 40, T += run(way, l.stop[n - 1 - e].at, n - 1 - e, stop);
+        else T += run(way, l.stop[e].at, e, stop);
+      }
+      if (T < a) b = a, a = T; else b = std::min(b, T);
+    }
+  }
+};
+static TramNow gTrams;
+static bool onRails() { return gTrains.ride >= 0 || gTrams.ride >= 0; }
+
 // ---- trains ----
 // MP 05, the driverless train of Line 1: white below, a band of jade, all black around the windows, open from end to end. The frame of a car: x ahead, y up
 // from the rail, z to the right.
@@ -32040,6 +32537,8 @@ struct World {
     if (dug && g.id < 0 && yMax > land.y - .9f) return land;  // the stairs are not loaded yet
     if (!wheels && gTrains.near({x, yMax, z}))
       if (const float y = gTrains.floor(x, z, yMax); y > g.y) g = {y, {0, 1, 0}, SF_WOOD, -1};
+    if (!wheels && gTrams.near({x, yMax, z}))
+      if (const float y = gTrams.floor(x, z, yMax); y > g.y) g = {y, {0, 1, 0}, SF_WOOD, -1};
     return g;
   }
   Ground road(float x, float z, float yMax) const { return ground(x, z, yMax, true); }
@@ -32064,6 +32563,7 @@ struct World {
       if (who) *who = i;
     }
     if (gTrains.near(p)) hit |= gTrains.collide(p, r, step, height, nOut);
+    if (gTrams.near(p)) hit |= gTrams.collide(p, r, step, height, nOut);
     if (hit) nOut = norm(nOut);
     return hit;
   }
@@ -32100,6 +32600,11 @@ struct World {
     }
     if (gTrains.near(o)) {
       const float h = gTrains.ray(o, d, best);
+      if (h < best && who) *who = -1;
+      best = h;
+    }
+    if (gTrams.near(o)) {
+      const float h = gTrams.ray(o, d, best);
       if (h < best && who) *who = -1;
       best = h;
     }
@@ -39219,6 +39724,9 @@ struct Snap {
   int flags = 0, mode = PM_BOARD, veh = -1, item = 0;
   double metro = 0;  // the clock of the trains
   int ride = -1;     // the car the player is in, see MetroNow::key
+  TramS trams[TramNow::MAX];
+  int tram = -1;     // the same for the trams, see TramNow::ride
+  bool aboard() const { return ride >= 0 || tram >= 0; }
   vec3 aim;  // item: what is in the player's hand (a Weapon), + 16 while the muzzle flashes; aim: where he points a gun, 0 when he does not
   NpcS npc[NPC_ALL];
   BirdS bird[BIRD_N];
@@ -39248,6 +39756,15 @@ static void mixSnap(Snap &o, const Snap &a, const Snap &b, float t) {
   o.item = n.item;
   o.metro = a.metro + (b.metro - a.metro) * t;
   o.ride = n.ride;
+  o.tram = n.tram;
+  for (int i = 0; i < TramNow::MAX; i++) {
+    const TramS &x = a.trams[i], &y = b.trams[i];
+    o.trams[i] = n.trams[i];
+    if (x.line < 0 || x.line != y.line || fabsf(x.at - y.at) > 3) continue;
+    o.trams[i].at = lerp(x.at, y.at, t);
+    o.trams[i].v = lerp(x.v, y.v, t);
+    o.trams[i].open = lerp(x.open, y.open, t);
+  }
   o.aim = lerp(a.aim, b.aim, t);
   for (int i = 0; i < NPC_ALL; i++) {
     const NpcS &x = a.npc[i], &y = b.npc[i];
@@ -48442,6 +48959,15 @@ struct Ears {
   // In the metro nothing is left of the street; there are the trains and the hum of the air.
   void below(Scene &o, const Snap &s, float on) const {
     const float low = R.below;
+    if (low < .5f)
+      for (int k = 0; k < TramNow::MAX; k++) {
+        const TramS &t = s.trams[k];
+        if (t.line < 0 || t.v < .05f) continue;
+        const bool mine = s.tram >= 0 && s.tram / 10 == k;
+        const vec2 e = gTram.line[t.line].local(eye);
+        const float d = len(vec2{std::max(0.f, fabsf(e.x - t.at) - TramBody::HALF), e.y}), g = (mine ? .42f : .50f * fall(d, 8)) * on;
+        if (g > o.rails) o.rails = g, o.railsV = sat(t.v / 20), o.railsK = .35f;
+      }
     if (low < .01f && s.ride < 0) return;
     for (float *q : {&o.birds, &o.leaves, &o.gulls, &o.water, &o.crickets, &o.wind, &o.rain, &o.pigeons, &o.hydrant, &o.fountain, &o.steam, &o.subway, &o.works, &o.boom})
       *q *= 1 - low;
@@ -48843,6 +49369,7 @@ struct Hit {
   float cap = 1e18f, e = 0, mn = 0, mt = 0, jn = 0, jt = 0, v0 = 0, vt = 0, left = 0, part = 1, mid = 0;
   bool level = false;
   vec3 t, an, bn, at, bt, ian, ibn, iat, ibt;
+  vec3 drift;  // speed of what has no body of its own: a tram
 };  // na, nb: the lattice node that touches, -1 when the point lies between nodes; wide: how many nodes' worth of metal resists; left: depth the metal could
     // not take; part: a's share of the crumple; level: two upright cars push each other, mid: half way up the height they share
 
@@ -49023,6 +49550,32 @@ struct Contacts {
         }
       }
       if (q.prop >= 0 && (int)hit.size() > from && knock(s, id, from)) hit.resize(from);
+    }
+  }
+  // Contacts with the trams, which nothing moves.
+  void trams(Shell &s) {
+    const Hull &h = *s.h;
+    if (s.lo.y > TramBody::ROOF) return;
+    for (const TramS &q : gTrams.t) {
+      const TramLine &l = gTram.line[q.line];
+      const vec2 e = l.local(s.G);
+      if (fabsf(e.y) > 14 || fabsf(e.x - q.at) > TramBody::HALF + 9) continue;
+      for (int i = 0; i < TramBody::N; i++) {
+        const CarPose P = TramNow::pose(q, i);
+        const float L = TramBody::len_(i) * .5f, W_ = TramBody::OUT;
+        if (len(flat(P.p - s.G)) > L + h.R + 1.5f) continue;
+        const vec3 f = yawDir(P.yaw), r{-f.z, 0, f.x}, v = f * ((i == TramBody::N - 1 ? -1.f : 1.f) * (q.way ? -q.v : q.v));
+        const bool cab = TramBody::kind(i) == TramBody::CAB;
+        const vec3 g = P.in(s.G);
+        for (int k = 0; k < h.n; k++) {
+          const vec3 p = s.P[h.skin[k]], c = P.in(p);
+          const float dz = W_ - fabsf(c.z), dx = L - c.x;
+          if (c.x < -L || dx < 0 || dz < 0 || c.y < .1f || c.y > TramBody::ROOF) continue;
+          const bool nose = cab && (fabsf(g.z) < W_ + .2f ? g.x > c.x : dx < dz);
+          add(s, nullptr, p, nose ? f : r * sgn(fabsf(g.z) > W_ ? g.z : c.z), nose ? dx : dz, h.skin[k], -1, .20f);
+          hit.back().drift = v;
+        }
+      }
     }
   }
   // Contacts between two bodies: the nodes of each inside the other.
@@ -49520,7 +50073,7 @@ static void resolve(std::vector<Hit> &hits, float dt) {
         ra.y -= dive * fabsf(dot(h.n, a.X)), rb.y -= dive * fabsf(dot(h.n, b->X));
     }  // bumpers, sills and crossmembers take a push over their whole height, so it goes in near the middle of mass and not at the lowest node, or the struck
        // car would be tipped over the nose of the other. At real speed it still may be, and whatever is hit on the nose lifts its tail
-    vec3 rel = a.c->v + cross(a.c->w, ra) - (b ? b->c->v + cross(b->c->w, rb) : vec3{0, 0, 0});
+    vec3 rel = a.c->v + cross(a.c->w, ra) - (b ? b->c->v + cross(b->c->w, rb) : h.drift);
     h.v0 = -dot(rel, h.n);
     vec3 tv = rel + h.n * h.v0;
     h.vt = len(tv);
@@ -49575,7 +50128,7 @@ static void resolve(std::vector<Hit> &hits, float dt) {
       Hit &h = hits[it & 1 ? n - 1 - q : q];
       Vehicle &a = *h.a->c, *b = h.b ? h.b->c : nullptr;
       float vn = dot(a.v, h.n) + dot(a.w, h.an), ima = h.a->im, imb = b ? h.b->im : 0;
-      if (b) vn -= dot(b->v, h.n) + dot(b->w, h.bn);
+      vn -= b ? dot(b->v, h.n) + dot(b->w, h.bn) : dot(h.drift, h.n);
       float j = clampf(h.jn + (h.e * h.v0 - vn) * h.mn * .8f, 0, h.cap), d = j - h.jn;
       h.jn = j;
       a.v += h.n * (d * ima);
@@ -49585,7 +50138,7 @@ static void resolve(std::vector<Hit> &hits, float dt) {
         b->w -= h.ibn * d;
       }
       float vt = dot(a.v, h.t) + dot(a.w, h.at);
-      if (b) vt -= dot(b->v, h.t) + dot(b->w, h.bt);
+      vt -= b ? dot(b->v, h.t) + dot(b->w, h.bt) : dot(h.drift, h.t);
       float mx = h.grip * h.jn;
       j = clampf(h.jt - vt * h.mt * .8f, -mx, mx);
       d = j - h.jt;
@@ -50328,8 +50881,32 @@ inline void Garage::step(float dt) {
     crash.act.push_back(c.id);
     on_[c.id] = true;
   }
-  // contacts. A sleeping or lane-bound vehicle that is touched hard enough joins in; touched gently it stands like a wall
   auto &hits = crash.con.hit;
+  for (Vehicle &o : v) {  // a tram pushes away whatever stands still in front of it
+    if (!o.on || on_[o.id] || o.s().cls != VC_CAR) continue;
+    bool close = false;
+    for (const TramS &q : gTrams.t)
+      if (const vec2 e = gTram.line[q.line].local(o.p); q.v > .3f && fabsf(e.y) < 8 && fabsf(e.x - q.at) < TramBody::HALF + 8) close = true;
+    if (!close) continue;
+    sh[o.id].set(o);
+    sh[o.id].fix();
+    crash.con.trams(sh[o.id]);
+    bool hit = false;
+    for (auto &h : hits) hit |= dot(h.drift, h.n) > .22f;
+    hits.clear();
+    if (!hit) continue;
+    if (o.mode == VM_RAIL) {
+      o.lane = -1;
+      o.in = VehCtl();
+      o.in.brk = 1;
+    }
+    o.mode = VM_SIM;
+    o.idle = 0;
+    sh[o.id].pose(o);
+    crash.act.push_back(o.id);
+    on_[o.id] = true;
+  }
+  // contacts. A sleeping or lane-bound vehicle that is touched hard enough joins in; touched gently it stands like a wall
   bool done[VEH_MAX] = {};
   for (size_t k = 0; k < crash.act.size(); k++) {
     int i = crash.act[k];
@@ -50363,7 +50940,7 @@ inline void Garage::step(float dt) {
         on_[o.id] = true;
       }
     }
-    if (a.c->s().cls == VC_CAR) crash.con.world(a);
+    if (a.c->s().cls == VC_CAR) crash.con.world(a), crash.con.trams(a);
   }
   solve(dt);
   people(dt);
@@ -58013,6 +58590,7 @@ struct Traffic {
     std::vector<vec3> t;
     std::vector<float> lim;
     float vmin = 99, pr = 0, early = 0, ease = 1;
+    bool rails = false;  // beside the lawn of the trams, which is not for cars
     int from = -1;
     bool shut = false;
     std::vector<int> over;
@@ -58025,6 +58603,12 @@ struct Traffic {
     float a0, a1, b0, b1;
     bool merge;
   };  // where another path across the junction comes too close: stretch of this one, stretch of the other. merge: side by side for a while, not across
+  static const int TRAMS = 1900;  // from here on `who` is a tram
+  struct Rails {
+    int line;
+    float a0, a1, at;
+  };  // where a path across a junction goes over the tracks of a tram: from a0 to a1 along it, at which place of the line
+  std::vector<std::vector<Rails>> rails;
   struct Spot {
     vec3 p;
     float yaw = 0;
@@ -60483,7 +61067,7 @@ struct Player {
       p.z = p0.z;
       hv = {0, 0, 0};
     }
-    if (gTrains.ride < 0) {  // the tracks turn round beyond the edges of the map
+    if (!onRails()) {  // the tracks turn round beyond the edges of the map
       p.x = clampf(p.x, MAP_X0 - 5.4f, MAP_X1 - 3);
       p.z = clampf(p.z, MAP_Z0 - 3.4f, MAP_Z1 + 3.4f);
     }
@@ -60598,7 +61182,7 @@ struct Player {
       deckBuf = 0;
       gDash.hint("No skating in the metro", 2);
     }
-    if (deckBuf > 0 && sinceMode > .2f && ground && act == A_MOVE && plat < 0 && gTrains.ride < 0) {
+    if (deckBuf > 0 && sinceMode > .2f && ground && act == A_MOVE && plat < 0 && !onRails()) {
       toBoard();
       return;
     }  // asked for in the air: under his feet when he comes down
@@ -60644,7 +61228,7 @@ struct Player {
       Ledge l;
       vec3 d = wl > .1f ? norm(w) : yawDir(hero.yaw);
       float sp = len(hv);
-      if (gTrains.ride < 0 && findLedge(d, .75f + sp * .16f, 2.35f, l)) {
+      if (!onRails() && findLedge(d, .75f + sp * .16f, 2.35f, l)) {
         startClimb(l);
         return;
       }
@@ -60675,7 +61259,7 @@ struct Player {
     phase += gait * dt * TAU / strideOf(gait);
     step_(gait);
     float wy = waterY(hero.p.x, hero.p.z);
-    if (wy > hero.p.y + 1.15f && !gMetro.under(hero.p) && gTrains.ride < 0) {
+    if (wy > hero.p.y + 1.15f && !gMetro.under(hero.p) && !onRails()) {
       swim0();
       return;
     }
@@ -60699,7 +61283,7 @@ struct Player {
     float a = phase / PI;
     if (act == A_MOVE && v > .8f && floorf(a) != floorf(a - v * DT * 2 / strideOf(v))) {
       Ground g = W.ground(hero.p.x, hero.p.z, hero.p.y + .1f);
-      const bool in = gMetro.under(hero.p) || gTrains.ride >= 0;
+      const bool in = gMetro.under(hero.p) || onRails();
       float wet = !in && waterY(hero.p.x, hero.p.z) > hero.p.y ? 1.f : 0;
       snd.step(g.surf, wet > 0 || (gEnv.wet > .6f && !in), v);
       if (wet > 0) fx.splash({hero.p.x, waterY(hero.p.x, hero.p.z), hero.p.z}, .4f);
@@ -65077,6 +65661,482 @@ struct MetroArt {
   }
 };
 static MetroArt metroArt;
+
+// ---- what the trams look like ----
+// A body in its own frame: x ahead, y up from the rail, z to the right. Cabs look towards +x.
+struct TramArt {
+  struct Set {
+    GpuMesh body, pane, shut, shutPane;  // shut: with its doors in it, closed
+  };
+  Set set[3];
+  GpuMesh head, tail, leaf[2][2], leafPane[2][2], pan;  // leaf: of a wide and of a narrow doorway
+  std::vector<GpuMesh> sign;                            // on the front, per line and way
+  static constexpr float WIN0 = 1.0f, WIN1 = 2.10f, THICK = .09f;
+  static unsigned jade() { return 0x1fae93; }
+  static float side(float y) {
+    static const std::vector<vec2> t{{.16f, 1.27f}, {.34f, 1.325f}, {1.90f, 1.325f}, {2.40f, 1.29f}, {2.70f, 1.18f}, {2.88f, 1.0f}, {2.98f, .72f}};
+    return Kit::tab(t, y);
+  }
+  static void band(MB &m, float x0, float x1, float y0, float y1, float s, float in, Finish f) {
+    if (x1 - x0 < 1e-3f || y1 - y0 < 1e-3f) return;
+    const int n = std::max(1, (int)ceilf((y1 - y0) / .4f));
+    for (int i = 0; i < n; i++) {
+      const float a = lerp(y0, y1, (float)i / n), b = lerp(y0, y1, (i + 1.f) / n), za = s * (side(a) - in), zb = s * (side(b) - in);
+      Dig::face(m, {x0, a, za}, {x1, a, za}, {x1, b, zb}, {x0, b, zb}, {0, 0, in > 0 ? -s : s}, f);
+    }
+  }
+  static Finish white() { return S(0xe9ebe8, M_PLAIN, .28f); }
+  static Finish black() { return S(0x14171a, M_PLAIN, .18f); }
+  static Finish lime() { return S(0xb4bd44, M_PLAIN, .4f); }
+  static Finish grey() { return S(0x8b9296, M_PLAIN, .5f); }
+  static Finish glass() { return S(0x30383a, M_PANE, .1f, 0, .07f); }
+  static Finish yellow() { return S(0xeeb818, M_PLAIN, .3f); }
+  // One side between two doors or ends: skin, lining, a window from w0 to w1.
+  static void wall(MB &m, MB &g, float x0, float x1, float w0, float w1, float s) {
+    const Finish j = S(jade(), M_PLAIN, .28f);
+    band(m, x0, x1, .16f, .82f, s, 0, white());
+    band(m, x0, x1, .82f, WIN0, s, 0, j);
+    band(m, x0, w0, WIN0, WIN1, s, 0, black());
+    band(m, w1, x1, WIN0, WIN1, s, 0, black());
+    band(m, x0, x1, TramBody::FLOOR, WIN0, s, THICK, lime());
+    band(m, x0, w0, WIN0, WIN1, s, THICK, S(0xdfe2de, M_PLAIN, .4f));
+    band(m, w1, x1, WIN0, WIN1, s, THICK, S(0xdfe2de, M_PLAIN, .4f));
+    if (w1 > w0) {
+      const float a = side(WIN0), b = side(WIN1);
+      const Finish f = S(0x24282b, M_PLAIN, .5f);
+      Dig::face(m, {w0, WIN0, s * a}, {w1, WIN0, s * a}, {w1, WIN0, s * (a - THICK)}, {w0, WIN0, s * (a - THICK)}, {0, 1, 0}, f);
+      Dig::face(m, {w0, WIN1, s * b}, {w1, WIN1, s * b}, {w1, WIN1, s * (b - THICK)}, {w0, WIN1, s * (b - THICK)}, {0, -1, 0}, f);
+      for (float x : {w0, w1}) Dig::face(m, {x, WIN0, s * a}, {x, WIN0, s * (a - THICK)}, {x, WIN1, s * (b - THICK)}, {x, WIN1, s * b}, {x == w0 ? 1.f : -1.f, 0, 0}, f);
+      Dig::face(g, {w0, WIN0, s * (a - .012f)}, {w1, WIN0, s * (a - .012f)}, {w1, WIN1, s * (b - .012f)}, {w0, WIN1, s * (b - .012f)}, {0, 0, s}, glass());
+      m.st = f;
+      if (w1 - w0 > 1.5f) m.bbox({w0, 1.78f, s * side(1.8f) - .03f}, {w1, 1.81f, s * side(1.8f) + .004f}, 1 | 2);
+    }
+    for (float x : {x0, x1}) {
+      const float d = x == x0 ? -1.f : 1.f;
+      Dig::face(m, {x, .16f, s * side(.16f)}, {x, .16f, s * (side(.16f) - THICK)}, {x, TramBody::DOOR, s * (side(TramBody::DOOR) - THICK)}, {x, TramBody::DOOR, s * side(TramBody::DOOR)}, {d, 0, 0}, S(0x3a3f42, M_PLAIN, .5f));
+    }
+  }
+  static void pole(MB &m, std::vector<vec3> p, float r = .018f) {
+    m.st = yellow();
+    m.tube(p, r, 7);
+  }
+  static void seat(MB &m, const TramBody::Box &q) {
+    const float d = (float)q.back, y = q.y1 - .92f, xb = d > 0 ? q.x1 : q.x0, w = (q.z1 - q.z0) * .5f;
+    const Finish shell = S(0xb9bec1, M_PLAIN, .4f), cloth = S(0x3f4734, M_CLOTH, .9f), dot_ = S(0xa9a14a, M_CLOTH, .9f);
+    for (int i = 0; i < 2; i++) {
+      const float a = q.z0 + w * i + .025f, b = a + w - .05f;
+      m.st = shell;
+      m.bbox({q.x0 + .02f, y + .36f, a}, {q.x1 - .02f, y + .41f, b});
+      m.bbox({std::min(xb, xb - d * .05f), y + .40f, a}, {std::max(xb, xb - d * .05f), y + .90f, b});
+      m.st = cloth;
+      m.bbox({std::min(xb - d * .05f, xb - d * .44f), y + .41f, a + .025f}, {std::max(xb - d * .05f, xb - d * .44f), y + .45f, b - .025f}, 4);
+      m.bbox({std::min(xb - d * .05f, xb - d * .08f), y + .45f, a + .025f}, {std::max(xb - d * .05f, xb - d * .08f), y + .88f, b - .025f});
+      m.st = dot_;
+      for (int k = 0; k < 5; k++) {
+        const float z = lerp(a + .06f, b - .06f, (k * 3 % 5) / 4.f), h = y + .50f + k * .07f, x = xb - d * .082f;
+        m.bbox({x - .003f, h, z - .018f}, {x + .003f, h + .035f, z + .018f});
+      }
+      const float x = xb - d * .02f;
+      pole(m, {{x, y + .86f, a + .05f}, {x, y + .98f, a + .09f}, {x, y + .98f, b - .09f}, {x, y + .86f, b - .05f}}, .013f);
+    }
+    m.st = S(0x5f666a, M_PLAIN, .6f);
+    m.bbox({std::min(xb - d * .08f, xb - d * .34f), y, q.z0 + .06f}, {std::max(xb - d * .08f, xb - d * .34f), y + .36f, q.z1 - .06f}, 4 | 8);
+  }
+  static void ends(MB &m, float x, float to) {  // the end of a body with the way through, and half of the bellows
+    const float W = TramBody::WAY, F = TramBody::FLOOR, T = 2.24f;
+    const float y[] = {.16f, F, 1.0f, 1.7f, T, 2.40f, 2.70f, 2.88f, 2.98f};
+    for (float dir : {to, -to}) {
+      const float p = dir == to ? x : x - to * .08f, in = dir == to ? 0 : THICK;
+      for (int i = 0; i < 8; i++)
+        for (float s : {-1.f, 1.f}) {
+          if (dir != to && (i < 1 || y[i] > 2.41f)) continue;
+          const float h = i >= 1 && i < 4 ? W : 0;
+          Dig::face(m, {p, y[i], s * h}, {p, y[i], s * (side(y[i]) - in)}, {p, y[i + 1], s * (side(y[i + 1]) - in)}, {p, y[i + 1], s * h}, {dir, 0, 0}, dir == to ? S(0x26292b, M_RUBBER, .8f) : S(0xd4d8d6, M_PLAIN, .4f));
+        }
+    }
+    const Finish dark = S(0x33373a, M_RUBBER, .8f);
+    for (float s : {-1.f, 1.f}) Dig::face(m, {x, F, s * W}, {x - to * .08f, F, s * W}, {x - to * .08f, T, s * W}, {x, T, s * W}, {0, 0, -s}, dark);
+    Dig::face(m, {x, T, -W}, {x - to * .08f, T, -W}, {x - to * .08f, T, W}, {x, T, W}, {0, -1, 0}, dark);
+    const float L = TramBody::FRAME + .07f;  // a little further than the next body, so that nothing gapes in a bend
+    const int N = 5;
+    for (int i = 0; i < N; i++) {
+      const float a = x + to * L * i / N, b = x + to * L * (i + 1) / N, c = (a + b) * .5f;
+      for (float s : {-1.f, 1.f}) {
+        const float o = side(1.f) - .05f, p = o - .06f;
+        Dig::face(m, {a, .30f, s * o}, {c, .30f, s * p}, {c, 2.75f, s * (p - .12f)}, {a, 2.75f, s * (o - .12f)}, {0, 0, s}, dark);
+        Dig::face(m, {c, .30f, s * p}, {b, .30f, s * o}, {b, 2.75f, s * (o - .12f)}, {c, 2.75f, s * (p - .12f)}, {0, 0, s}, dark);
+        Dig::face(m, {a, F, s * W}, {c, F, s * (W + .05f)}, {c, T, s * (W + .05f)}, {a, T, s * W}, {0, 0, -s}, S(0x5a6063, M_RUBBER, .7f));
+        Dig::face(m, {c, F, s * (W + .05f)}, {b, F, s * W}, {b, T, s * W}, {c, T, s * (W + .05f)}, {0, 0, -s}, S(0x5a6063, M_RUBBER, .7f));
+      }
+      Dig::face(m, {a, T, -W}, {b, T, -W}, {b, T, W}, {a, T, W}, {0, -1, 0}, S(0x5a6063, M_RUBBER, .7f));
+      Dig::face(m, {a, 2.75f, -1.1f}, {b, 2.75f, -1.1f}, {b, 2.75f, 1.1f}, {a, 2.75f, 1.1f}, {0, 1, 0}, dark);
+    }
+    Dig::face(m, {x - to * .1f, F + .002f, -W}, {x + to * L, F + .002f, -W}, {x + to * L, F + .002f, W}, {x - to * .1f, F + .002f, W}, {0, 1, 0}, S(0x7f868a, M_METAL, .4f, 0, .8f));
+  }
+  static void body(MB &m, MB &g, TramBody::Kind K) {
+    const float H = (K == TramBody::CAB ? 7.35f : K == TramBody::LONG ? 7.4f : 3.4f) * .5f, E = H - TramBody::FRAME, F = TramBody::FLOOR, C = TramBody::CEIL;
+    const bool cab = K == TramBody::CAB;
+    const float X1 = cab ? TramBody::BULK : E, xs = cab ? 1.95f : E;  // where the inside ends; where the nose begins
+    const auto &dr = TramBody::doors(K);
+    for (float s : {-1.f, 1.f}) {
+      float a = -E;
+      for (auto &q : dr) {
+        const float o0 = q.x - q.hw, o1 = q.x + q.hw;
+        const bool w = o0 - a > .9f;
+        wall(m, g, a, o0, w ? a + .14f : a, w ? o0 - .12f : a, s);
+        band(m, o0, o1, .16f, F, s, .004f, S(0x9a9da0, M_METAL, .4f, 0, .8f));
+        Dig::face(m, {o0, F + .002f, s * 1.05f}, {o1, F + .002f, s * 1.05f}, {o1, F + .002f, s * side(F)}, {o0, F + .002f, s * side(F)}, {0, 1, 0}, S(0xc9b23a, M_PLAIN, .6f));
+        const float t = TramBody::DOOR;
+        Dig::face(m, {o0, t, s * side(t)}, {o1, t, s * side(t)}, {o1, t, s * (side(t) - THICK)}, {o0, t, s * (side(t) - THICK)}, {0, -1, 0}, S(0x3a3f42, M_PLAIN, .5f));
+        for (float k : {-1.f, 1.f}) pole(m, {{q.x + k * (q.hw + .12f), F + .10f, s * 1.10f}, {q.x + k * (q.hw + .16f), F + 1.0f, s * 1.02f}, {q.x + k * (q.hw + .12f), 2.05f, s * 1.10f}}, .015f);
+        a = o1;
+      }
+      if (cab) {
+        wall(m, g, a, X1, a + .14f, X1 - .10f, s);
+        band(m, X1, xs, .16f, .82f, s, 0, white());
+        band(m, X1, xs, .82f, WIN0, s, 0, S(jade(), M_PLAIN, .28f));
+        band(m, X1, xs, WIN0, WIN1, s, 0, black());
+      } else
+        wall(m, g, a, E, E - a > .9f ? a + .14f : a, E - a > .9f ? E - .14f : a, s);
+      band(m, -E, xs, WIN1, TramBody::DOOR, s, 0, black());
+      band(m, -E, xs, TramBody::DOOR, 2.40f, s, 0, black());
+      band(m, -E, xs, 2.40f, 2.72f, s, 0, white());
+      band(m, -E, xs, 2.72f, 2.98f, s, 0, S(0xc3c8c8, M_PLAIN, .5f));
+      band(m, -E, X1, WIN1, 2.30f, s, THICK, S(0xdfe2de, M_PLAIN, .4f));
+      // the ceiling: a green vault with a strip of light on either side
+      const float z0 = s * (side(2.30f) - THICK), z1 = s * .80f, z2 = s * .52f;
+      Dig::face(m, {-E, 2.30f, z0}, {X1, 2.30f, z0}, {X1, C - .03f, z1}, {-E, C - .03f, z1}, {0, -1, -s}, S(0xdfe2de, M_PLAIN, .4f));
+      Dig::face(m, {-E, C - .03f, z1}, {X1, C - .03f, z1}, {X1, C - .02f, z2}, {-E, C - .02f, z2}, {0, -1, 0}, S(0xfbfcf4, M_GLOW, .4f, .15f));
+      Dig::face(m, {-E, C - .02f, z2}, {X1, C - .02f, z2}, {X1, C + .04f, 0}, {-E, C + .04f, 0}, {0, -1, 0}, S(0xc2c878, M_PLAIN, .25f));
+      pole(m, {{-E + .1f, 2.12f, s * .55f}, {X1 - .1f, 2.12f, s * .55f}}, .015f);
+      for (float x = -E + .3f; x < X1 - .2f; x += 1.2f) pole(m, {{x, 2.12f, s * .55f}, {x, C, s * .55f}}, .010f);
+    }
+    const float r = side(2.98f);
+    Dig::face(m, {-E, 2.98f, -r}, {xs, 2.98f, -r}, {xs, 2.98f, r}, {-E, 2.98f, r}, {0, 1, 0}, S(0xb0b5b6, M_PLAIN, .6f));
+    Dig::face(m, {-E, F, -1.24f}, {X1, F, -1.24f}, {X1, F, 1.24f}, {-E, F, 1.24f}, {0, 1, 0}, S(0x68747e, M_RUBBER, .5f));
+    Dig::face(m, {-E, .16f, -1.27f}, {xs, .16f, -1.27f}, {xs, .16f, 1.27f}, {-E, .16f, 1.27f}, {0, -1, 0}, S(0x17181a, M_PLAIN, .8f));
+    ends(m, -E, -1);
+    if (!cab) ends(m, E, 1);
+    for (auto &b : TramBody::inside(K))
+      if (b.seat)
+        seat(m, b);
+      else {
+        m.st = S(0x747c81, M_PLAIN, .5f);
+        m.bbox({b.x0, F, b.z0}, {b.x1, b.y1, b.z1}, 4);
+        m.st = S(0x5c666e, M_RUBBER, .5f);
+        m.bbox({b.x0 + .01f, b.y1, b.z0 + .01f}, {b.x1 - .01f, b.y1 + .004f, b.z1 - .01f}, 4);
+      }
+    for (auto &q : dr) {  // a pole in the middle of the way in that forks towards the ceiling
+      if (q.hw < .5f) continue;
+      pole(m, {{q.x, F, 0}, {q.x, F + 1.1f, 0}, {q.x + .16f, F + 1.6f, .10f}, {q.x + .20f, C, .16f}}, .020f);
+      pole(m, {{q.x, F + 1.1f, 0}, {q.x - .16f, F + 1.6f, -.10f}, {q.x - .20f, C, -.16f}}, .020f);
+      m.st = S(0x2f6fb0, M_PLAIN, .4f);  // the machine that stamps tickets
+      m.bbox({q.x - .06f, F + .92f, -.06f}, {q.x + .06f, F + 1.18f, .06f});
+    }
+    // wheels, only seen low down between the skirts
+    if (K != TramBody::LONG)
+      for (float x : {-.85f, .85f})
+        for (float s : {-1.f, 1.f}) {
+          m.st = S(0x5e5a56, M_METAL, .45f, 0, .7f);
+          m.cyl({x, .29f, s * .68f}, {x, .29f, s * .78f}, .29f, .29f, 16);
+        }
+    // on the roof
+    const Finish box = S(0xaeb4b5, M_PLAIN, .6f), vent = S(0x6b7072, M_METAL, .6f, 0, .4f);
+    if (K == TramBody::LONG) {
+      m.st = box;
+      for (float x : {-2.2f, 2.2f}) m.roundBox({x, 3.12f, 0}, {.95f, .20f, .82f}, .05f);
+      m.st = vent;
+      for (float x : {-2.2f, 2.2f})
+        for (int i = 0; i < 5; i++) m.bbox({x - .7f + i * .3f, 3.32f, -.6f}, {x - .56f + i * .3f, 3.335f, .6f}, 4);
+    } else if (K == TramBody::SHORT) {
+      m.st = box;
+      m.roundBox({0, 3.08f, 0}, {1.15f, .16f, .78f}, .05f);
+    } else {
+      m.st = box;
+      m.roundBox({-.9f, 3.13f, 0}, {1.55f, .21f, .84f}, .05f);
+      nose(m, g, xs);
+    }
+  }
+  static float front(float y) {  // how far the middle of the nose reaches
+    static const std::vector<vec2> t{{.16f, 3.50f}, {.34f, 3.61f}, {.70f, 3.675f}, {1.02f, 3.65f}, {1.60f, 3.52f}, {2.30f, 3.20f}, {2.62f, 3.02f}, {2.80f, 2.80f}, {2.92f, 2.45f}, {2.98f, 2.10f}};
+    return Kit::tab(t, y);
+  }
+  static vec3 skin(float y, float a, float xs, float out = 0) {  // a: 0 in the middle, +-90 degrees where the nose begins
+    const float t = sinf(a), k = powf(std::max(0.f, 1 - powf(fabsf(t), 2.7f)), 1 / 2.7f);
+    return {xs + (front(y) - xs + out) * k, y, (side(y) + out) * t};
+  }
+  static void nose(MB &m, MB &g, float xs) {
+    static const float Y[] = {.16f, .34f, .58f, .82f, 1.0f, 1.12f, 1.42f, 1.74f, 2.04f, 2.30f, 2.40f, 2.68f, 2.80f, 2.92f, 2.98f};
+    const int N = 26, M = sizeof Y / sizeof *Y;
+    auto ang = [&](int i) { return PI * (-.5f + (float)i / N); };
+    for (int j = 0; j + 1 < M; j++)
+      for (int i = 0; i < N; i++) {
+        const float a = ang(i), b = ang(i + 1), y0 = Y[j], y1 = Y[j + 1], y = (y0 + y1) * .5f, w = fabsf(a + b) * .5f;
+        const vec3 p = skin(y0, a, xs), q = skin(y0, b, xs), r = skin(y1, b, xs), t = skin(y1, a, xs), n{p.x - xs + .4f, y > 2.7f ? 1.2f : 0, (p.z + q.z) * .5f};
+        const bool screen = y > 1.12f && y < 2.30f && w < 1.02f, side_ = y > 1.12f && y < 2.04f && w > 1.16f && w < 1.50f;
+        if (screen || side_) {
+          Dig::face(g, p, q, r, t, n, S(0x20282a, M_PANE, .08f, 0, .04f));
+          continue;
+        }
+        const bool mask = y > 1.0f && y < 2.68f && (w < 1.16f || y < 2.40f);
+        const Finish f = y < .82f ? white() : y < 1.0f ? S(jade(), M_PLAIN, .28f) : mask ? black() : y < 2.80f ? white() : S(0xc3c8c8, M_PLAIN, .5f);
+        Dig::face(m, p, q, r, t, n, f);
+        if (y > 1.0f && y < 2.4f) Dig::face(m, p - vec3{.02f, 0, 0}, q - vec3{.02f, 0, 0}, r - vec3{.02f, 0, 0}, t - vec3{.02f, 0, 0}, -n, S(0x25292c, M_PLAIN, .6f));
+      }
+    // the driver's cab
+    const float B = TramBody::BULK, F = TramBody::FLOOR;
+    const Finish pale = S(0xcfd4d3, M_PLAIN, .45f), dark = S(0x23272a, M_PLAIN, .6f);
+    for (float w : {-1.f, 1.f}) {
+      const float x = B + (w > 0 ? .02f : -.02f);
+      for (float s : {-1.f, 1.f}) {
+        Dig::face(m, {x, F, 0}, {x, F, s * 1.24f}, {x, 2.42f, s * 1.18f}, {x, 2.42f, 0}, {w, 0, 0}, pale);
+        Dig::face(m, {x + w * .004f, 1.15f, s * .08f}, {x + w * .004f, 1.15f, s * .95f}, {x + w * .004f, 2.12f, s * .95f}, {x + w * .004f, 2.12f, s * .08f}, {w, 0, 0}, S(0x15191b, M_PLAIN, .12f));
+      }
+    }
+    Dig::face(m, {B, F, -1.24f}, {3.1f, F, -.9f}, {3.1f, F, .9f}, {B, F, 1.24f}, {0, 1, 0}, dark);
+    Dig::face(m, {B, 2.40f, -1.2f}, {3.05f, 2.36f, -.8f}, {3.05f, 2.36f, .8f}, {B, 2.40f, 1.2f}, {0, -1, 0}, pale);
+    m.st = dark;
+    m.bbox({2.75f, F, -.95f}, {3.25f, 1.08f, .95f});
+    m.st = S(0x363c40, M_PLAIN, .5f);
+    m.bbox({2.68f, 1.08f, -.98f}, {3.30f, 1.13f, .98f});
+    for (float z : {-.45f, 0.f, .45f}) {
+      m.st = dark;
+      m.bbox({3.02f, 1.13f, z - .17f}, {3.06f, 1.33f, z + .17f});
+      Dig::face(m, {3.015f, 1.15f, z - .15f}, {3.015f, 1.15f, z + .15f}, {3.015f, 1.31f, z + .15f}, {3.015f, 1.31f, z - .15f}, {-1, 0, 0}, S(0x4aa8e0, M_GLOW, .4f, .05f));
+    }
+    m.st = S(0x2a3f38, M_CLOTH, .8f);
+    m.bbox({1.98f, F + .42f, -.25f}, {2.42f, F + .52f, .25f});
+    m.bbox({1.92f, F + .50f, -.25f}, {2.02f, F + 1.15f, .25f});
+    m.st = dark;
+    m.bbox({2.14f, F, -.06f}, {2.26f, F + .42f, .06f});
+    // wiper, the edge of the bumper, mirrors that are cameras
+    m.st = S(0x101214, M_PLAIN, .5f);
+    m.tube({skin(1.14f, .02f, xs, .02f), skin(1.5f, .25f, xs, .03f), skin(2.02f, .52f, xs, .03f)}, .011f, 5);
+    for (float s : {-1.f, 1.f}) {
+      const vec3 a = skin(2.36f, s * 1.25f, xs, 0);
+      m.bbox(a + vec3{-.10f, -.05f, s > 0 ? 0.f : -.18f}, a + vec3{.02f, .05f, s > 0 ? .18f : 0.f});
+      m.bbox(skin(.60f, s * .92f, xs) - vec3{.10f, .10f, .16f}, skin(.60f, s * .92f, xs) + vec3{.015f, .09f, .16f});
+    }
+  }
+  static void lamps(MB &m, bool tail) {
+    const float xs = 1.95f;
+    for (float s : {-1.f, 1.f}) {
+      const vec3 c = skin(.60f, s * .92f, xs);
+      m.st = S(tail ? 0xff2a18 : 0xf8f6ea, M_GLOW, .4f, tail ? .30f : .45f);
+      m.bbox(c + vec3{.010f, -.055f, -.12f}, c + vec3{.022f, .045f, .12f}, 1);
+    }
+  }
+  static void leafOf(MB &m, MB &g, float w, float d) {  // on the right side; it covers x from 0 to d * w
+    const float x0 = std::min(0.f, d * w), x1 = std::max(0.f, d * w), e = d > 0 ? x0 : x1, r = .075f, g0 = x0 + r, g1 = x1 - r, a = F_, b = TramBody::DOOR + .02f, h0 = .72f, h1 = 2.12f, out = -.02f, in = .035f;
+    const Finish j = S(jade(), M_PLAIN, .28f), lin = S(0x2c3134, M_PLAIN, .5f);
+    band(m, x0, x1, a, h0, 1, out, white());
+    band(m, x0, g0, h0, h1, 1, out, j);
+    band(m, g1, x1, h0, h1, 1, out, j);
+    band(m, x0, x1, h1, b, 1, out, j);
+    band(m, x0, x1, a, h0, 1, in, lin);
+    band(m, x0, g0, h0, h1, 1, in, lin);
+    band(m, g1, x1, h0, h1, 1, in, lin);
+    band(m, x0, x1, h1, b, 1, in, lin);
+    for (float y : {h0, h1}) Dig::face(m, {g0, y, side(y) - out}, {g1, y, side(y) - out}, {g1, y, side(y) - in}, {g0, y, side(y) - in}, {0, y == h0 ? 1.f : -1.f, 0}, lin);
+    for (float x : {g0, g1}) Dig::face(m, {x, h0, side(h0) - out}, {x, h0, side(h0) - in}, {x, h1, side(h1) - in}, {x, h1, side(h1) - out}, {x == g0 ? 1.f : -1.f, 0, 0}, lin);
+    Dig::face(m, {e, a, side(a) - out}, {e, a, side(a) - in}, {e, b, side(b) - in}, {e, b, side(b) - out}, {-d, 0, 0}, S(0x101012, M_RUBBER, .8f));
+    Dig::face(g, {g0, h0, side(h0)}, {g1, h0, side(h0)}, {g1, h1, side(h1)}, {g0, h1, side(h1)}, {0, 0, 1}, glass());
+  }
+  static constexpr float F_ = .26f;
+  void init() {
+    auto make = [](GpuMesh &o, const std::function<void(MB &, MB &)> &f, GpuMesh *p) {
+      Mesh a, b;
+      MB m(&a), g(&b);
+      f(m, g);
+      o.upload(a);
+      if (p) p->upload(b);
+    };
+    for (int k = 0; k < 3; k++) {
+      const TramBody::Kind K = (TramBody::Kind)k;
+      make(set[k].body, [&](MB &m, MB &g) { body(m, g, K); }, &set[k].pane);
+      make(set[k].shut, [&](MB &m, MB &g) {
+        body(m, g, K);
+        for (auto &q : TramBody::doors(K))
+          for (int w = 0; w < 2; w++) {
+            m.X = g.X = mTrans({q.x, 0, 0}) * mQuat(qaxis({0, 1, 0}, w ? PI : 0));
+            for (float e : {-1.f, 1.f}) leafOf(m, g, q.hw, e);
+          }
+      }, &set[k].shutPane);
+    }
+    make(head, [&](MB &m, MB &) { lamps(m, false); }, nullptr);
+    make(tail, [&](MB &m, MB &) { lamps(m, true); }, nullptr);
+    for (int i = 0; i < 2; i++)
+      for (int e = 0; e < 2; e++) make(leaf[i][e], [&](MB &m, MB &g) { leafOf(m, g, i ? .42f : .66f, e ? 1.f : -1.f); }, &leafPane[i][e]);
+    make(pan, [&](MB &m, MB &) {  // the arm up to the wire
+      m.st = S(0x3c4144, M_METAL, .5f, 0, .5f);
+      m.bbox({-.55f, 2.98f, -.45f}, {.55f, 3.06f, .45f});
+      for (float z : {-.12f, .12f}) m.cyl({-.40f, 3.10f, z}, {.62f, 4.28f, z * .7f}, .032f, .028f, 6);
+      m.cyl({.62f, 4.28f, -.10f}, {.62f, 4.28f, .10f}, .035f, .035f, 6);
+      m.cyl({.62f, 4.28f, 0}, {-.30f, 5.50f, 0}, .026f, .022f, 6);
+      m.cyl({-.30f, 5.50f, -.35f}, {-.30f, 5.50f, .35f}, .016f, .016f, 5);
+      m.st = S(0x222426, M_METAL, .5f, 0, .5f);
+      for (float x : {-.42f, -.18f}) m.tube({{x, 5.40f, -.86f}, {x, 5.575f, -.62f}, {x, 5.575f, .62f}, {x, 5.40f, .86f}}, .014f, 5);
+    }, nullptr);
+    sign.resize(gTram.line.size() * 2);
+    for (size_t i = 0; i < sign.size(); i++)
+      make(sign[i], [&](MB &m, MB &) {
+        const float y0 = 2.40f, y1 = 2.655f, w = .83f;
+        const vec3 a{front(y0) + .012f, y0, 0}, b{front(y1) + .012f, y1, 0};
+        m.st = S(0xffffff, M_SIGN, .3f, .34f);
+        // bent with the nose: in three pieces
+        const vec4 uv = TramSigns::bound[i];
+        const int N = 6;
+        for (int k = 0; k < N; k++) {
+          const float p = (float)k / N, q = (k + 1.f) / N, zp = lerp(w, -w, p), zq = lerp(w, -w, q);
+          auto at = [&](float y, float z) { return skin(y, asinf(z / side(y)), 1.95f, .015f); };
+          m.quadUV(at(y0, zp), at(y0, zq), at(y1, zq), at(y1, zp), {lerp(uv.x, uv.z, p), uv.y, lerp(uv.x, uv.z, q), uv.w});
+        }
+        (void)a, (void)b;
+      }, nullptr);
+  }
+  void draw(MB &b, const Snap &s, const View &v) {
+    static std::vector<TramS> t;
+    static std::vector<TramNow::Car> car;
+    static const mat4 half = mQuat(qaxis({0, 1, 0}, PI));
+    t.assign(s.trams, s.trams + TramNow::MAX);
+    const vec3 eye = v.eye;
+    if (R.below >= 1 && gMetro.under(eye)) return;
+    TramNow::around(t, eye, 1300, car);
+    const bool lit = gEnv.lamps();
+    auto put = [](const GpuMesh &m, const mat4 &X) {
+      if (m.n) R.inst(&m, X);
+    };
+    for (auto &c : car) {
+      const TramS &q = t[c.tram];
+      const mat4 X = c.P.X();
+      const float d = len(c.P.p - eye);
+      const bool shut = c.open <= 0 && d > 14;
+      const Set &k = set[c.kind];
+      put(shut ? k.shut : k.body, X);
+      put(shut ? k.shutPane : k.pane, X);
+      if (c.mod == 3) put(pan, X);
+      if (c.kind == TramBody::CAB) {
+        const bool leads = (c.mod == 0) == (q.way == 0);
+        put(leads ? head : tail, X);
+        put(sign[q.line * 2 + q.way], X);
+        if (leads && lit && d < 120) {
+          const vec3 a = c.P.at({3.85f, 1.05f, 0});
+          R.light(a, vec3{1, .95f, .84f} * (4.5f * gEnv.night()), 40, norm(c.P.at({5.f, .97f, 0}) - a), .935f);
+        }
+        if (leads && d < 45) driver(b, s, c, d);
+      }
+      if (!shut)
+        for (float w : {-1.f, 1.f})
+          for (auto &o : TramBody::doors(c.kind)) {
+            const float p = w == c.side ? c.open : 0, slide = (o.hw - .03f) * p, out = .06f * smooth(0, .12f, p);
+            const mat4 D = w > 0 ? X * mTrans({o.x, 0, 0}) : X * mTrans({o.x, 0, 0}) * half;
+            for (int e = 0; e < 2; e++) {
+              const mat4 L = D * mTrans({e ? slide : -slide, 0, out});
+              put(leaf[o.hw < .5f][e], L);
+              put(leafPane[o.hw < .5f][e], L);
+            }
+          }
+      if (d < 60 && lit && (d < 30 || c.kind == TramBody::LONG))
+        R.light(c.P.at({c.kind == TramBody::CAB ? -.8f : 0.f, 2.0f, 0}), vec3{1, .98f, .88f} * (s.tram >= 0 && s.tram / 10 == c.tram ? .9f : 2.8f), 6.5f);
+    }
+    boards(b, s, eye);
+  }
+  static void driver(MB &b, const Snap &s, const TramNow::Car &c, float d) {
+    static std::vector<Look> look;
+    if (look.empty())
+      for (int i = 0; i < 6; i++) {
+        Rng r(4100 + i);
+        look.push_back(randomLook(r));
+      }
+    NpcS n;
+    n.id = (int16_t)(200 + c.tram);
+    n.p = c.P.at({2.20f, TramBody::FLOOR + .50f, 0});
+    n.yaw = c.P.yaw;
+    n.pose = PK_SIT;
+    n.a = n.b = 1;
+    const Look &l = look[c.tram % look.size()];
+    drawPerson(b, personSkel(n, l, s), l, d < 14 ? 1 : 2);
+  }
+  // The minutes until the next two trams, under the roof of the shelters.
+  static void boards(MB &b, const Snap &s, vec3 eye) {
+    for (int i = 0; i < (int)gTram.line.size(); i++) {
+      const TramLine &l = gTram.line[i];
+      for (int j = 0; j < (int)l.stop.size(); j++) {
+        if (len(l.place(l.stop[j].at, 0) - eye) > 60) continue;
+        for (int way = 0; way < 2; way++) {
+          if (way == 0 ? j + 1 == (int)l.stop.size() : j == 0) continue;
+          float next[2];
+          gTrams.due(i, way, j, next[0], next[1]);
+          for (float g : {-9.f, 9.f}) {  // over the edge of its platform, to be read from either side
+            const mat4 X = mAt(l.place(l.stop[j].at + g + (way ? 2.f : -2.f), way ? -.80f : .80f, TramLine::PLAT_H + 2.16f), l.yaw());
+            MB m(b.out);
+            m.X = X;
+            m.st = S(0x2a2c30, M_METAL, .4f);
+            m.box({0, 0, 0}, {.045f, .17f, .40f});
+            for (float f : {-1.f, 1.f}) {
+              auto pic = [&](float r, float y, float w, float h, vec4 uv, float em, float out) {
+                const vec3 rt{0, 0, -f}, c = vec3{f * out, y, 0} + rt * r;
+                b.st = S(0xffffff, M_SIGN, .5f, em);
+                b.quadUV(xform(X, c - rt * (w * .5f) - vec3{0, h * .5f, 0}), xform(X, c + rt * (w * .5f) - vec3{0, h * .5f, 0}), xform(X, c + rt * (w * .5f) + vec3{0, h * .5f, 0}), xform(X, c - rt * (w * .5f) + vec3{0, h * .5f, 0}), uv);
+              };
+              pic(-.02f, .085f, .74f, .105f, TramSigns::bound[i * 2 + way], .20f, .052f);
+              for (int k = 0; k < 2; k++) {
+                const int mn = std::min(99, std::max(0, (int)(next[k] / 60 + .3f)));
+                if (!k && next[0] <= 0 && sinf(s.t * 7) < 0) continue;
+                const float x = k ? .19f : -.13f;
+                if (mn > 9) pic(x - .09f, -.065f, .09f, .135f, MetroSigns::digit[mn / 10], .22f, .058f);
+                pic(x, -.065f, .09f, .135f, MetroSigns::digit[mn % 10], .22f, .058f);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+};
+static TramArt tramArt;
+// Where the tram is going and where it stops next, in the box at the top left.
+static void tramGuide() {
+  static int was = -1, said = -1;
+  const int r = gTrams.ride;
+  if (r < 0) {
+    if (was >= 0 && gDash.tip.compare(0, 5, "Tram ") == 0) gDash.tipT = 0;
+    was = said = -1;
+    return;
+  }
+  const TramS &q = gTrams.t[r / 10];
+  const TramLine &l = gTram.line[q.line];
+  const int last = q.way ? 0 : (int)l.stop.size() - 1;
+  const bool got = was < 0;
+  was = r;
+  if (q.stop >= 0) {
+    if (!got && said != q.stop + 100 && q.since < 1) gDash.hint(l.stop[q.stop].name, 5), said = q.stop + 100;
+    if (!got && gTrams.mind[r / 10].shut < 0) return;
+  }
+  const int n = q.stop < 0 ? q.next : q.stop == last ? q.stop + (q.way ? 1 : -1) : q.stop + (q.way ? -1 : 1), e = q.stop == last ? (last ? 0 : (int)l.stop.size() - 1) : last;
+  if (said == n) return;
+  said = n;
+  gDash.hint("Tram " + std::string(l.name) + " to " + l.stop[e].name + ". Next stop " + l.stop[n].name, 6);
+}
+// Bells, tones and doors of the trams nearby.
+static void tramSounds() {
+  for (int k = 0; k < (int)gTrams.t.size(); k++) {
+    const TramNow::Mind &m = gTrams.mind[k];
+    if (!m.rang && !m.tone && !m.opens && !m.shuts) continue;
+    const TramS &q = gTrams.t[k];
+    const CarPose F = TramNow::pose(q, q.way ? TramBody::N - 1 : 0);
+    if (m.rang && len(F.p - hero.p) < 120) noiseAt(SX_BELL, F.at({3, 1, 0}), 1, .52f);
+    vec3 p = F.p;
+    float d = 1e9f;
+    for (auto &c : gTrams.car)
+      if (c.tram == k)
+        for (auto &o : TramBody::doors(c.kind))
+          if (const vec3 e = c.P.at({o.x, 1.6f, c.side * 1.3f}); len(e - hero.p) < d) d = len(e - hero.p), p = e;
+    if (d > 40) continue;
+    if (m.opens || m.shuts) noiseAt(SX_SLIDE, p, .6f, m.opens ? 1.15f : 1.05f);
+    if (m.tone) noiseAt(SX_TONE_NEW, p, .5f, .9f);
+  }
+}
 // Where the train is going and where it stops next, in the box at the top left.
 static void metroGuide() {
   static int was = -1, said = -1;  // the car, and the stop that was named last
@@ -67199,6 +68259,8 @@ struct ModeCam {
   vec3 eye, piv, oldEye, oldAt, relEye, relAt;
   float oldFov = 1, seat = 0, seen = 0, spin = 0, hd0 = 0, clear = 0;
   double rode = 0;
+  CarPose tramAt;
+  int tramWas = -1;
   bool init = false;
   bool through = false;
   int mode = 0, was = -1;  // mode: C key, 0 normal 1 far 2 close. lift: looking down on him when his back is to a wall. climb: looking over the car behind his.
@@ -67255,6 +68317,16 @@ struct ModeCam {
       yaw = wrapPi(yaw + wrapPi(b.yaw - a.yaw));
     }
     rode = s.metro;
+    if (s.tram >= 0) {
+      const CarPose b = TramNow::pose(s.trams[s.tram / 10], s.tram % 10);
+      if (init && tramWas == s.tram && len(b.p - tramAt.p) < 3) {
+        for (vec3 *q : {&piv, &oldEye, &oldAt}) *q = b.at(tramAt.in(*q));
+        yaw = wrapPi(yaw + wrapPi(b.yaw - tramAt.yaw));
+      }
+      tramAt = b;
+    }
+    if (s.tram >= 0 && tramWas >= 0 && tramWas != s.tram) tramAt = TramNow::pose(s.trams[s.tram / 10], s.tram % 10);
+    tramWas = s.tram;
     const float gap = gTime - seen;
     seen = gTime;
     if (!init || len(o - piv) > 8 + sp * dt * 2) {
@@ -67328,7 +68400,7 @@ struct ModeCam {
       const bool aim = player.aiming && s.mode == PM_FOOT;
       D = mode == 1 ? 5.4f : mode == 2 ? 2.3f : 3.5f;
       wantSide = mode == 1 ? .1f : .32f;
-      if (s.ride >= 0) D = 2.4f, wantSide = side;
+      if (s.aboard()) D = 2.4f, wantSide = side;
       if (sp > 5 && s.mode == PM_FOOT) {
         D += .35f;
         wantFov = 1.12f;
@@ -67424,9 +68496,9 @@ struct ModeCam {
         p0 += q * std::max(0.f, std::min(l, W.ray(piv, q, l + .3f) - .3f));
       }
       float R = room(p0, d, D);
-      if (s.ride >= 0) side = damp(side, .16f + .62f * smooth(1.5f, .8f, R), 9, dt);  // across a car: beside him, so that the window is free
+      if (s.aboard()) side = damp(side, .16f + .62f * smooth(1.5f, .8f, R), 9, dt);  // across a car: beside him, so that the window is free
       if (!vs) {
-        lift = damp(lift, s.ride >= 0 ? 0 : smooth(1.7f, .5f, R) * std::max(0.f, 1.05f - pitch), 6, dt);
+        lift = damp(lift, s.aboard() ? 0 : smooth(1.7f, .5f, R) * std::max(0.f, 1.05f - pitch), 6, dt);
         if (lift > .02f) {
           d = away(pitch + lift);
           R = room(p0, d, D);
@@ -67475,7 +68547,7 @@ struct ModeCam {
       dist = R < dist ? damp(dist, R, 26, dt) : damp(dist, R, 3.5f, dt);
       float L = std::min(dist, R);
       eye = p0 + d * L;
-      float land = terrainY(eye.x, eye.z), g = std::max(W.ground(eye.x, eye.z, eye.y + (s.ride >= 0 ? .04f : .5f)).y, (land > piv.y + .9f && !vs) || gMetro.under(eye) ? -1e9f : land) + .24f,
+      float land = terrainY(eye.x, eye.z), g = std::max(W.ground(eye.x, eye.z, eye.y + (s.aboard() ? .04f : .5f)).y, (land > piv.y + .9f && !vs) || gMetro.under(eye) ? -1e9f : land) + .24f,
             w = waterY(eye.x, eye.z) + .22f;
       ChaseCam::aside(eye, flat(d) * -1.f, rt);
       eye.y = std::max(eye.y, std::max(g, w));
@@ -68379,6 +69451,36 @@ inline void Traffic::survey() {
       geo[i].shut = (cuts || (gMap.lane[i].turn == 1 && gMap.lane[i].phase == 0 && len(gMap.node[gMap.lane[i].n0].p - vec3{264, 0, -912}) < 1)) &&
                     other;  // nor right out of the avenue at the rotary: those who cross there would hold up the lane for good
     }
+  rails.assign(n, {});
+  for (int i = 0; i < n; i++) {
+    const Lane &l = gMap.lane[i];
+    if (l.p[0].y > 2) continue;
+    if (!l.link) {
+      const Road &q = gMap.road[l.road];
+      geo[i].rails = q.kind == RK_AVENUE && q.p[0].x == avX(A12);
+      continue;
+    }
+    if (const Road &q = gMap.road[gMap.lane[geo[i].from].road]; q.kind == RK_STREET && q.p[0].z == stZ(34) && l.turn < 0) {  // nobody turns left out of the one lane of 34th Street
+      bool other = false;
+      for (int k : gMap.lane[geo[i].from].next) other |= gMap.lane[k].turn >= 0 && gMap.lane[k].turn != 2 && !geo[k].shut;
+      if (other) geo[i].shut = true;
+    }
+    for (int w = 0; w < (int)gTram.line.size(); w++) {
+      const TramLine &t = gTram.line[w];
+      Rails r_{w, INF, -INF, 0};
+      for (float s = 0; s <= l.len; s += .5f) {
+        vec3 p, d;
+        eval(i, s, p, d);
+        const vec2 e = t.local(p);
+        if (fabsf(e.y) > TramLine::BAND - .1f || e.x < t.a0 || e.x > t.a1) continue;
+        if (r_.a0 == INF) r_.at = e.x;
+        r_.a0 = std::min(r_.a0, s);
+        r_.a1 = std::max(r_.a1, s);
+        r_.at = (r_.at + e.x) * .5f;
+      }
+      if (r_.a0 < INF && r_.a0 > .6f) rails[i].push_back(r_);
+    }
+  }
   for (auto &c : clash) c.erase(std::remove_if(c.begin(), c.end(), [&](const Clash &q) { return geo[q.o].shut; }), c.end());
   for (auto &nd : gMap.node)
     for (int i : nd.in) {
@@ -68855,7 +69957,16 @@ inline void Traffic::obstacles() {
       ob.push_back({n.p, f, f * n.speed, .3f, .3f, 2000 + i, -1});
     }
   }
-  if (!hero.riding() && hero.mode != PM_SWIM) ob.push_back({hero.p, yawDir(hero.yaw), hero.v, .32f, .32f, 3000, -1});
+  for (int k = 0; k < (int)gTrams.t.size(); k++) {
+    const TramS &q = gTrams.t[k];
+    if (len(flat(gTram.line[q.line].place(q.at, 0) - hero.p)) > 330) continue;
+    for (int i = 0; i < TramBody::N; i++) {
+      const CarPose P = TramNow::pose(q, i);
+      const vec3 f = yawDir(P.yaw);
+      ob.push_back({P.p, f, f * (i == TramBody::N - 1 ? -1.f : 1.f) * (q.way ? -q.v : q.v), TramBody::len_(i) * .5f, TramBody::OUT, TRAMS + k, -1});
+    }
+  }
+  if (!hero.riding() && hero.mode != PM_SWIM && !gMetro.under(hero.p) && !onRails()) ob.push_back({hero.p, yawDir(hero.yaw), hero.v, .32f, .32f, 3000, -1});
   std::fill(cell.begin(), cell.end(), -1);
   for (int i = 0; i < (int)ob.size(); i++) {
     int k = ((int)floorf(ob[i].p.x / 20) & 31) * 32 + ((int)floorf(ob[i].p.z / 20) & 31);
@@ -69316,6 +70427,21 @@ inline float Traffic::junction(Agent &a, float &hold) {
       }
     }
   }
+  float shy = INF;  // the edge of the tracks ahead: nobody waits on them
+  for (const Rails &c : rails[lk]) {
+    const float zone = base + c.a0 - nose, past = zone + (c.a1 - c.a0) + body;
+    if (zone < -.3f) continue;
+    shy = std::min(shy, zone);
+    if (!gTrams.comes(c.line, c.at, eta(std::max(0.f, zone), v, 3), std::max(eta(past, v, 1.8f), past / geo[lk].vmin))) continue;
+    if (before && hard < 7) {
+      stop(false, 't');
+      return best;
+    }
+    a.why = 't';
+    const float d = std::max(0.f, zone - .4f);
+    best = std::min(best, halt(d, v));
+    hold = std::min(hold, d);
+  }
   const bool minor = !j.signal && !l.link;
   bool cross_ = false;
   for (const Clash &c : clash[lk]) {  // everybody whose path crosses this one
@@ -69367,12 +70493,12 @@ inline float Traffic::junction(Agent &a, float &hold) {
       }
     }
     if (!wait_ && !yield_) continue;
-    if (before && hard < 6 && (wait_ || !j.signal || q.turn != -1)) {
+    if (before && hard < 6 && (wait_ || !j.signal || q.turn != -1 || shy < INF)) {
       stop(false, wait_ ? 'c' : 'y');
       return best;
     }
     a.why = wait_ ? 'c' : 'y';
-    const float d = std::max(0.f, zone - .5f);
+    const float d = std::max(0.f, std::min(zone, shy) - .5f);
     best = std::min(best, halt(d, v));
     hold = std::min(hold, d);
   }
@@ -69468,7 +70594,7 @@ inline void Traffic::think(int i) {
                 right = l.right >= 0 ? 2.1f : std::max(0.f, curb - mid_ - sp.half.z),
                 left = l.left >= 0       ? 2.1f
                        : rd.back.empty() ? std::max(0.f, curb + mid_ - sp.half.z)
-                                         : std::max(0.f, mid_ - sp.half.z - .2f);
+                                         : std::max(0.f, mid_ - sp.half.z - (g.rails ? TramLine::BAND + .1f : .2f));
     float bestD = h.d + 5, bl = a.latT;
     const float wide = std::max(1.75f, sp.half.z + .9f);
     for (float q : {.55f, -.55f, 1.05f, -1.05f, wide, -wide}) {
@@ -69476,7 +70602,7 @@ inline void Traffic::think(int i) {
       Hit e = probe(a, q, a.wait > 8 ? .08f : .16f);
       if (e.d > bestD + fabsf(q) * 2) bestD = e.d, bl = q, h = e;
     }
-    if (!rd.back.empty() && l.left < 0 && a.wait > 6 && !l.link && end > 24 && l.phase >= 0) {
+    if (!rd.back.empty() && !g.rails && l.left < 0 && a.wait > 6 && !l.link && end > 24 && l.phase >= 0) {
       const float q = -2 * mid_;
       Hit e = probe(a, q, .2f);
       if (e.d > bestD + 14) bestD = e.d, bl = q, h = e;
@@ -79026,6 +80152,7 @@ struct Game {
     cars.init();
     show(.85f);
     metroArt.init();
+    tramArt.init();
     bikeArt.init();
     helmetArt.init();
     show(.9f);
@@ -79167,6 +80294,17 @@ struct Game {
     hero.look = norm(hero.mode == PM_BOARD ? yawDir(cam.yaw) : yawDir(mcam.yaw) + vec3{0, -sinf(mcam.pitch), 0});
     stuntStep(DT);
     gTrains.step(DT, hero.p, hero.yaw, hero.mode == PM_FOOT && mode != TITLE);
+    if (static int turn = 0; turn++ % 4 == 0) {  // what stands or moves near the tracks
+      gTrams.thing.clear();
+      for (auto &o : traffic.ob)
+        if (o.who < Traffic::TRAMS || o.who >= 2000)
+          for (auto &l : gTram.line)
+            if (const vec2 e = l.local(o.p); fabsf(e.y) < 16 && e.x > l.a0 - 5 && e.x < l.a1 + 5 && fabsf(o.p.y) < 3 && !(o.who == 3000 && onRails())) {
+              gTrams.thing.push_back({o.p, o.f, o.v, o.hx, o.hz});
+              break;
+            }
+    }
+    gTrams.step(DT, gTime, hero.p, hero.yaw, hero.mode == PM_FOOT && mode != TITLE && !gMetro.under(hero.p));
     if (hero.mode == PM_FOOT && !hero.dead && gMetro.under(hero.p))
       for (auto &q : gMetro.moving)
         if (vec3 v; q.carries(hero.p, v)) {
@@ -79175,6 +80313,9 @@ struct Game {
         }
     metroDoors(DT);
     metroGuide();
+    tramGuide();
+    tramSounds();
+    if (vec3 v, to; (hero.mode == PM_FOOT || hero.mode == PM_BOARD) && !hero.dead && gTrams.strikes(hero.p, v, to)) player.byTrain(v, to);
     if (vec3 v, to; hero.mode == PM_FOOT && !hero.dead && gTrains.strikes(hero.p, v, to)) player.byTrain(v, to);
     player.step(k, DT);
     if (hero.mode == PM_FOOT && hero.p.y < World::PIT * .6f) {  // fallen out of the metro: back on the street above
@@ -79218,6 +80359,8 @@ struct Game {
     player.write(cur);
     cur.metro = gTrains.clock;
     cur.ride = gTrains.ride;
+    for (size_t i = 0; i < gTrams.t.size() && i < (size_t)TramNow::MAX; i++) cur.trams[i] = gTrams.t[i];
+    cur.tram = gTrams.ride;
     cars.write(cur);
     life.write(cur);
     police.write(cur);
@@ -79399,7 +80542,7 @@ struct Game {
     if (mode == REPLAY || mode == PAUSE) memset(in.hit, 0, sizeof in.hit);
     in.any = false;
     in.mx = in.my = 0;
-    if (mode != REPLAY) W.stream(mode == TITLE ? front.focus : hero.p, hero.v + gTrains.speed);
+    if (mode != REPLAY) W.stream(mode == TITLE ? front.focus : hero.p, hero.v + gTrains.speed + gTrams.speed);
     return v;
   }
   void frame(float dt, GLuint fb, int pw, int ph, float scale) {
@@ -79432,6 +80575,7 @@ struct Game {
       harbor.draw(b, v);
     }
     metroArt.draw(b, s, v);
+    tramArt.draw(b, s, v);
     gRiders.draw(b, s, v);
     missions.draw(b, s, v);
     R.dyn.upload(m, true);
