@@ -1656,6 +1656,8 @@ void main(){
     vec2 dx=dFdx(uv),dy=dFdy(uv); float lay=leafLayer(par,length(dFdx(vP))/max(length(dx),1e-7)); vec4 t=textureGrad(uLeaf,vec3(leafUV(uv,par),lay),dx,dy); alpha=clamp((t.a-.5)/max(fwidth(t.a),.02)+.5,0.,1.); if(alpha<.02) discard;
     float sh=t.r*1.35+.10,hue=t.g-.5; alb=desat(alb,.86)*mix(vec3(1.),vec3(1.22,.96,.62),hue)*sh*(.60+.62*t.b); N=normalize(vN.xyz+vec3(0,.25,0)+V*.6*max(1.-length(vN.xyz),0.)); wrap=.45; rough=.72; spec=.03; alb*=mix(1.,.8,uWet);
     float back=max(dot(-N,uSun),0.)*.55+pow(max(dot(-V,uSun),0.),4.)*.8; if(uSunCol.g>.002) emi+=alb*vec3(1.05,1.,.55)*uSunCol*back*shadowAt(vP+uSun*.35,uSun)*.62;      // the sun shining through
+  } else if(par>.5){                               // a railing of thin iron bars, a hand apart, between two rails; uv in metres from its foot, blue tint left to the caller
+    float q=abs(fract(uv.x/.13)-.5)*.13,w=max(fw,.0005),a=1.-smoothstep(.009,.009+w,q),b=1.-smoothstep(.016,.016+w,min(min(abs(uv.y-.03),abs(uv.y-.80)),abs(uv.y-.66))); alpha=max(mix(a,.15,smoothstep(.03,.09,w)),b); if(alpha<.06) discard; metal=.4; rough=.5;
   } else {                                         // chain link
     vec2 g=vec2(uv.x+uv.y,uv.x-uv.y)/.085; vec2 f=abs(fract(g)-.5); float d=.5-max(f.x,f.y); float k=fw/.085; alpha=mix(1.-smoothstep(.10,.10+k*1.4,d),.36,smoothstep(.5,1.4,k)); if(alpha<.06) discard; metal=.7; rough=.45;
   }
@@ -2187,7 +2189,8 @@ static std::vector<uint8_t> partLevels(const Mesh &m) {
     float a = std::max(d.x, std::max(d.y, d.z)), c = std::min(d.x, std::min(d.y, d.z)), b = d.x + d.y + d.z - a - c, s = sqrtf(a * std::max(b, a * .02f));
     int k = LODS - 1;
     while (k > 0 && s < LOD_SIZE[k] * 1.5f) k--;
-    o[t] = famOf(m.v[m.i[t * 3]].m[0]) == FM_CUT ? LODS - 1 : (uint8_t)k;
+    const uint8_t *mt = m.v[m.i[t * 3]].m;
+    o[t] = mt[0] == M_FENCE && mt[3] > 127 ? 1 : famOf(mt[0]) == FM_CUT ? LODS - 1 : (uint8_t)k;  // iron bars are a blur from a hundred metres on
   }
   return o;  // leaves are small but make up a tree
 }
@@ -2256,7 +2259,7 @@ static Cooked cook(const Mesh &m, float grain, bool lod = true) {
   }
   for (size_t t = 0; t < nt && lod; t++) {
     const Vtx &a = m.v[o.i[t * 3]], &b = m.v[o.i[t * 3 + 1]], &c = m.v[o.i[t * 3 + 2]];
-    if ((famOf(a.m[0]) == FM_WALL || a.m[0] == M_ROOF) && len(cross(b.p - a.p, c.p - a.p)) > 20)
+    if ((famOf(a.m[0]) == FM_WALL || a.m[0] == M_ROOF || a.m[0] == M_PLAIN) && len(cross(b.p - a.p, c.p - a.p)) > 20)
       for (vec3 p : {a.p, b.p, c.p}) o.wall.push_back(p);
   }
   if (!lod || nt < 60) return o;
@@ -3408,6 +3411,7 @@ struct Renderer {
   // distance from eye, is left out.
   void see(const Cull &cu, const std::vector<const GpuMesh *> &src, vec3 eye, float small, float fine = 0, float maxD = 1e9f, const Veil *veil = nullptr) {
     for (auto &r : runs) r.clear();
+    order.clear();
     auto gap = [&](vec3 c, vec3 h) {
       vec3 d{std::max(0.f, fabsf(c.x - eye.x) - h.x), std::max(0.f, fabsf(c.y - eye.y) - h.y), std::max(0.f, fabsf(c.z - eye.z) - h.z)};
       return len(d);
@@ -3419,13 +3423,23 @@ struct Renderer {
         int l = level(std::max(fine, small * gap(q.c, q.h)));
         uint32_t n = q.n[l], at = q.first[l];
         if (!n) continue;
-        auto &r = runs[q.fam];
-        if (!r.empty() && r.back().vao == m->vao && r.back().first + r.back().n == at)
-          r.back().n += n;
-        else
-          r.push_back({m->vao, at, n});
+        if (veil) {
+          order.push_back({(uint32_t)q.fam << 16 | (uint32_t)std::min(65535.f, gap(q.c, q.h) / 10), {m->vao, at, n}});
+          continue;
+        }
+        add(runs[q.fam], {m->vao, at, n});
       }
     }
+    // What the camera sees goes to the GPU from near to far: what the houses in front cover is then never shaded.
+    std::stable_sort(order.begin(), order.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+    for (auto &q : order) add(runs[q.first >> 16], q.second);
+  }
+  std::vector<std::pair<uint32_t, Run>> order;
+  static void add(std::vector<Run> &r, const Run &q) {
+    if (!r.empty() && r.back().vao == q.vao && r.back().first + r.back().n == q.first)
+      r.back().n += q.n;
+    else
+      r.push_back(q);
   }
   static int level(float size) {
     int l = 0;
@@ -3619,13 +3633,16 @@ struct Renderer {
     if (++calm < 12) return;
     float s = scale;
     if (gpuMs > budget) {
-      if (scale > .55f)
-        s = std::max(.55f, scale * .88f);
+      const float least = lite && gpuMs > 28 ? .40f : .55f;  // smaller still only where it would otherwise fall below thirty pictures a second
+      if (scale > least)
+        s = std::max(least, scale * .88f);
       else if (!lite && gpuMs > budget * 1.1f) {
         lite = true;
         calm = 0;
       }
-    } else if (gpuMs < budget * .62f && calm > 60) {
+    }
+    if (scale < .55f && gpuMs < 20 && calm > 45) s = std::min(.55f, scale / .88f);
+    else if (gpuMs < budget * .62f && calm > 60) {
       if (scale < 1)
         s = std::min(1.f, scale / .88f);
       else if (lite && gpuMs < budget * .3f) {
@@ -4745,12 +4762,17 @@ static const NjLand &njLand() {
 // Union Hill, west of Bergenline Avenue: a hill of its own with narrow streets that wind up it, houses wall to wall, stairs between them and a white church on
 // top. Everything that has a place there is worked out once, here; the tiles only draw it.
 struct UnionHill {
-  static constexpr float X0 = -2460, X1 = -1832, Z0 = -440, Z1 = 406, CX = -2150, CZ = -20, RISE = 36, HW = 3.5f, WALK = 1.5f, WALL = -1866;  // WALL: where the land ends elsewhere
-  static const int NX = 315, NZ = 424;
+  static constexpr float X0 = -2460, X1 = -1752, EAST = -1832, Z0 = -440, Z1 = 406, CX = -2150, CZ = -20, RISE = 36, HW = 3.5f, WALK = 1.5f, WALL = -1866;  // WALL: where the land ends elsewhere
+  static const int NX = 355, NZ = 424, BC = 36, BR_ = 45;  // the land every 2 m; what lies near, by squares of 20 m
+  static constexpr float LEVEL = 54.5f;                    // of the square at the foot of the great stairs, where the metro comes up
   struct Street {
     const char *name;
-    int a, b;  // where it begins and ends: 0..7 the hill's own junctions, 10 + k the one of Bergenline Avenue with street k
+    int a, b;  // where it begins and ends: 0..8 the hill's own junctions, 10 + k the one of Bergenline Avenue with street k; -1 for a lane, which no car takes
     std::vector<vec3> p;
+    float hw = HW, walk = WALK;
+    float half() const { return hw + walk; }
+    bool lane() const { return a == -1; }
+    bool avenue() const { return a == -2; }  // Bergenline Avenue, which others build: only houses here
   };
   struct Flight {
     vec3 a, b;
@@ -4764,17 +4786,28 @@ struct UnionHill {
     vec3 p;  // middle of its front, on the pavement
     float yaw, w, d, base;  // yaw: the way it faces
     int floors, seed;
+    bool yard = false;  // stands in a courtyard
+    bool bare[2] = {};   // no neighbour at this end, seen from the street the left one first: windows there too
   };
+  struct Pad {
+    float x0, x1, z0, z1, y;
+  };  // level pavement with the stairs of the metro in it
+  struct Spot {
+    float x, z, r;
+  };  // a small square with trees
+  std::vector<Pad> pad;
+  std::vector<Spot> spot;
+  std::vector<std::vector<int>> bin;  // street * 4096 + stretch
   std::vector<Street> street;
   std::vector<Stairs> stairs;
   std::vector<House> house;
   std::vector<vec3> tree;
   std::vector<float> g;
-  vec3 node[8];
+  vec3 node[9];
   static bool in(float x, float z) { return x >= X0 && x < X1 && z >= Z0 && z < Z1; }
   static float raw(float x, float z) {  // the hill before anybody built on it
-    const float dx = (x - CX) / (x > CX ? X1 - CX : CX - X0), dz = (z - CZ) / (z > CZ ? Z1 - CZ : CZ - Z0), d = sqrtf(dx * dx + dz * dz), k = 1 - smooth(.15f, 1, d);
-    return NJ_Y + RISE * k + 3 * (landNoise(x * .021f, z * .021f + 5) - .5f) * smooth(1, .9f, d) * smooth(.15f, .4f, d);
+    const float dx = (x - CX) / (x > CX ? EAST - CX : CX - X0), dz = (z - CZ) / (z > CZ ? Z1 - CZ : CZ - Z0), d = sqrtf(dx * dx + dz * dz), k = 1 - smooth(.13f, .88f, d);
+    return NJ_Y + RISE * k + 3 * (landNoise(x * .021f, z * .021f + 5) - .5f) * smooth(.86f, .7f, d) * smooth(.13f, .4f, d);
   }
   static float dist(const std::vector<vec3> &p, float x, float z, float *y = nullptr, size_t *at = nullptr) {
     float best = 1e9f;
@@ -4789,11 +4822,52 @@ struct UnionHill {
     }
     return sqrtf(best);
   }
-  float toStreet(float x, float z, int but = -1) const {
-    float d = 1e9f;
-    for (int i = 0; i < (int)street.size(); i++)
-      if (i != but) d = std::min(d, dist(street[i].p, x, z));
-    return d;
+  void enter(int k) {
+    const auto &p = street[k].p;
+    for (size_t i = 1; i < p.size(); i++) {
+      const float g = 24;
+      const int i0 = std::max(0, (int)((std::min(p[i - 1].x, p[i].x) - g - X0) / 20)), i1 = std::min(BC - 1, (int)((std::max(p[i - 1].x, p[i].x) + g - X0) / 20)),
+                j0 = std::max(0, (int)((std::min(p[i - 1].z, p[i].z) - g - Z0) / 20)), j1 = std::min(BR_ - 1, (int)((std::max(p[i - 1].z, p[i].z) + g - Z0) / 20));
+      for (int j = j0; j <= j1; j++)
+        for (int c = i0; c <= i1; c++) bin[j * BC + c].push_back(k * 4096 + (int)i);
+    }
+  }
+  // From the middle (or from the edge of the pavement) of the nearest street, up to 24 m; `but` does not count.
+  float toMiddle(float x, float z, int but = -1, int *who = nullptr, vec3 *at = nullptr, bool edge = false) const {
+    float best = 24;
+    const int c = (int)((x - X0) / 20), j = (int)((z - Z0) / 20);
+    if (x < X0 || z < Z0 || c >= BC || j >= BR_) return best;
+    for (int q : bin[j * BC + c]) {
+      const int k = q >> 12;
+      if (k == but) continue;
+      const vec3 a = street[k].p[(q & 4095) - 1], e = street[k].p[q & 4095] - a;
+      const float t = sat(((x - a.x) * e.x + (z - a.z) * e.z) / std::max(1e-5f, e.x * e.x + e.z * e.z)), dx = x - a.x - e.x * t, dz = z - a.z - e.z * t, d = sqrtf(dx * dx + dz * dz) - (edge ? street[k].half() : 0);
+      if (d < best) {
+        best = d;
+        if (who) *who = k;
+        if (at) *at = a + e * t;
+      }
+    }
+    return best;
+  }
+  float toStreet(float x, float z, int but = -1) const { return toMiddle(x, z, but, nullptr, nullptr, true); }  // below 0 on it
+  bool onPad(float x, float z, float r = 0) const {
+    for (auto &q : pad)
+      if (x > q.x0 - r && x < q.x1 + r && z > q.z0 - r && z < q.z1 + r) return true;
+    return false;
+  }
+  bool onSpot(float x, float z, float r = 0) const {
+    for (auto &q : spot)
+      if (len(vec2{x - q.x, z - q.z}) < q.r + r) return true;
+    return false;
+  }
+  static bool lawn(float x, float z) { return x > -2100 && x < -2012 && fabsf(z + 20) < 19; }           // beside the great stairs: the view stays open
+  static bool garden(float x, float z) { return x > -2262 && x < -2160 && z > -84 && z < 36; }  // round the church and the mill
+  // inside the street that runs round it all?
+  static bool town(float x, float z) {
+    if (x > -1910 && z > Z0 + 6 && z < Z1 - 6) return x < X1;
+    const float dx = (x - CX) / (x > CX ? 262 : 280), dz = (z - CZ) / (z > CZ ? 398 : 392);
+    return powf(fabsf(dx), 3.2f) + powf(fabsf(dz), 3.2f) < 1;
   }
   float toStairs(float x, float z) const {
     float d = 1e9f;
@@ -4808,10 +4882,12 @@ struct UnionHill {
     return p > q ? a + (b - a) * p + (d - b) * q : a + (d - c) * p + (c - a) * q;
   }
   UnionHill() {
-    const vec2 nd[8] = {{-1965, -150}, {-1965, 30}, {-2110, 48}, {-2285, -10}, {-1885, -262}, {-1878, -142}, {-1880, 16}, {-1890, 222}};
-    for (int i = 0; i < 8; i++) node[i] = {nd[i].x, raw(nd[i].x, nd[i].y), nd[i].y};
+    const vec2 nd[9] = {{-1965, -150}, {-1965, 50}, {-2110, 48}, {-2285, -10}, {-1885, -262}, {-1878, -142}, {-1880, 16}, {-1890, 222}, {-2425, -34}};
+    bin.resize(BC * BR_);
+    for (int i = 0; i < 9; i++) node[i] = {nd[i].x, raw(nd[i].x, nd[i].y), nd[i].y};
     auto lay = [&](const char *name, int a, int b, std::vector<vec2> c) {
-      Street q{name, a, b, {}};
+      Street q;
+      q.name = name, q.a = a, q.b = b;
       const int n = (int)c.size();
       std::vector<vec2> o;
       for (int i = 0; i + 1 < n; i++) {
@@ -4824,7 +4900,7 @@ struct UnionHill {
       }
       o.push_back(c.back());
       std::vector<float> h, d{0};
-      for (vec2 v : o) h.push_back(v.x > X1 ? NJ_Y : raw(v.x, v.y));
+      for (vec2 v : o) h.push_back(v.x > EAST ? NJ_Y : raw(v.x, v.y));
       for (size_t i = 1; i < o.size(); i++) d.push_back(d.back() + len(o[i] - o[i - 1]));
       for (int pass = 0; pass < 3; pass++) {  // no street follows every bump
         const std::vector<float> was = h;
@@ -4835,31 +4911,58 @@ struct UnionHill {
           h[i] = sum / k;
         }
       }
-      auto end = [&](int j) { return j < 8 ? node[j].y : NJ_Y; };
+      auto end = [&](int j) { return j < 9 ? node[j].y : NJ_Y; };
+      std::vector<float> ys;
       for (size_t i = 0; i < o.size(); i++) {
         const float s = d[i], e = d.back() - s;
-        float y = lerp(end(a), h[i], smooth(a < 8 ? 7 : 60, a < 8 ? 45 : 140, s));
-        y = lerp(end(b), y, smooth(b < 8 ? 7 : 60, b < 8 ? 45 : 140, e));
-        q.p.push_back({o[i].x, y, o[i].y});
+        float y = lerp(end(a), h[i], smooth(a < 9 ? 7 : 60, a < 9 ? 45 : 140, s));
+        y = lerp(end(b), y, smooth(b < 9 ? 7 : 60, b < 9 ? 45 : 140, e));
+        if (!strcmp(name, "CLOCK ST")) y = lerp(LEVEL, y, smooth(31, 78, fabsf(o[i].y + 16)));
+        ys.push_back(y);
       }
+      for (int n = 0; n < 60; n++) {  // take the steepest places down to 17 in a hundred, or as near as the ends allow
+        float top = 0;
+        std::vector<float> n_ = ys;
+        for (size_t i = 1; i + 1 < ys.size(); i++) {
+          const float u = fabsf(ys[i] - ys[i - 1]) / (d[i] - d[i - 1]), v = fabsf(ys[i + 1] - ys[i]) / (d[i + 1] - d[i]);
+          top = std::max(top, std::max(u, v));
+          if (std::max(u, v) > .165f && !(!strcmp(name, "CLOCK ST") && fabsf(o[i].y + 16) < 31)) n_[i] = lerp(ys[i - 1], ys[i + 1], (d[i] - d[i - 1]) / (d[i + 1] - d[i - 1]));
+        }
+        ys = n_;
+        if (top < .17f) break;
+      }
+      for (size_t i = 0; i < o.size(); i++) q.p.push_back({o[i].x, ys[i], o[i].y});
       street.push_back(q);
+      enter((int)street.size() - 1);
     };
     lay("HILL RD", 15, 4, {{-1740, -280}, {-1790, -280}, {-1840, -278}, nd[4]});
     lay("HILL RD", 4, 3, {nd[4], {-1940, -274}, {-2005, -312}, {-2075, -320}, {-2150, -296}, {-2228, -272}, {-2288, -218}, {-2316, -140}, {-2302, -66}, nd[3]});
     lay("ROPEMAKER ST", 18, 7, {{-1740, 200}, {-1790, 200}, {-1840, 202}, nd[7]});
     lay("ROPEMAKER ST", 7, 3, {nd[7], {-1945, 214}, {-2000, 190}, {-2050, 197}, {-2115, 224}, {-2190, 212}, {-2250, 166}, {-2292, 100}, {-2302, 40}, nd[3]});
     lay("VINEYARD LN", 17, 6, {{-1740, 40}, {-1790, 40}, {-1838, 38}, nd[6]});
-    lay("VINEYARD LN", 6, 1, {nd[6], {-1922, 6}, nd[1]});
-    lay("VINEYARD LN", 1, 2, {nd[1], {-2010, 64}, {-2060, 82}, nd[2]});
+    lay("VINEYARD LN", 6, 1, {nd[6], {-1922, 18}, nd[1]});
+    lay("VINEYARD LN", 1, 2, {nd[1], {-2010, 76}, {-2060, 82}, nd[2]});
     lay("MILL LN", 16, 5, {{-1740, -120}, {-1790, -120}, {-1838, -122}, nd[5]});
     lay("MILL LN", 5, 0, {nd[5], {-1922, -134}, nd[0]});
     lay("MILL LN", 0, 2, {nd[0], {-2008, -178}, {-2056, -170}, {-2088, -128}, {-2092, -70}, {-2092, -5}, nd[2]});
     lay("BAKER ST", 4, 5, {nd[4], {-1902, -220}, {-1896, -178}, nd[5]});
     lay("BAKER ST", 5, 6, {nd[5], {-1890, -98}, {-1912, -52}, {-1900, -12}, nd[6]});
     lay("BAKER ST", 6, 7, {nd[6], {-1868, 72}, {-1884, 122}, {-1910, 172}, nd[7]});
-    lay("CLOCK ST", 0, 1, {nd[0], {-1990, -104}, {-1996, -55}, {-1992, -8}, nd[1]});
+    lay("CLOCK ST", 0, 1, {nd[0], {-1984, -104}, {-1992, -56}, {-1992, -30}, {-1992, 0}, {-1990, 22}, nd[1]});
+    lay("RAMPART ST", 4, 8, {nd[4], {-1896, -345}, {-1965, -396}, {-2080, -408}, {-2205, -402}, {-2325, -372}, {-2398, -300}, {-2424, -205}, {-2425, -130}, {-2425, -80}, nd[8]});
+    lay("RAMPART ST", 8, 7, {nd[8], {-2425, 10}, {-2425, 90}, {-2418, 190}, {-2382, 290}, {-2290, 355}, {-2170, 374}, {-2050, 366}, {-1950, 332}, {-1902, 280}, nd[7]});
+    lay("MILLER ST", 3, 8, {nd[3], {-2330, -30}, {-2375, -34}, nd[8]});
     lay("CHAPEL ST", 2, 3, {nd[2], {-2160, 62}, {-2212, 68}, {-2258, 36}, nd[3]});
-    auto climb = [&](int lo, int hi, vec2 a, vec2 b, float hw) {  // stairs along the line from a to b, between the streets it meets there
+    {
+      Street q;
+      q.name = "BERGENLINE AV", q.a = q.b = -2, q.hw = 7, q.walk = 5.2f;
+      for (float z = Z0; z <= Z1; z += 9.4f) q.p.push_back({-1740, NJ_Y, z});
+      street.push_back(q);
+      enter((int)street.size() - 1);
+    }
+    pad = {{-2014, -1995.4f, -46, 14, LEVEL}, {-1988.6f, -1970, -46, 14, LEVEL}, {-2421.6f, -2405, -122, -98, NJ_Y}, {-2421.6f, -2405, -21, 3, NJ_Y}, {-1813, -1789, 204.4f, 214, NJ_Y}};
+    spot = {{-1952, -164, 13}, {-2300, 6, 14}, {-2098, 66, 12}, {-1896, -276, 13}, {-1878, 30, 12}, {-1904, 236, 13}, {-2150, -311, 13}, {-2200, 226, 14}, {-2398, -306, 15}, {-2375, 285, 15}};
+    auto climb = [&](int lo, int hi, vec2 a, vec2 b, float hw, float from = 0) {  // stairs along the line from a to b, between the streets it meets there
       const vec2 d = norm(b - a);
       float sa = 0, sb = 0, best = 1e9f;
       for (float s = 0; s < len(b - a); s += .25f)
@@ -4867,7 +4970,7 @@ struct UnionHill {
       best = 1e9f;
       for (float s = 0; s < len(b - a); s += .25f)
         if (const float q = dist(street[hi].p, a.x + d.x * s, a.y + d.y * s); q < best) best = q, sb = s;
-      vec2 A = a + d * (sa + HW + WALK - .1f), B = a + d * (sb - HW - WALK + .1f);
+      vec2 A = a + d * (sa + (from > 0 ? from : HW + WALK - .1f)), B = a + d * (sb - HW - WALK + .1f);
       float ya, yb;
       dist(street[lo].p, A.x, A.y, &ya);
       dist(street[hi].p, B.x, B.y, &yb);
@@ -4895,9 +4998,97 @@ struct UnionHill {
         if (!strcmp(street[i].name, n)) return i;
       return 0;
     };
-    climb(id("CLOCK ST"), top, {-1980, -20}, {-2100, -20}, 4.5f);
+    climb(id("CLOCK ST"), top, {-1980, -20}, {-2100, -20}, 4.5f, 22);
     climb(1, top, {-2066, -330}, {-2066, -140}, 2.4f);
     climb(3, 6, {-2036, 205}, {-2036, 60}, 2.4f);
+    Rng r(1789);
+    {  // lanes: shot from one street to the next wherever there is room for another, longest first, until the whole hill is in blocks
+      std::vector<vec3> seed;  // place, and which way in y
+      for (int round = 0; round < 5; round++) {
+        const float least = round == 0 ? 120 : round == 1 ? 75 : 42;
+        seed.clear();
+        std::vector<int> host;
+        for (int k = 0; k < (int)street.size(); k++) {
+          if (street[k].avenue()) continue;
+          float run = r.r(18, 40);
+          for (size_t i = 1; i + 1 < street[k].p.size(); i++) {
+            run -= len(flat(street[k].p[i] - street[k].p[i - 1]));
+            if (run > 0) continue;
+            run = 9;
+            const vec3 p = street[k].p[i], d = norm(flat(street[k].p[i + 1] - street[k].p[i - 1]));
+            for (float w : {-1.f, 1.f}) seed.push_back({p.x, atan2f(d.x * w, -d.z * w), p.z}), host.push_back(k);
+          }
+        }
+        for (size_t i = seed.size(); i > 1; i--) {
+          const int j = r.i((int)i);
+          std::swap(seed[i - 1], seed[j]);
+          std::swap(host[i - 1], host[j]);
+        }
+        for (size_t n = 0; n < seed.size(); n++) {
+          const int k = host[n];
+          const vec3 b = seed[n];
+          if (toMiddle(b.x, b.z, k) < 23.9f) continue;
+          std::vector<vec2> p{{b.x, b.z}};
+          std::vector<float> far{0};
+          float a = b.y + r.r(-.22f, .22f), bend = r.r(-.012f, .012f), L = 0;
+          int hit = -1;
+          vec3 at{};
+          bool ok = true;
+          while (ok && L < 260) {
+            a += bend * 4;
+            if (r.chance(.12f)) bend = r.r(-.012f, .012f);
+            const vec2 q = p.back() + vec2{cosf(a), sinf(a)} * 4.f;
+            L += 4;
+            ok = q.x > X0 + 20 && q.x < X1 - 26 && q.y > Z0 + 20 && q.y < Z1 - 20 && toStairs(q.x, q.y) > 7 && !square(q.x, q.y, 3) && !garden(q.x, q.y) && !lawn(q.x, q.y) && !onPad(q.x, q.y, 5);
+            const float d = toMiddle(q.x, q.y, -1, &hit, &at);
+            p.push_back(q);
+            far.push_back(d);
+            if (L > 14 && d < 4.2f) break;
+            hit = -1;
+          }
+          if (!ok || hit < 0 || L < least || street[hit].avenue()) continue;
+          for (size_t i = 0; i < far.size(); i++) ok &= far[i] >= std::min(23.5f, .66f * std::min(i * 4.f, L - i * 4.f) - 1.5f);
+          for (float s = 0; ok && s < 3; s++) {  // and neither side too close to a parallel street
+            const size_t m = (size_t)((s + 1) * p.size() / 4);
+            const vec2 d = norm(p[std::min(p.size() - 1, m + 1)] - p[m - 1]), e{-d.y, d.x};
+            for (float w : {-19.f, 19.f}) ok &= std::min(m * 4.f, L - m * 4.f) < 30 || toMiddle(p[m].x + e.x * w, p[m].y + e.y * w) > 21;
+          }
+          int side = -1;
+          if (ok && toMiddle(at.x, at.z, hit, &side) < 20) ok = false;  // not into a junction
+          if (!ok) continue;
+          p.back() = {at.x, at.z};
+          float y0, y1;
+          dist(street[k].p, b.x, b.z, &y0);
+          y1 = at.y;
+          std::vector<float> h;
+          for (vec2 v : p) h.push_back(raw(v.x, v.y));
+          for (int pass = 0; pass < 3; pass++) {
+            const auto was = h;
+            for (int i = 0; i < (int)h.size(); i++) {
+              float sum = 0;
+              int c = 0;
+              for (int j = std::max(0, i - 4); j <= std::min((int)h.size() - 1, i + 4); j++) sum += was[j], c++;
+              h[i] = sum / c;
+            }
+          }
+          Street q;
+          static const char *names[] = {"BAKER'S LANE", "ST ANNE LANE", "COOPER LANE", "LANTERN LANE", "FIDDLER LANE", "WELL LANE", "ORCHARD LANE", "TANNER LANE", "CHERRY LANE", "MARKET LANE", "CANDLE LANE", "ABBEY LANE"};
+          q.name = names[street.size() % 12], q.a = q.b = -1, q.hw = 2.4f, q.walk = 1.1f;
+          const float M = std::min(45.f, L * .5f);
+          float steep = 0;
+          for (size_t i = 0; i < p.size(); i++) {
+            const float u = i * 4.f;
+            float y = lerp(y0, h[i], smooth(3, M, u));
+            y = lerp(y1, y, smooth(3, M, L - u));
+            if (i) steep = std::max(steep, fabsf(y - q.p.back().y) / std::max(1.f, len(p[i] - vec2{q.p.back().x, q.p.back().z})));
+            q.p.push_back({p[i].x, y, p[i].y});
+          }
+          if (steep > .29f) continue;
+          street.push_back(q);
+          enter((int)street.size() - 1);
+        }
+      }
+    }
     // the land: the hill, cut and filled to the streets and stairs
     std::vector<float> H(NX * NZ), W(NX * NZ, 1 / 36.f), bd(NX * NZ, 1e9f), by(NX * NZ, 0);
     for (int j = 0; j < NZ; j++)
@@ -4924,15 +5115,27 @@ struct UnionHill {
         bd[c] = 1e9f;
       }
     };
-    for (auto &q : street) cut(q.p, HW + WALK + 1.6f, 0);
+    for (auto &q : street) cut(q.p, q.half() + 1.6f, 0);
     for (auto &q : stairs) cut(q.p, q.hw + .8f, .22f);
     g.resize(NX * NZ);
     for (int c = 0; c < NX * NZ; c++) g[c] = H[c] / W[c];
+    for (int j = 0; j < NZ; j++)  // and level across every street
+      for (int i = 0; i < NX; i++) {
+        vec3 at{};
+        int who = -1;
+        const float d = toMiddle(X0 + i * 2, Z0 + j * 2, -1, &who, &at, true);
+        if (who >= 0 && d < 3.5f) g[j * NX + i] = lerp(at.y, g[j * NX + i], smooth(.9f, 3.5f, d));
+      }
+    for (auto &q : pad)
+      for (int j = 0; j < NZ; j++)
+        for (int i = 0; i < NX; i++) {
+          const float x = X0 + i * 2, z = Z0 + j * 2, d = len(vec2{std::max({q.x0 - x, 0.f, x - q.x1}), std::max({q.z0 - z, 0.f, z - q.z1})});
+          if (d < 14) g[j * NX + i] = lerp(q.y, g[j * NX + i], smooth(2.9f, 14, d));
+        }
     for (int j = 0; j < NZ; j++)  // level with the town along the edges
       for (int i = 0; i < NX; i++)
         if (!i || !j || i == NX - 1 || j == NZ - 1) g[j * NX + i] = NJ_Y;
     // houses, wall to wall along the streets
-    Rng r(1789);
     auto corners = [](const House &h, float grow) {
       const vec2 f{cosf(h.yaw), sinf(h.yaw)}, s{-f.y, f.x}, c{h.p.x, h.p.z};
       return std::array<vec2, 4>{c + s * (h.w * .5f + grow) + f * grow, c - s * (h.w * .5f + grow) + f * grow, c - s * (h.w * .5f + grow) - f * (h.d + grow), c + s * (h.w * .5f + grow) - f * (h.d + grow)};
@@ -4950,66 +5153,110 @@ struct UnionHill {
       }
       return false;
     };
-    for (size_t k = 0; k < street.size(); k++)
-      for (float side : {1.f, -1.f}) {
-        const auto &p = street[k].p;
-        std::vector<float> d{0};
-        for (size_t i = 1; i < p.size(); i++) d.push_back(d.back() + len(flat(p[i] - p[i - 1])));
-        auto at = [&](float s, vec3 *dir) {
-          size_t i = 1;
-          while (i + 1 < p.size() && d[i] < s) i++;
-          const vec3 e = p[i] - p[i - 1];
-          *dir = norm(flat(e));
-          return p[i - 1] + e * ((s - d[i - 1]) / std::max(1e-4f, d[i] - d[i - 1]));
-        };
-        float s = 8;
-        while (s < d.back() - 8) {
-          House h;
-          h.w = r.r(6.4f, 10.5f);
-          h.d = r.r(8.5f, 11);
-          h.seed = r.i(1 << 20);
-          vec3 e0, e1;
-          const vec3 a = at(s, &e0), b = at(std::min(d.back(), s + h.w), &e1), c = (a + b) * .5f, t = norm(flat(b - a)), n = vec3{-t.z, 0, t.x} * side;
-          // on the inside of a bend the front keeps clear of the pavement by its middle, on the outside by its corners
-          vec3 e;
-          const vec3 m = at(std::min(d.back(), s + h.w * .5f), &e);
-          const float in_ = std::max(0.f, dot(m - c, n));
-          h.p = c + n * (HW + WALK + .06f + in_);
-          h.p.y = c.y + CURB;
-          h.yaw = atan2f(-n.z, -n.x);
-          const float high = sat((c.y - NJ_Y) / RISE);
-          h.floors = 3 + (r.chance(.7f) ? 1 : 0) + (r.chance(.45f) ? 1 : 0) - (high > .85f ? 1 : 0);
-          const auto q = corners(h, 0), wide = corners(h, -.04f);
-          bool ok = r.chance(.95f) && h.p.x < X1 - 8;
-          float lo = h.p.y;
-          for (vec2 v : q) {
-            ok &= in(v.x, v.y) && toStreet(v.x, v.y) > HW + WALK - .25f && toStairs(v.x, v.y) > .5f && !square(v.x, v.y, 3) && v.x < X1 - 3 && v.x > X0 + 4;
-            if (ok) lo = std::min(lo, y(v.x, v.y));
-          }
-          const vec2 back = (q[2] + q[3]) * .5f;
-          ok = ok && toStreet(back.x, back.y) > HW + WALK + 1 && toStairs(back.x, back.y) > .5f && !(h.p.x > -2100 && h.p.x < -1990 && fabsf(h.p.z + 20) < 17);  // the view from the top stays open
-          for (size_t j = 0; ok && j < house.size(); j++)
-            if (len(flat(house[j].p - h.p)) < 30) ok = apart(wide, corners(house[j], -.04f));
-          if (!ok) {
-            s += 2.5f;
-            continue;
-          }
-          h.base = lo - 1.2f;
-          house.push_back(h);
-          s += h.w + .02f;
+    std::vector<std::vector<int>> near(BC * BR_);
+    auto box = [&](vec3 p) { return std::max(0, std::min(BR_ - 1, (int)((p.z - Z0) / 20))) * BC + std::max(0, std::min(BC - 1, (int)((p.x - X0) / 20))); };
+    auto place = [&](House &h, float gap) {  // is there room?
+      const auto q = corners(h, 0), wide = corners(h, gap);
+      float lo = h.p.y;
+      for (int i = 0; i < 4; i++)
+        for (vec2 v : {q[i], (q[i] + q[(i + 1) % 4]) * .5f}) {
+          if (!in(v.x, v.y) || v.x < X0 + 4 || v.y < Z0 + 4 || v.y > Z1 - 4 || toStreet(v.x, v.y) < (h.yard ? 1.5f : -.22f) || toStairs(v.x, v.y) < .5f || square(v.x, v.y, 3) || garden(v.x, v.y) || lawn(v.x, v.y) || onPad(v.x, v.y, .4f) || onSpot(v.x, v.y)) return false;
+          lo = std::min(lo, y(v.x, v.y));
         }
+      const int c = box(h.p);
+      for (int dj = -2; dj <= 2; dj++)
+        for (int di = -2; di <= 2; di++) {
+          const int e = c + dj * BC + di;
+          if (e < 0 || e >= (int)near.size()) continue;
+          for (int j : near[e])
+            if (len(flat(house[j].p - h.p)) < 34 && !apart(wide, corners(house[j], gap))) return false;
+        }
+      h.base = lo - 1.2f;
+      near[c].push_back((int)house.size());
+      house.push_back(h);
+      return true;
+    };
+    for (int pass = 0; pass < 3; pass++)  // first the large ones, then what fits into the gaps and corners
+      for (size_t k = 0; k < street.size(); k++)
+        for (float side : {1.f, -1.f}) {
+          const auto &p = street[k].p;
+          std::vector<float> d{0};
+          for (size_t i = 1; i < p.size(); i++) d.push_back(d.back() + len(flat(p[i] - p[i - 1])));
+          auto at = [&](float s) {
+            size_t i = 1;
+            while (i + 1 < p.size() && d[i] < s) i++;
+            return p[i - 1] + (p[i] - p[i - 1]) * ((s - d[i - 1]) / std::max(1e-4f, d[i] - d[i - 1]));
+          };
+          float s = 2;
+          while (s < d.back() - 2) {
+            House h;
+            h.w = pass == 0 ? r.r(8.5f, 13.5f) : pass == 1 ? r.r(5.2f, 7.5f) : r.r(3.4f, 4.4f);
+            h.d = pass == 0 ? r.r(11, 13) : pass == 1 ? r.r(7.5f, 10) : r.r(5, 7);
+            h.seed = r.i(1 << 20);
+            const vec3 a = at(s), b = at(std::min(d.back(), s + h.w)), c = (a + b) * .5f, t = norm(flat(b - a)), n = vec3{-t.z, 0, t.x} * side;
+            // on the inside of a bend the front keeps clear of the pavement by its middle, on the outside by its corners
+            const vec3 m = at(std::min(d.back(), s + h.w * .5f));
+            const float in_ = std::max(0.f, dot(m - c, n));
+            h.p = c + n * (street[k].half() + .06f + in_);
+            h.p.y = c.y + CURB;
+            h.yaw = atan2f(-n.z, -n.x);
+            const float high = sat((c.y - NJ_Y) / RISE);
+            h.floors = (street[k].lane() || street[k].avenue() ? 5 : 6) + (r.chance(.35f) ? 1 : 0) - (r.chance(.3f) ? 1 : 0) - (high > .8f ? 1 : 0);
+            const bool ok = place(h, -.05f);
+            s += ok ? h.w + .02f : pass ? 1.3f : 2.2f;
+          }
+        }
+    const int front = (int)house.size();
+    for (float x = X0 + 6; x < X1 - 14; x += 5)  // and lower ones in the courtyards
+      for (float z = Z0 + 6; z < Z1 - 6; z += 5) {
+        if (!town(x, z)) continue;
+        House h;
+        h.yard = true;
+        h.w = r.r(7, 11), h.d = r.r(6.5f, 8.5f), h.seed = r.i(1 << 20);
+        float best = 1e9f;
+        h.yaw = 0;
+        for (int i = 0; i < front; i++)
+          if (const float e = len(flat(house[i].p - vec3{x, 0, z})); e < best) best = e, h.yaw = house[i].yaw + (r.chance(.5f) ? PI : 0);
+        h.p = {x, y(x, z), z};
+        h.floors = 3 + r.i(3);
+        place(h, 1.7f);
       }
-    for (float x = X0 + 5; x < X1 - 6; x += 9)
-      for (float z = Z0 + 6; z < Z1 - 4; z += 9) {
-        const float a = x + r.r(0, 8), b = z + r.r(0, 8);
-        if (!r.chance(.72f) || square(a, b, 4) || toStreet(a, b) < HW + WALK + 2.6f || toStairs(a, b) < 2 || (a > -2100 && a < -1990 && fabsf(b + 20) < 15)) continue;
-        bool ok = true;
-        for (auto &h : house) {
-          const vec3 d = vec3{a, 0, b} - flat(h.p);
-          const float u = -(d.x * cosf(h.yaw) + d.z * sinf(h.yaw)), v = fabsf(d.z * cosf(h.yaw) - d.x * sinf(h.yaw));
-          if (u > -3 && u < h.d + 2.6f && v < h.w * .5f + 2.6f) ok = false;
+    auto room = [&](float a, float b, float gap) {
+      const int c = box({a, 0, b});
+      for (int dj = -2; dj <= 2; dj++)
+        for (int di = -2; di <= 2; di++)
+          if (const int e = c + dj * BC + di; e >= 0 && e < (int)near.size())
+            for (int j : near[e]) {
+              const House &h = house[j];
+              const vec3 d = vec3{a, 0, b} - flat(h.p);
+              const float u = -(d.x * cosf(h.yaw) + d.z * sinf(h.yaw)), v = fabsf(d.z * cosf(h.yaw) - d.x * sinf(h.yaw));
+              if (u > -gap && u < h.d + gap && v < h.w * .5f + gap) return false;
+            }
+      return true;
+    };
+    for (auto &h : house) {
+      const vec2 f{cosf(h.yaw), sinf(h.yaw)}, e{f.y, -f.x};  // e: to the right, seen from the street
+      for (int k = 0; k < 2; k++) {
+        bool ok = h.d > 7;
+        for (float u : {.2f, .5f, .8f}) {
+          const vec2 p = vec2{h.p.x, h.p.z} + e * ((k ? 1.f : -1.f) * (h.w * .5f + 1.6f)) - f * (h.d * u);
+          ok = ok && room(p.x, p.y, .2f);
         }
-        if (ok) tree.push_back({a, y(a, b), b});
+        h.bare[k] = ok;
+      }
+    }
+    for (float x = X0 + 5; x < X1 - 6; x += 8)
+      for (float z = Z0 + 6; z < Z1 - 4; z += 8) {
+        const float a = x + r.r(0, 7), b = z + r.r(0, 7);
+        const bool green = garden(a, b) || lawn(a, b) || !town(a, b);
+        if (!r.chance(green ? .6f : .5f) || square(a, b, 4) || (lawn(a, b) && fabsf(b + 20) < 11) || toStreet(a, b) < 1.4f || toStairs(a, b) < 2 || onPad(a, b, 3) || !room(a, b, green ? 2.6f : 3.2f)) continue;
+        if (len(vec2{a + 2246, b + 92}) < 10) continue;
+        tree.push_back({a, y(a, b), b});
+      }
+    for (auto &q : spot)
+      for (int i = 0; i < 7; i++) {
+        const float a = TAU * i / 7 + q.x, u = q.x + cosf(a) * (q.r - 3), v = q.z + sinf(a) * (q.r - 3);
+        if (toStreet(u, v) > .9f && toStairs(u, v) > 2 && room(u, v, 2)) tree.push_back({u, y(u, v), v});
       }
   }
 };
@@ -5636,10 +5883,11 @@ struct RoadMap {
       }
     {  // Union Hill
       const UnionHill &h = unionHill();
-      int own[8];
-      for (int i = 0; i < 8; i++) own[i] = addNode(h.node[i], 5, 5, false);
+      int own[9];
+      for (int i = 0; i < 9; i++) own[i] = addNode(h.node[i], 5, 5, false);
       for (auto &q : h.street) {
-        const int a = q.a < 8 ? own[q.a] : nj[2][q.a - 10], b = q.b < 8 ? own[q.b] : nj[2][q.b - 10];
+        if (q.a < 0) continue;
+        const int a = q.a < 9 ? own[q.a] : nj[2][q.a - 10], b = q.b < 9 ? own[q.b] : nj[2][q.b - 10];
         addRoad(q.name, RK_JERSEY, q.p, UnionHill::HW, {1.7f}, {1.7f}, 7.5f, a, b);
       }
     }
@@ -6239,7 +6487,7 @@ struct MetroMap {
   // Joins the hall at end ea of station a (east and west) to the one at end eb of station b (north and south).
   void join(int a, int ea, int b, int eb) {
     MetroStation &p = stn[a], &q = stn[b];
-    const float ga = ea ? -1.f : 1.f, gb = eb ? -1.f : 1.f, sz = sgn(q.z + gb * q.hall0() - p.z), sx = sgn(p.x + ga * p.hall0() - q.x);
+    const float ga = (ea ? -1.f : 1.f) * sgn(cosf(p.yaw)), gb = (eb ? -1.f : 1.f) * sgn(sinf(q.yaw)), sz = sgn(q.z + gb * q.hall0() - p.z), sx = sgn(p.x + ga * p.hall0() - q.x);
     p.walk[ea] = (int)(sz * sgn(cosf(p.yaw)));
     q.walk[eb] = (int)(-sx * sgn(sinf(q.yaw)));
     MetroWalk w{a, ea, b, eb, 0, 0, 0, 0, p.z + sz * Dug::HALL_V, q.x + sx * Dug::HALL_V};
@@ -6275,7 +6523,7 @@ struct MetroMap {
     if (!under(p)) return -1;
     for (auto &w : walk) {
       const float z0 = std::min(std::min(w.za, w.z0), w.c < 0 ? w.z0 : w.zc), z1 = std::max(std::max(w.za, w.z1), w.c < 0 ? w.z1 : w.zc);
-      if (fabsf(p.y - Dug::HALL) < 2 && ((p.x > w.x0 && p.x < w.x1 && p.z > z0 && p.z < z1) || (p.z > w.z0 && p.z < w.z1 && p.x > std::min(w.xb, w.x0) && p.x < std::max(w.xb, w.x1)))) return -2;
+      if (fabsf(p.y - stn[w.a].land - Dug::HALL) < 2 && ((p.x > w.x0 && p.x < w.x1 && p.z > z0 && p.z < z1) || (p.z > w.z0 && p.z < w.z1 && p.x > std::min(w.xb, w.x0) && p.x < std::max(w.xb, w.x1)))) return -2;
     }
     int best = -1;
     float d = 4;
@@ -6383,10 +6631,25 @@ struct MetroMap {
     {  // Line 6: from the cliff of New Jersey over the river, down into the river wall, under two blocks to 47th Street and along it
       const float X0 = -1400, Z = River6::Z1, turn_ = .25f, wide = 400, sag = .06f, L1 = (River6::Z0 - Z - 2 * wide * (1 - cosf(turn_))) / sinf(turn_), c45 = cosf(PI / 4), r = 120,
                   L2 = (0 - River6::Z0 - 2 * r * (1 - c45)) / c45, xa = -1010, xb = xa + 2 * wide * sinf(turn_) + L1 * cosf(turn_), xc = -435;
-      RailPath a;
+      Route w(37.5f);  // from the west of Union Hill round under the hill, on to the RER at Bergenline, and to the cliff
+      w.a.from(-2425, 7.5f, -PI / 2).run(16);
+      w.stop("Rampart St", 31, 1, 1, LK_HONEY, NAR, NJ_Y);
+      w.a.run(78.5f).turn(PI / 2, 110).jog(106.5f, -26, 85).jog(106.5f, 26, 85).turn(PI / 2, 110).jog(99.25f, 16, 85).jog(99.25f, -16, 85);
+      w.level(33, 330);
+      w.stop("Union Hill", UnionHill::LEVEL - 16.5f, MetroStation::NONE, 2, LK_NORDSUD, AVE, UnionHill::LEVEL);
+      w.a.run(98).turn(-PI / 2, 110).jog(124.5f, 20, 95).jog(124.5f, -20, 95).turn(-PI / 2, 90);
+      w.level(31, 420);
+      w.stop("Bergenline", 31, MetroStation::NONE, 0, LK_HONEY, 0, NJ_Y);
+      w.a.jog(141, 20, 110).jog(141.5f, -20, 110).turn(PI / 2, 100).run(43);
+      const float W0 = w.a.total;  // the cliff's end of all that
+      const size_t B0 = w.a.bit.size();
+      RailPath a = w.a;
+      if (len(a.pen - vec2{X0, Z}) > .05f) printf("metro: Line 6 misses the cliff by %.2f %.2f\n", a.pen.x - X0, a.pen.y - Z);
+      a.pen = {X0, Z};
+      a.dir = 0;
       float mid6[3];  // the middles of its last three stops
-      a.from(X0, Z, 0).run(xa - X0).turn(turn_, wide).run(L1).turn(-turn_, wide).run(xc - xb).turn(PI / 4, r).run(L2).turn(-PI / 4, r);
-      const float s47 = a.total, x47 = a.pen.x, wall = a.bit[4].s + SHORE_W - xb;  // where it is on 47th Street, and where it goes through the wall
+      a.run(xa - X0).turn(turn_, wide).run(L1).turn(-turn_, wide).run(xc - xb).turn(PI / 4, r).run(L2).turn(-PI / 4, r);
+      const float s47 = a.total, x47 = a.pen.x, wall = a.bit[B0 + 4].s + SHORE_W - xb;  // where it is on 47th Street, and where it goes through the wall
       {  // along it, but for a swing to the north before 8th Avenue and another as far as 50th Street
         const float h = 51.5f, p = -99.4f + h, u = 344.5f - h, v = 344.5f + h, w = 800 - h, t = 800 + h, e = 1239.5f - h;
         a.run(p - x47).jog((u - p - 45) * .5f, -72, 80).jog((u - p - 45) * .5f, 72, 80).run(45);  // straight again where it passes the stairs of Line 12
@@ -6398,13 +6661,14 @@ struct MetroMap {
         a.run(1340 - e);
       }
       const float top = 31 + Dug::RAIL, low = -4.4f, deep = -9 + Dug::RAIL;
-      a.lev = {{0, top}, {wall - (top - low) / sag, top}, {wall + (low - deep) / sag, deep}, {mid6[0] - 340, deep}, {mid6[0] - 240, deep - 4.4f}, {mid6[0] - 145, deep}, {mid6[0] + 70, deep}, {mid6[1] - 70, deep - 7.5f},
+      const std::vector<vec2> l6{{W0, top}, {wall - (top - low) / sag, top}, {wall + (low - deep) / sag, deep}, {mid6[0] - 340, deep}, {mid6[0] - 240, deep - 4.4f}, {mid6[0] - 145, deep}, {mid6[0] + 70, deep}, {mid6[1] - 70, deep - 7.5f},
                {mid6[1] + 70, deep - 7.5f}, {mid6[2] - 150, deep - 1}, {mid6[2] - 60, deep}, {a.total, deep}};
+      a.lev.insert(a.lev.end(), l6.begin(), l6.end());
       auto on = [&](float x) { return s47 + x - x47; };
-      addBent({"6", 0x75c695, 0x101010, MP73, 16.5f, 1.15f, 9, {}, {}, {}, 0}, a, 30, 7.1f,
-              {{"Boulevard East", River6::FACE + 37.5f - X0, MetroStation::NONE, 2, LK_IRON, NJ_Y, 7}, {"10 Av-47", on(-99.4f), 1, 2, LK_HONEY}, {"8 Av-47", mid6[0], 2, 1, LK_HONEY},
+      addBent({"6", 0x75c695, 0x101010, MP73, 16.5f, 1.15f, 13, {}, {}, {}, 0}, a, 30, 7.1f,
+              {w.halt[0], w.halt[1], w.halt[2], {"Boulevard East", W0 + River6::FACE + 37.5f - X0, MetroStation::NONE, 2, LK_IRON, NJ_Y, 7}, {"10 Av-47", on(-99.4f), 1, 2, LK_HONEY}, {"8 Av-47", mid6[0], 2, 1, LK_HONEY},
                {"Rockefeller", mid6[1], -1, 2, LK_HONEY}, {"Lexington-47", mid6[2], 1, 2, LK_HONEY}},
-              River6::FACE + 75 - X0, wall);
+              W0 + River6::FACE + 75 - X0, wall);
       portal = {{{SHORE_W, low, River6::Z0}, -1}, {{River6::FACE, top, Z}, 1}};
     }
     join(find(3, "8 Av-47"), 1, find(1, "8 Av-47"), 1);
@@ -6417,7 +6681,7 @@ struct MetroMap {
       q.a.from(xb - HALF - 6, ZW, 0);
       q.level(yw);
       q.a.run(HALF + 6);
-      q.halt.push_back({"Bergenline", q.a.total, 2, MetroStation::NONE, LK_RER, NJ_Y});
+      q.halt.push_back({"Bergenline", q.a.total, -1, 1, LK_RER, NJ_Y});  // the way to Line 6 takes the other side of the hall
       q.a.run(HALF + 30);
       q.level(yw);
       const float x0 = xb + HALF + 30, t = xt - F;
@@ -6434,6 +6698,7 @@ struct MetroMap {
       q.stop("2 Av-41", y1, 2, 2, LK_RER);
       addBent({"A", 0xe3051c, 0xffffff, MI09, 28, 1.2f, 8, {}, {}, {}, 0}, q.a, 55, NAR, q.halt, 1e9f, -1e9f);
     }
+    join(find(4, "Bergenline"), 0, find(3, "Bergenline"), 1);
     joinOn(0, find(4, "Times Square"), 1);
     joinOn(1, find(4, "Grand Central"), 0);
     moving.clear();
@@ -28219,14 +28484,14 @@ struct Kit {
     const float G = 3.5f, F = 2.95f, w = h.w, D = h.d, H = G + F * (h.floors - 1), lo = h.base - h.p.y;
     MB m = facade(h.p - right * (w * .5f), right, f);
     const vec3 wall = rgb(walls[r.i(8)]) * r.r(.9f, 1.04f);
-    const Finish st = S(wall, M_PLAIN, .85f), trim = S(wall * 1.10f, M_STONE, .8f, 0, 1), zinc = S(rgb(0x7f8a94) * r.r(.85f, 1.05f), M_METAL, .5f, 0, .3f), iron = S(0x1c1e20, M_METAL, .5f);
+    const Finish st = S(wall, M_PLAIN, .85f), trim = S(wall * 1.10f, M_STONE, .8f, 0, 1), zinc = S(rgb(0x7f8a94) * r.r(.85f, 1.05f), M_METAL, .5f, 0, .3f), iron = S(0x1c1e20, M_METAL, .5f), bars = S(0x16181a, M_FENCE, .5f, 0, 1);
     m.st = st;
     m.bbox({0, lo, -D}, {w, H, 0}, 4 | 8);
     m.st = S(wall * .72f, M_STONE, .9f, 0, .6f);
     m.bbox({-.01f, lo, -D - .01f}, {w + .01f, .45f, .03f}, 4 | 8);
     const int n = std::max(2, (int)(w / 2.15f));
     const float step = w / n, ww = 1.0f, wh = 1.75f;
-    const bool shop = r.chance(.42f), closed = r.chance(.12f);
+    const bool shop = !h.yard && r.chance(.55f), closed = r.chance(.12f);
     const unsigned sh = blind[r.i(5)];
     auto glass = [&](float x, float y, float z, float a, float b, bool back = false) {
       m.st = S(0xffffff, M_WINDOW, .1f);
@@ -28253,21 +28518,19 @@ struct Kit {
           m.st = S(sh, M_CORRUGATE, .75f);
           for (float s : {-.42f, ww + .02f}) m.bbox({x + s, y, .01f}, {x + s + .40f, y + wh, .055f}, 16);
         }
-        m.st = iron;
-        const bool balcony = k == 1 || k == h.floors - 1;
-        const float z = balcony ? .38f : .10f;
-        if (!balcony) {
-          for (float q : {.12f, .86f}) m.bbox({x - .02f, y + q, z - .02f}, {x + ww + .02f, y + q + .035f, z + .015f}, 16);
-          for (int j = 0; j < 7; j++) m.bbox({x + (j + .5f) * ww / 7 - .01f, y + .12f, z - .012f}, {x + (j + .5f) * ww / 7 + .01f, y + .86f, z + .008f}, 4 | 8 | 16);
+        if (k != 1 && k != h.floors - 1) {
+          m.st = bars;
+          m.quadUV({x - .02f, y - .02f, .10f}, {x + ww + .02f, y - .02f, .10f}, {x + ww + .02f, y + .84f, .10f}, {x - .02f, y + .84f, .10f}, {x, 0, x + ww + .04f, .86f});
         }
       }
-      if (fine && (k == 1 || k == h.floors - 1)) {  // a balcony along the whole front
+      if (fine && !h.yard && (k == 1 || k == h.floors - 1)) {  // a balcony along the whole front
         m.st = trim;
         m.bbox({.12f, y - .26f, 0}, {w - .12f, y - .10f, .46f}, 16);
-        m.st = iron;
-        for (float q : {.0f, .80f}) m.bbox({.15f, y + q, .40f}, {w - .15f, y + q + .04f, .44f}, 0);
-        for (float x = .2f; x < w - .15f; x += .16f) m.bbox({x, y, .41f}, {x + .018f, y + .8f, .43f}, 4 | 8);
-        for (float x : {.15f, w - .19f}) m.bbox({x, y, .02f}, {x + .04f, y + .84f, .44f}, 4);
+        m.st = bars;
+        const float q = y - .10f;
+        m.quadUV({.15f, q, .42f}, {w - .15f, q, .42f}, {w - .15f, q + .86f, .42f}, {.15f, q + .86f, .42f}, {0, 0, w - .3f, .86f});
+        m.quadUV({.15f, q, .01f}, {.15f, q, .42f}, {.15f, q + .86f, .42f}, {.15f, q + .86f, .01f}, {0, 0, .41f, .86f});
+        m.quadUV({w - .15f, q, .42f}, {w - .15f, q, .01f}, {w - .15f, q + .86f, .01f}, {w - .15f, q + .86f, .42f}, {0, 0, .41f, .86f});
       }
     }
     if (fine) {
@@ -28275,6 +28538,28 @@ struct Kit {
       m.bbox({0, G - .20f, 0}, {w, G - .02f, .10f}, 16);
       m.bbox({0, H - .32f, 0}, {w, H, .28f}, 16);
       for (float x = .25f; x < w - .2f; x += .55f) m.bbox({x, H - .50f, 0}, {x + .16f, H - .32f, .20f}, 16);
+    }
+    for (int e = 0; e < 2; e++) {  // the gable, where it can be seen
+      if (!h.bare[e]) continue;
+      const float X = e ? w + .012f : -.012f, o = e ? 1.f : -1.f;
+      const int c = std::max(1, (int)((D - 2) / 3.1f));
+      for (int k = 0; k < h.floors; k++)
+        for (int i = 0; i < c; i++) {
+          const float y = k ? G + F * (k - 1) + .55f : 1.1f, z = -(i + .5f) * D / c, u = (h.seed % 71) * 3.f + z, zl = z + o * ww * .5f, zr = z - o * ww * .5f;
+          m.st = S(0xffffff, M_WINDOW, .1f);
+          m.quadUV({X, y, zl}, {X, y, zr}, {X, y + wh, zr}, {X, y + wh, zl}, {u, y, u + ww, y + wh});
+          if (!fine) continue;
+          const float x0 = std::min(X, X + o * .1f), x1 = std::max(X, X + o * .1f);
+          m.st = trim;
+          m.bbox({x0, y - .10f, z - ww * .5f - .1f}, {x1, y, z + ww * .5f + .1f}, 0);
+          m.bbox({x0, y + wh, z - ww * .5f - .08f}, {x1, y + wh + .13f, z + ww * .5f + .08f}, 0);
+          m.st = S(0xf1efe8, M_PLAIN, .6f);
+          m.bbox({std::min(X, X + o * .03f), y, z - .035f}, {std::max(X, X + o * .03f), y + wh, z + .035f}, 0);
+          if (h.w > 4.5f) {
+            m.st = S(sh, M_CORRUGATE, .75f);
+            for (float v : {-1.f, 1.f}) m.bbox({std::min(X, X + o * .05f), y, z + v * (ww * .5f + .22f) - .2f}, {std::max(X, X + o * .05f), y + wh, z + v * (ww * .5f + .22f) + .2f}, 0);
+          }
+        }
     }
     // the ground floor
     const float dx = r.chance(.5f) ? .45f : w - 1.6f;
@@ -28523,35 +28808,55 @@ struct Kit {
     if (xb - xa > .5f && zb - za > .5f) {
       const float a = U::X0 + g * floorf((xa - U::X0) / g), b = std::min(U::X1, U::X0 + g * ceilf((xb - U::X0) / g)), c = U::Z0 + g * floorf((za - U::Z0) / g), d = std::min(U::Z1, U::Z0 + g * ceilf((zb - U::Z0) / g));
       const float low = fine ? .16f : .9f;
-      ground_mesh(a, b, c, d, std::max(1, (int)roundf((b - a) / g)), std::max(1, (int)roundf((d - c) / g)),
+      auto level = [&](float x, float z) {
+        const float y = h.y(x, z);
+        if (x > U::X1 - 1) return y;
+        return h.toStreet(x, z) < (fine ? .3f : 5) || U::square(x, z, -2) || h.onPad(x, z, -.5f) ? y - low : y;
+      };
+      const Finish court = S(0x8d857a, M_PAVER, .9f), gravel = S(0xb3a68c, M_PAVER, .92f);
+      ground_mesh(a, b, c, d, std::max(1, (int)roundf((b - a) / g)), std::max(1, (int)roundf((d - c) / g)), level,
+                  [&](vec3 p, vec3 n) { return n.y < .87f || U::lawn(p.x, p.z) || U::garden(p.x, p.z) || !U::town(p.x, p.z) ? earth(p, n) : h.onSpot(p.x, p.z, 1) ? gravel : court; },
                   [&](float x, float z) {
-                    const float y = h.y(x, z);
-                    if (x > U::X1 - 1 && fine) return y;
-                    return h.toStreet(x, z) < U::HW + U::WALK + (fine ? .3f : 5) || U::square(x, z, -2) ? y - low : y;
-                  },
-                  earth);
+                    return gMetro.toMouth(x, z) < g * .75f;
+                  });
       grass(std::max(t.x0, -1960.f), xb, std::max(t.z0, U::Z1), std::min(t.z1, U::Z1 + .5f), NJ_Y);
     }
     // the streets: setts, kerbs and pavements that end where another street comes in
     const Finish sett = S(0x6d6963, M_PAVER, .85f), walk = S(0xa9a296, M_SIDEWALK, .92f), kerb = S(0xc4beb0, M_STONE, .8f, 0, 1);
     for (int k = 0; k < (int)h.street.size(); k++) {
       const auto &q = h.street[k];
-      const Way w(q.p);
+      if (q.avenue()) continue;
+      const float hw = q.hw;
+      if (!q.lane() || fine) {
+        bool any = false;
+        for (auto &v : q.p) any |= t.has(v.x, v.z);
+        if (!any) continue;
+      }
+      std::vector<vec3> line = q.p;
+      if (q.lane())  // it ends at the edge of the streets it joins
+        for (int e = 0; e < 2; e++) {
+          auto &v = e ? line.back() : line.front();
+          const vec3 o = e ? line[line.size() - 2] : line[1];
+          int who = -1;
+          h.toMiddle(v.x, v.z, k, &who);
+          if (who >= 0) v = v + norm(o - v) * std::min(len(o - v) * .9f, h.street[who].hw - .12f);
+        }
+      const Way w(line);
       float lamp = 12;
-      for (size_t i = 0; i + 1 < q.p.size(); i++) {
-        const vec3 c = (q.p[i] + q.p[i + 1]) * .5f;
+      for (size_t i = 0; i + 1 < line.size(); i++) {
+        const vec3 c = (line[i] + line[i + 1]) * .5f;
         if (w.d[i + 1] > lamp) {
-          lamp += 26;
-          const float s = ((int)(lamp / 26) & 1) ? 1.f : -1.f;
-          const vec3 o = w.off(i, s * (U::HW + .30f), CURB);
-          if (fine && t.has(c.x, c.z) && c.x < NJ_AV[2] - 12 && h.toStreet(o.x, o.z, k) > U::HW + 2 && h.toStairs(o.x, o.z) > 1) prop(PR_LAMP, o, atan2f(-s * w.s[i].z, -s * w.s[i].x));
+          lamp += q.lane() ? 34 : 26;
+          const float s = ((int)(lamp / 13) & 2) ? 1.f : -1.f;
+          const vec3 o = w.off(i, s * (hw + .30f), CURB);
+          if (fine && t.has(c.x, c.z) && c.x < NJ_AV[2] - 12 && h.toStreet(o.x, o.z, k) > -.5f && !h.onPad(o.x, o.z, 2) && h.toStairs(o.x, o.z) > 1) prop(PR_LAMP, o, atan2f(-s * w.s[i].z, -s * w.s[i].x));
         }
         if (!t.has(c.x, c.z) || c.x > NJ_AV[2] - NJ_HW) continue;
-        ribbon(w, i, i + 1, -U::HW, U::HW, .01f + k * .002f, sett);
+        ribbon(w, i, i + 1, -hw, hw, .01f + (k & 3) * .002f + (q.lane() ? .008f : 0), sett);
         for (float s : {-1.f, 1.f}) {
-          const vec3 o = c + (w.s[i] + w.s[i + 1]) * (.5f * s * (U::HW + U::WALK * .5f));
-          if (h.toStreet(o.x, o.z, k) < U::HW + U::WALK * .5f + .1f) continue;
-          const float a = s * U::HW, b = s * (U::HW + .22f), e = s * (U::HW + U::WALK + .1f);
+          const vec3 o = c + (w.s[i] + w.s[i + 1]) * (.5f * s * (hw + q.walk * .5f));
+          if (h.toStreet(o.x, o.z, k) < -q.walk * .5f + .1f || h.onPad(o.x, o.z, .7f)) continue;
+          const float a = s * hw, b = s * (hw + .22f), e = s * (hw + q.walk + .1f);
           ribbon(w, i, i + 1, std::min(a, b), std::max(a, b), CURB, kerb);
           ribbon(w, i, i + 1, std::min(b, e), std::max(b, e), CURB, walk);
           MB m = mb();
@@ -28579,6 +28884,17 @@ struct Kit {
       for (int i = 0; i < k; i++) m.tri(c, c + i + 2, c + i + 1);
     }
     for (auto &q : h.stairs) hillStairs(t, q, fine);
+    for (auto &q : h.pad) {  // the squares at the metro
+      if (!t.meets(q.x0, q.x1, q.z0, q.z1)) continue;
+      const float a = std::max(t.x0, q.x0), b = std::min(t.x1, q.x1), c = std::max(t.z0, q.z0), d = std::min(t.z1, q.z1);
+      for (auto &o : aroundMouths({{a, d}, {b, d}, {b, c}, {a, c}})) padPoly(o, q.y + CURB, S(0xa79d8c, M_PAVER, .9f), kerb, .6f);
+      if (fine) {
+        for (auto &o : besideMouths({a, b, c, d})) solidBox({o.x0, q.y - .5f, o.z0}, {o.x1, q.y + CURB, o.z1}, SF_CONCRETE);
+        const float w = q.x1 - q.x0;
+        for (float z : {q.z0 + 3, q.z1 - 3})
+          if (const vec3 p{w > 17 ? (q.x0 + q.x1) * .5f + (q.x0 < -2000 ? -5.f : 5.f) : q.x1 - 1.5f, q.y + CURB, z}; t.has(p.x, p.z)) prop(PR_LAMP, p, 0);
+      }
+    }
     for (auto &q : h.house)
       if (t.has(q.p.x, q.p.z)) townHouse(q, fine);
     for (size_t i = 0; i < h.tree.size(); i++)
@@ -28626,7 +28942,7 @@ struct Kit {
           if (t.has(-2100, z)) prop(PR_LAMP, {-2099.4f, Y, z}, PI);
     }
     // the parapet across the street, on either side of the great stairs
-    for (vec2 z : {vec2{-62, -26}, vec2{-14, 18}})
+    for (vec2 z : {vec2{-38, -26}, vec2{-14, -2}})
       if (t.has(-2086, (z.x + z.y) * .5f)) {
         float lo = 1e9f;
         for (float a = z.x; a <= z.y; a += 4) lo = std::min(lo, h.y(-2085.5f, a));
@@ -28830,7 +29146,7 @@ struct Kit {
           break;
         default:
           if (q.c == 2) {
-            homes(t, {b.x0, b.x1, b.z0, b.z1}, id, fine, 8);
+            if (q.k < 4) homes(t, {b.x0, b.x1, b.z0, b.z1}, id, fine, 8);
             if (q.k > 3)
               ;  // Union Hill begins behind them
             else if (q.k != 2 && q.k != 3)
@@ -31322,7 +31638,7 @@ static void metroStation(Kit &k, const MetroPart &q) {
 }
 // A passage from one line to another: white tiles under a low vault, a bend, posters, and the number of the line one is walking to.
 static void metroPassage(Kit &k, const MetroWalk &q) {
-  Dig d(k, {0, 0, 0}, 0);
+  Dig d(k, {0, gMetro.stn[q.a].land, 0}, 0);
   const float H = Dug::HALL, low = 2.5f, spring = 1.72f, crown = 2.42f;
   const MetroStation &a = gMetro.stn[q.a], &b = gMetro.stn[q.b];
   const Finish tile = styleOf(b.look).hall, step = HALL_FLOOR;
@@ -44671,7 +44987,7 @@ static const char *const STOPS[][2] = {{"Javits Center", "j'AvIts s'entr"},     
                                           {"5 Av-34", "f'ifT 'AvEnyu, T'rdi f'OR"},         {"59 Street", "f'Ifti n'aInT stR'it"},
                                        {"Boulevard East", "b'UlEvaRd 'ist"},     {"10 Av-47", "t'enT 'AvEnyu"},               {"8 Av-47", "'eItT 'AvEnyu"},
                                        {"Rockefeller", "R'akEfelr"},             {"Lexington-47", "l'eksINtEn, f'ORti s'evEn"}, {"2 Av-34", "s'ekEnd 'AvEnyu, T'rdi f'OR"},      {"7 Av-53", "s'evEnT 'AvEnyu, f'Ifti TR'i"},   {"3 Av-53", "T'rd 'AvEnyu, f'Ifti TR'i"},
-                                       {"Bergenline", "b'rgEnlaIn"},             {"2 Av-41", "s'ekEnd 'AvEnyu, f'ORti w'Vn"},               {"", "l'Ast st'Op, t'rmInEs"}};
+                                       {"Bergenline", "b'rgEnlaIn"}, {"Union Hill", "y'unyEn h'Il"}, {"Rampart St", "R'AmpaRt stR'it"},             {"2 Av-41", "s'ekEnd 'AvEnyu, f'ORti w'Vn"},               {"", "l'Ast st'Op, t'rmInEs"}};
 static const int STOPS_N = sizeof STOPS / sizeof *STOPS;
 
 // ---- the noises of the city, rendered once -----------------------------------
@@ -55637,13 +55953,14 @@ struct WalkNet {
       stops(x, BR_Z + h, NJ_ST[9], NY, TOWN, -1.2f, 1.2f, nz, 3, 9301 + s * 4);
     }
     for (auto &q : unionHill().street) {  // round every street of Union Hill, up one side and down the other
+      if (q.avenue()) continue;
       std::vector<vec3> p;
       const int n = (int)q.p.size();
       for (int s = 0; s < 2; s++)
-        for (int k = 5; k < n - 5; k += 5) {
+        for (int k = q.lane() ? 2 : 5, e = k; k < n - e; k += 4) {
           const int i = s ? n - 1 - k : k;
           const vec3 d = norm(flat(q.p[std::min(n - 1, i + 1)] - q.p[i - 1])) * (s ? -1.f : 1.f);
-          p.push_back(q.p[i] + vec3{-d.z, 0, d.x} * (UnionHill::HW + UnionHill::WALK * .5f) + vec3{0, CURB, 0});
+          p.push_back(q.p[i] + vec3{-d.z, 0, d.x} * (q.hw + q.walk * .5f) + vec3{0, CURB, 0});
         }
       if (p.size() > 5) strip(p, TOWN, -.3f, .3f, true);
     }
@@ -79092,26 +79409,34 @@ struct Chart {
       }
     {  // Union Hill: lighter with every five metres it rises, its houses, the square and the stairs
       const UnionHill &h = unionHill();
-      rect(UnionHill::X0 - 6, UnionHill::Z0 - 6, UnionHill::X1 + 6, UnionHill::Z1 + 6, C(0x3b3a3e));
-      for (int l = 1; l < 8; l++) {
+      rect(UnionHill::X0 - 6, UnionHill::Z0 - 6, UnionHill::X1 + 6, UnionHill::Z1 + 6, C(0x34452f));
+      {
         std::vector<vec2> p;
-        for (int i = 0; i <= 72; i++) {
-          const float a = TAU * i / 72;
-          float d = 1;
-          while (d < 420 && UnionHill::raw(UnionHill::CX + cosf(a) * d, UnionHill::CZ + sinf(a) * d) > NJ_Y + l * 5) d += 2;
+        for (int i = 0; i < 48; i++) {
+          const float a = TAU * i / 48;
+          float d = 100;
+          while (d < 480 && UnionHill::town(UnionHill::CX + cosf(a) * d, UnionHill::CZ + sinf(a) * d)) d += 2;
           p.push_back({UnionHill::CX + cosf(a) * d, UnionHill::CZ + sinf(a) * d});
         }
-        const vec4 c = Ink::lit(C(0x3b3d38), 1 + l * .09f);
-        for (size_t i = 0; i + 1 < p.size(); i++) fill({{UnionHill::CX, UnionHill::CZ}, p[i], p[i + 1]}, c);
-        band(p, .7f, .5f, Ink::lit(c, 1.25f));
+        for (size_t i = 0; i < p.size(); i++) fill({{UnionHill::CX, UnionHill::CZ}, p[i], p[(i + 1) % p.size()]}, C(0x3f3d42));
       }
+      rect(-2262, -84, -2160, 36, C(0x3d5a34));
+      rect(-2100, -39, -2012, -1, C(0x3d5a34));
+      for (auto &q : h.spot) disc(q.x, q.z, q.r, C(0x47603a));
+      for (auto &q : h.pad) rect(q.x0, q.z0, q.x1, q.z1, C(0x8f8676));
       rect(-2160, -74, -2100, 42, C(0x8f8676));
       rect(-2206, -36, -2166, -4, C(0xe6e1d4));
       disc(-2186, -20, 9, C(0xc9c2b2));
       for (auto &q : h.house) {
         const vec2 f{cosf(q.yaw), sinf(q.yaw)}, e{-f.y, f.x}, c{q.p.x, q.p.z};
-        fill({c + e * (q.w * .47f), c - e * (q.w * .47f), c - e * (q.w * .47f) - f * q.d, c + e * (q.w * .47f) - f * q.d}, Ink::lit(C(0x2b2a30), 1 + (q.seed % 7) * .05f));
+        fill({c + e * (q.w * .47f), c - e * (q.w * .47f), c - e * (q.w * .47f) - f * q.d, c + e * (q.w * .47f) - f * q.d}, Ink::lit(C(0x26252b), 1 + (q.seed % 7) * .06f));
       }
+      for (auto &q : h.street)
+        if (q.lane()) {
+          std::vector<vec2> p;
+          for (auto &v : q.p) p.push_back({v.x, v.z});
+          band(p, 2.6f, .7f, C(0x7d766c));
+        }
       for (auto &q : h.stairs)
         for (size_t i = 0; i < q.up.size(); i++) band({{q.up[i].a.x, q.up[i].a.z}, {q.up[i].b.x, q.up[i].b.z}}, q.hw, 1.4f, C(0xc8bba2));
     }
@@ -79147,50 +79472,6 @@ struct Chart {
              : high                ? C(0xc8bba2)
                                    : road);
       }
-    for (auto &l : gMetro.line)  // the metro, as a broken line
-      for (float s = 0; s < l.tr.total; s += 26) {
-        std::vector<vec2> p;
-        for (int i = 0; i < 4; i++) {
-          const vec3 q = l.tr.at(s + i * 5);
-          p.push_back({q.x, q.z});
-        }
-        band(p, 2.6f, 1.3f, C(0x201e25));
-        band(p, 1.7f, .8f, C(l.col));
-      }
-    for (auto &s : gMetro.stn) {  // the platforms as a bar along the line
-      const vec2 a = MetroMap::place(s, -s.half, 0), b = MetroMap::place(s, s.half, 0);
-      band({a, b}, 5.4f, 2.6f, C(0x201e25));
-      band({a, b}, 3.8f, 1.8f, C(gMetro.line[s.line].col));
-    }
-    for (int pass = 0; pass < 2; pass++)  // where one can change from line to line below the street
-      for (auto &w : gMetro.walk) {
-        const vec2 m{(w.x0 + w.x1) * .5f, (w.z0 + w.z1) * .5f};
-        const float hw = pass ? 4.2f : 6.4f, least = pass ? 2.2f : 3.4f;
-        const vec4 c = pass ? C(0xffffff) : C(0x141218);
-        for (int i : {w.a, w.b, w.c}) {
-          if (i < 0) continue;
-          const MetroStation &s = gMetro.stn[i];
-          const bool ew = fabsf(cosf(s.yaw)) > .5f;  // from the junction to the line, then along it to the middle of the platforms
-          const vec2 k = ew ? vec2{m.x, s.z} : vec2{s.x, m.y};
-          band({m, k}, hw, least, c);
-          band({k, {s.x, s.z}}, hw, least, c);
-          disc(k.x, k.y, hw, c);
-          disc(s.x, s.z, hw * 1.9f, c);
-          if (pass) disc(s.x, s.z, hw * 1.1f, C(gMetro.line[s.line].col));
-        }
-        disc(m.x, m.y, hw, c);
-      }
-    for (auto &l : gTram.line) {  // the trams, which run in the open: an unbroken line and a dot for each stop
-      const vec3 a = l.place(l.a0, 0), b = l.place(l.a1, 0);
-      const std::vector<vec2> p{{a.x, a.z}, {b.x, b.z}};
-      band(p, 5.2f, 2.3f, C(0x201e25));
-      band(p, 3.6f, 1.5f, C(l.col));
-      for (auto &q : l.stop) {
-        const vec3 c = l.place(q.at, 0);
-        disc(c.x, c.z, 8.5f, C(0x201e25));
-        disc(c.x, c.z, 6, C(0xffffff));
-      }
-    }
     for (float x : {BR_TOWER_E, BR_TOWER_W})
       for (float s : {-1.f, 1.f}) rect(x - 5, BR_Z + s * 15 - 4, x + 5, BR_Z + s * 15 + 4, C(0xb0563a));
   }
@@ -79314,6 +79595,7 @@ struct Chart {
           }
     for (auto &l : gTram.line)
       for (auto &q : l.stop) fixed.push_back({l.place(q.at, 0), l.col, BI_METRO, false, q.name, l.name, l.ink});
+    layPlan();
   }
 
   // ---- views ----
@@ -79480,7 +79762,7 @@ struct Chart {
     vec4 dark = Ink::C(Ink::NIGHT, a), c = Ink::C(b.col, a);
     if (b.tag) {  // as on the signs in the street: metro round, RER square, tram long
       const size_t n = strlen(b.tag);
-      const float w = isdigit(b.tag[0]) ? 0 : n > 1 ? sz * 1.72f : sz * 1.12f, h = sz * 1.12f;
+      const float w = isdigit(b.tag[0]) || b.tag[0] == 'M' ? 0 : n > 1 ? sz * 1.72f : sz * 1.12f, h = sz * 1.12f;
       if (w > 0)
         ink.box(x - w * .5f, y - h * .5f, w, h, n > 1 ? h * .5f : sz * .22f, c, {0, 0, 0, -1}, sz * .09f, dark);
       else
@@ -79591,6 +79873,7 @@ struct Chart {
   float least() const { return std::max(ink.H / (MAP_Z1 - MAP_Z0 + 60), ink.W / (MAP_X1 - MAP_X0 + 260)); }
   void open(vec3 p) {
     openT = 0;
+    transport = gMetro.under(p);  // down there the other map is the useful one
     look = {p.x, p.z};
     magTo = .62f;
     mag = .9f;
@@ -79677,7 +79960,316 @@ struct Chart {
     Ink::Turn t(ink, q.x, q.y, rot);
     ink.text(f, sz, q.x, q.y, c, s, 0, fx);
   }
+  // ---- the transport map ----
+  // Lines, stops and changes only, drawn the way such maps are: no scale, and nothing but level, upright and slanting strokes.
+  struct Stn {
+    const char *tag, *name;
+    float x, y;       // on the plan, in its own unit
+    float lx, ly;     // from there to the name
+    int align;
+    bool label;       // a station with several lines is named once
+    vec3 p{0, 0, 0};  // in the city
+  };
+  struct Track {
+    const char *tag;
+    std::vector<vec2> p;
+    vec2 end0, end1;  // where the number of the line stands
+  };
+  std::vector<Stn> stop;
+  std::vector<Track> track;
+  bool transport = false;
+  float pu = 80;
+  vec2 po{0, 0};
+  vec2 on(float x, float y) const { return {po.x + x * pu, po.y + y * pu}; }
+  void layPlan() {
+    track = {{"T3a", {{4, .5f}, {4, 5.9f}}, {4, .06f}, {4, 6.32f}},
+             {"6", {{-1.1f, 2.1f}, {-1.1f, 2.9f}, {-.4f, 3.6f}, {.95f, 3.6f}, {1.95f, 2.6f}, {7.7f, 2.6f}, {8.1f, 2.2f}, {9.5f, 2.2f}, {9.9f, 2.6f}, {10.6f, 2.6f}}, {-1.1f, 1.66f}, {11.02f, 2.6f}},
+             {"10", {{10.6f, .5f}, {10.6f, .8f}, {11.3f, 1.5f}, {11.3f, 1.7f}, {10.6f, 2.4f}, {10.6f, 4.9f}, {11.6f, 5.9f}, {12.4f, 5.9f}}, {10.6f, .06f}, {12.82f, 5.9f}},
+             {"12", {{6.9f, .5f}, {6.9f, .8f}, {7.6f, 1.5f}, {7.6f, 1.7f}, {6.9f, 2.4f}, {6.9f, 4.9f}, {7.9f, 5.9f}, {8.7f, 5.9f}}, {6.9f, .06f}, {9.12f, 5.9f}},
+             {"1", {{5.75f, 5.25f}, {6.9f, 4.1f}, {7.5f, 4.1f}, {8, 3.6f}, {9.5f, 3.6f}, {10, 4.1f}, {11.2f, 4.1f}, {12.5f, 2.8f}}, {5.75f, 5.68f}, {12.5f, 2.36f}},
+             {"A", {{.95f, 3.6f}, {1.75f, 4.4f}, {12, 4.4f}, {12.5f, 4.9f}}, {.95f, 4.04f}, {12.92f, 4.9f}}};
+    const float R = .16f;
+    stop = {{"6", "Rampart St", -1.1f, 2.1f, .2f, 0, -1, true},
+            {"6", "Union Hill", -.05f, 3.6f, 0, -.24f, 0, true},
+            {"6", "Bergenline", .95f, 3.6f, 0, 0, 0, false},
+            {"6", "Boulevard East", 1.45f, 3.1f, -R, -.06f, 1, true},
+            {"6", "10 Av-47 St", 5.3f, 2.6f, 0, -.24f, 0, true},
+            {"6", "8 Av-47 St", 6.9f, 2.6f, .2f, .24f, -1, true},
+            {"6", "Rockefeller Center", 8.8f, 2.2f, 0, -.24f, 0, true},
+            {"6", "Lexington-47 St", 10.6f, 2.6f, .2f, .40f, -1, true},
+            {"10", "59 Street", 10.6f, .5f, .2f, 0, -1, true},
+            {"10", "3 Av-53 St", 11.3f, 1.6f, .2f, 0, -1, true},
+            {"10", "Lexington-47 St", 10.6f, 2.6f, 0, 0, 0, false},
+            {"10", "Grand Central", 10.6f, 4.25f, .2f, .42f, -1, true},
+            {"10", "2 Av-34 St", 12.4f, 5.9f, 0, -.24f, 0, true},
+            {"12", "Columbus Circle", 6.9f, .5f, .2f, 0, -1, true},
+            {"12", "7 Av-53 St", 7.6f, 1.6f, .2f, 0, -1, true},
+            {"12", "8 Av-47 St", 6.9f, 2.6f, 0, 0, 0, false},
+            {"12", "Times Square", 6.9f, 4.25f, .2f, .42f, -1, true},
+            {"12", "5 Av-34 St", 8.7f, 5.9f, 0, -.24f, 0, true},
+            {"1", "Javits Center", 5.75f, 5.25f, .22f, .06f, -1, true},
+            {"1", "Times Square", 6.9f, 4.1f, 0, 0, 0, false},
+            {"1", "Bryant Park", 8.75f, 3.6f, 0, -.24f, 0, true},
+            {"1", "Grand Central", 10.6f, 4.1f, 0, 0, 0, false},
+            {"1", "2 Av-45 St", 12.5f, 2.8f, .2f, 0, -1, true},
+            {"A", "Bergenline", .95f, 3.6f, -.3f, .3f, 1, true},
+            {"A", "Times Square", 6.9f, 4.4f, 0, 0, 0, false},
+            {"A", "Grand Central", 10.6f, 4.4f, 0, 0, 0, false},
+            {"A", "2 Av-41 St", 12.5f, 4.9f, 0, .26f, 0, true}};
+    static const float ty[] = {.5f, 1.6f, 3.1f, 3.8f, 5.25f, 5.9f};
+    for (auto &l : gTram.line)
+      for (size_t i = 0; i < l.stop.size() && i < 6; i++) stop.push_back({l.name, l.stop[i].name, 4, ty[i], -.2f, 0, 1, true, l.place(l.stop[i].at, 0)});
+    std::vector<Stn> ok;
+    for (auto &q : stop) {  // the plan knows the order of a line's stops, the metro where they are and what they are called
+      if (q.tag[0] == 'T') {
+        ok.push_back(q);
+        continue;
+      }
+      const MetroStation *best = nullptr;
+      for (auto &m : gMetro.stn)
+        if (!strcmp(gMetro.line[m.line].name, q.tag) && !strncmp(m.name, q.name, std::min(strlen(m.name), strlen(q.name)))) best = &m;
+      if (!best) {
+        printf("transport map: no station %s on line %s\n", q.name, q.tag);
+        continue;
+      }
+      q.name = best->name;
+      q.p = {best->x, best->land, best->z};
+      {
+        vec3 m{0, 0, 0};
+        int n = 0;
+        for (auto &b : fixed)
+          if (b.tag && b.name == best->name && !strcmp(b.tag, q.tag)) m = m + b.p, n++;
+        if (n) q.p = m * (1.f / n);
+      }
+      ok.push_back(q);
+    }
+    stop.swap(ok);
+  }
+  static bool inTown(const Stn &q) { return q.tag[0] == 'T'; }
+  std::string linesAt(const char *n, bool tram) const {  // "Line 1, Line 12 and RER A"
+    std::vector<std::string> o;
+    for (auto &q : stop)
+      if (!strcmp(q.name, n) && inTown(q) == tram) o.push_back((inTown(q) ? "Tram " : isdigit(q.tag[0]) ? "Line " : "RER ") + std::string(q.tag));
+    std::sort(o.begin(), o.end(), [](const std::string &a, const std::string &b) { return a[0] != b[0] ? a[0] < b[0] : a.size() != b.size() ? a.size() < b.size() : a < b; });
+    std::string t;
+    for (size_t i = 0; i < o.size(); i++) t += (i ? i + 1 == o.size() ? " and " : ", " : "") + o[i];
+    return t;
+  }
+  int stopAt(vec2 c) const {
+    int b = -1;
+    float d = 26;
+    for (size_t i = 0; i < stop.size(); i++)
+      if (const float e = len(on(stop[i].x, stop[i].y) - c); e < d) d = e, b = (int)i;
+    return b;
+  }
+  int stopNear(vec3 p) const {  // the one to walk to, or the one he is in
+    if (const int w = gMetro.whereIs(p); w >= 0)
+      for (size_t i = 0; i < stop.size(); i++)
+        if (stop[i].name == gMetro.stn[w].name && !strcmp(stop[i].tag, gMetro.line[gMetro.stn[w].line].name)) return (int)i;
+    int b = 0;
+    for (size_t i = 1; i < stop.size(); i++)
+      if (len(flat(stop[i].p - p)) < len(flat(stop[b].p - p))) b = (int)i;
+    return b;
+  }
+  vec3 wayIn(const Stn &q, vec3 from) const {  // the nearest of its entrances
+    vec3 o = q.p;
+    float d = 1e9f;
+    for (auto &b : fixed)
+      if (b.tag && b.name == q.name && len(flat(b.p - from)) < d) d = len(flat(b.p - from)), o = b.p;
+    return o;
+  }
+  void plan(const Snap &s, float dt) {
+    clock += dt;
+    const float t = (float)clock, W_ = ink.W, H = ink.H, a = smooth(0, .22f, openT);
+    pu = std::min((W_ - 70) / 15.7f, (H - 218) / 6.35f);
+    po = {W_ * .5f - 6.55f * pu, 84};
+    const float z = pu / 80;
+    const vec4 paper = Ink::C(0xf6f3ea), navy = Ink::C(0x1b2a63), black = Ink::C(0x17151c), white = Ink::C(0xffffff);
+    ink.box(0, 0, W_, H, 0, paper);
+    auto water = [&](std::vector<vec2> l, float w) {  // l: its middle, from the top to the foot
+      for (size_t i = 0; i + 1 < l.size(); i++) ink.poly({on(l[i].x - w, l[i].y), on(l[i].x + w, l[i].y), on(l[i + 1].x + w, l[i + 1].y), on(l[i + 1].x - w, l[i + 1].y)}, Ink::C(0xc4e2ee));
+    };
+    water({{2.75f, -1.2f}, {2.75f, 1.2f}, {2.5f, 1.45f}, {2.5f, 8}}, .36f);
+    water({{14.35f, -1.2f}, {14.35f, 1.2f}, {13.95f, 1.6f}, {13.95f, 8}}, .5f);
+    auto land = [&](float x, float y, const char *n, unsigned c, float rot) {
+      const vec2 q = on(x, y);
+      Ink::Turn tr(ink, q.x, q.y, rot);
+      ink.text(FN_DIN, (rot ? 14 : 19) * z, q.x, q.y, Ink::C(c), n, 0, [] {
+        Ink::Fx f;
+        f.track = .16f;
+        return f;
+      }());
+    };
+    land(2.5f, 3.5f, "HUDSON RIVER", 0x6fa9c0, -PI / 2);
+    land(13.75f, 3.9f, "EAST RIVER", 0x6fa9c0, -PI / 2);
+    land(.3f, 5.3f, "NEW JERSEY", 0xc2bba9, 0);
+    land(8.75f, 5.1f, "MANHATTAN", 0xc2bba9, 0);
+    auto colour = [&](const char *tag, unsigned *ic) {
+      for (auto &l : gMetro.line)
+        if (!strcmp(l.name, tag)) return *ic = l.ink, l.col;
+      for (auto &l : gTram.line)
+        if (!strcmp(l.name, tag)) return *ic = l.ink, l.col;
+      return *ic = 0xffffff, 0x808080u;
+    };
+    auto bullet = [&](vec2 q, const char *tag, float sz) {
+      unsigned ic, c = colour(tag, &ic);
+      const size_t n = strlen(tag);
+      const float w = isdigit(tag[0]) ? 0 : n > 1 ? sz * 1.8f : sz * 1.1f, h = sz * 1.1f;
+      if (w > 0)
+        ink.box(q.x - w * .5f, q.y - h * .5f, w, h, n > 1 ? h * .5f : sz * .2f, Ink::C(c));
+      else
+        ink.disc(q.x, q.y, sz * .62f, Ink::C(c));
+      ink.text(FN_CAPS, sz * (n > 1 && !w ? .72f : .82f), q.x, q.y, Ink::C(ic), tag, 0);
+    };
+    // walks between stops in the street
+    for (size_t i = 0; i < stop.size(); i++)
+      for (size_t j = 0; j < stop.size(); j++)
+        if (inTown(stop[i]) && !inTown(stop[j]) && len(flat(stop[i].p - stop[j].p)) < 330 && fabsf(stop[i].y - stop[j].y) < .1f) {
+          const vec2 p = on(stop[i].x, stop[i].y), q = on(stop[j].x, stop[j].y), d = norm(q - p);
+          for (float u = 6 * z; u < len(q - p) - 6 * z; u += 9 * z) ink.disc(p.x + d.x * u, p.y + d.y * u, 2.2f * z, black);
+        }
+    for (auto &l : track) {
+      std::vector<vec2> p{on(l.p[0].x, l.p[0].y)};
+      for (size_t i = 1; i + 1 < l.p.size(); i++) {  // round the corners
+        const vec2 c = on(l.p[i].x, l.p[i].y), u = on(l.p[i - 1].x, l.p[i - 1].y) - c, v = on(l.p[i + 1].x, l.p[i + 1].y) - c;
+        const float d = std::min(.26f * pu, .5f * std::min(len(u), len(v)));
+        const vec2 m = c + norm(u) * d, n = c + norm(v) * d;
+        for (int k = 0; k <= 6; k++) {
+          const float w = k / 6.f;
+          p.push_back(m * ((1 - w) * (1 - w)) + c * (2 * w * (1 - w)) + n * (w * w));
+        }
+      }
+      p.push_back(on(l.p.back().x, l.p.back().y));
+      unsigned ic, c = colour(l.tag, &ic);
+      const float w = (l.tag[0] == 'A' ? 12.5f : l.tag[0] == 'T' ? 6.5f : 9) * z;
+      for (int pass = 0; pass < 2; pass++)
+        for (size_t i = 0; i < p.size(); i++) {
+          const float h = pass ? w : w + 4.5f * z;
+          const vec4 q = pass ? Ink::C(c) : paper;
+          if (i + 1 < p.size() && len(p[i + 1] - p[i]) > .05f) ink.line(p[i], p[i + 1], h, q);
+          if (i && i + 1 < p.size()) ink.disc(p[i].x, p[i].y, h * .5f, q);
+        }
+      bullet(on(l.end0.x, l.end0.y), l.tag, 22 * z);
+      bullet(on(l.end1.x, l.end1.y), l.tag, 22 * z);
+    }
+    // stops: a dot on the line, a white capsule where one changes below the street
+    const int here = stopNear(s.pos), hov = stopAt(cur);
+    const bool inside = gMetro.whereIs(s.pos) >= 0;
+    auto same = [&](int i, int j) { return i >= 0 && j >= 0 && stop[i].name == stop[j].name && inTown(stop[i]) == inTown(stop[j]); };
+    for (int i = 0; i < (int)stop.size(); i++) {
+      const Stn &q = stop[i];
+      float y0 = q.y, y1 = q.y;
+      int n = 0;
+      bool first = true;
+      for (int j = 0; j < (int)stop.size(); j++)
+        if (same(i, j)) y0 = std::min(y0, stop[j].y), y1 = std::max(y1, stop[j].y), n++, first &= j >= i;
+      if (!first) continue;
+      const vec2 c = on(q.x, (y0 + y1) * .5f);
+      const float rr = (n > 1 ? 10.5f : 6.5f) * z, h = (y1 - y0) * .5f * pu + rr;
+      if (same(i, here)) {
+        const float u = fmodf(t, 1.5f) / 1.5f, g = 5 + 16 * u;
+        ink.box(c.x - rr - g, c.y - h - g, 2 * (rr + g), 2 * (h + g), rr + g, Ink::C(0xff5a2a, .42f * (1 - u)));
+        ink.box(c.x - rr - 5, c.y - h - 5, 2 * rr + 10, 2 * h + 10, rr + 5, Ink::C(0xff5a2a));
+      }
+      if (same(i, hov)) ink.box(c.x - rr - 4, c.y - h - 4, 2 * rr + 8, 2 * h + 8, rr + 4, navy);
+      unsigned ic, col = colour(q.tag, &ic);
+      ink.box(c.x - rr, c.y - h, 2 * rr, 2 * h, rr, n > 1 ? black : Ink::C(col));
+      const float e = (n > 1 ? 3.2f : 2.6f) * z;
+      ink.box(c.x - rr + e, c.y - h + e, 2 * (rr - e), 2 * (h - e), rr - e, white);
+    }
+    for (int i = 0; i < (int)stop.size(); i++) {
+      const Stn &q = stop[i];
+      if (!q.label) continue;
+      const vec2 p = on(q.x + q.lx, q.y + q.ly);
+      int n = 0;
+      for (int j = 0; j < (int)stop.size(); j++) n += same(i, j);
+      Ink::Fx f;
+      f.ol = 2.6f;
+      f.oc = paper;
+      ink.text(n > 1 ? FN_CAPS : FN_BODY, (n > 1 ? 17.5f : 16) * z, p.x, p.y, paper, q.name, q.align, f);  // the letters again on top: their outlines cut into each other
+      ink.text(n > 1 ? FN_CAPS : FN_BODY, (n > 1 ? 17.5f : 16) * z, p.x, p.y, same(i, here) ? Ink::C(0xc8380e) : navy, q.name, q.align);
+      if (same(i, here)) ink.text(FN_BODY, 12.5f * z, p.x, p.y + (q.ly < 0 ? -16 : 16) * z, Ink::C(0xc8380e), inside ? "You are here" : "Nearest to you", q.align);
+    }
+    // what the signs mean
+    const float ky = H - 122, kx = std::max(24.f, W_ * .5f - 590);
+    const float kw = std::min(1180.f, W_ - 48);
+    ink.box(kx, ky, kw, 68, 7, Ink::C(0xe7e2d3));
+    int k = 0;
+    const float cw = kw * .245f;
+    for (const char *tag : {"1", "6", "10", "12", "A", "T3a"}) {
+      const Stn *u = nullptr, *v = nullptr;
+      for (auto &l : track)
+        if (!strcmp(l.tag, tag))
+          for (auto &q : stop)
+            if (!strcmp(q.tag, tag)) {
+              if (len(vec2{q.x, q.y} - l.p[0]) < .1f) u = &q;
+              if (len(vec2{q.x, q.y} - l.p.back()) < .1f) v = &q;
+            }
+      const float x = kx + 28 + (k / 2) * cw, y = ky + 20 + (k % 2) * 28;
+      bullet({x, y}, tag, 18);
+      if (u && v) ink.fit(FN_BODY, 14.5f, x + 22, y, navy, std::string(u->name) + " to " + v->name, cw - 36, -1);
+      k++;
+    }
+    const float sx = kx + 24 + 3 * cw;
+    ink.disc(sx, ky + 20, 9, black);
+    ink.disc(sx, ky + 20, 6, white);
+    ink.fit(FN_BODY, 14.5f, sx + 18, ky + 20, navy, "Change of line, stay underground", kw - 3 * cw - 50, -1);
+    for (float u : {-8.f, 0.f, 8.f}) ink.disc(sx + u, ky + 48, 2.2f, black);
+    ink.fit(FN_BODY, 14.5f, sx + 18, ky + 48, navy, "Change on foot in the street", kw - 3 * cw - 50, -1);
+    // title, keys, cursor
+    ink.box(0, H - 46, W_, 46, 0, Ink::C(Ink::NIGHT, .92f));
+    {
+      Ink::Turn tr(ink, 40, 50, -.03f);
+      ink.brush(-60, 12, 372, 60, Ink::C(Ink::CAB), .37f, .98f);
+      ink.text(FN_STEN, 42, 30, 42, Ink::C(Ink::NIGHT), "TRANSPORT", -1);
+    }
+    float x = 28, y = H - 23;
+    struct K {
+      const char *k, *d;
+    };
+    for (auto &e : {K{"T", "City map"}, K{"W A S D", "Move"}, K{"ENTER", "Set a pin at a station"}, K{"M", "Back"}}) {
+      x += ink.keys(x, y, e.k, 13) + 8;
+      ink.text(FN_BODY, 16, x, y, Ink::C(Ink::PAPER), e.d);
+      x += ink.width(FN_BODY, 16, e.d) + 24;
+    }
+    for (int i = 0; i < 4; i++) {
+      vec2 d{i == 0 ? 1.f : i == 1 ? -1.f : 0.f, i == 2 ? 1.f : i == 3 ? -1.f : 0.f};
+      ink.line(cur + d * 9.f, cur + d * 19.f, 2.4f, black);
+    }
+    if (hov >= 0) {
+      const Stn &q = stop[hov];
+      const std::string u = q.name, v = linesAt(q.name, inTown(q));
+      const float w = std::max(ink.width(FN_CAPS, 16, u), ink.width(FN_BODY, 14.5f, v)) + 24, hx = clampf(cur.x + 20, 8, W_ - w - 8), hy = std::max(8.f, cur.y - 64);
+      ink.box(hx, hy, w, 50, 6, Ink::C(Ink::NIGHT, .96f));
+      ink.text(FN_CAPS, 16, hx + 12, hy + 16, Ink::C(Ink::CAB), u);
+      ink.text(FN_BODY, 14.5f, hx + 12, hy + 35, Ink::C(Ink::PAPER), v);
+    }
+    if (flashT < 1.5f) {
+      const float q = sat(flashT * 9) * sat((1.5f - flashT) * 4);
+      ink.text(FN_STEN, 28, W_ - 40, 40, Ink::C(0xc8380e, q), flash, 1);
+    }
+    if (a < 1) ink.box(0, 0, W_, H, 0, Ink::C(Ink::NIGHT, 1 - a));
+  }
+  int steerPlan(float dt, vec2 mv, vec2 mouse, bool mouseMoved, bool ok) {
+    openT += dt;
+    flashT += dt;
+    if (mouseMoved) cur = mouse;
+    cur = cur + mv * (dt * 460);
+    cur = {clampf(cur.x, 0, ink.W), clampf(cur.y, 0, ink.H)};
+    const int i = ok ? stopAt(cur) : -1;
+    if (i < 0) return 0;
+    gDash.pin = wayIn(stop[i], hero.p);
+    gDash.pinOn = true;
+    flash = "PIN SET";
+    flashT = 0;
+    wayT = 9;
+    return 1;
+  }
   void big(const Snap &s, float dt) {
+    if (transport) {
+      plan(s, dt);
+      return;
+    }
     clock += dt;
     const float t = (float)clock, W_ = ink.W, H = ink.H, a = smooth(0, .22f, openT);
     eye = view();
@@ -79692,13 +80284,11 @@ struct Chart {
     std::vector<unsigned> lc;
     static const char *what[] = {"",         "Destination", "Phone job", "Police", "Vehicle", "Spray shop", "Weapons", "Hospital", "Police station",
                                  "Side job", "Stunt",       "Money",     "Enemy",  "Friend",  "Skate spot", "Metro"};
-    std::vector<const Blip *> lines;  // of the metro and the trams: a block of their own below
+    bool rails[2] = {};  // metro, trams: one line each below
     auto note = [&](const Blip &b) {
       if (b.icon <= 0 || b.icon >= 16) return;
       if (b.tag) {
-        for (auto *q : lines)
-          if (!strcmp(q->tag, b.tag)) return;
-        lines.push_back(&b);
+        rails[b.tag[0] == 'T'] = true;
         return;
       }
       for (auto &q : leg)
@@ -79709,13 +80299,34 @@ struct Chart {
     if (gDash.goalOn) note({gDash.goal, 0xffc531, BI_GOAL, true, nullptr});
     for (auto &b : gDash.blips) note(b);
     for (auto &b : fixed) note(b);
-    auto rank = [](const Blip *b) { return isdigit(b->tag[0]) ? atoi(b->tag) : b->tag[1] ? 200 : 100; };
-    std::sort(lines.begin(), lines.end(), [&](const Blip *p, const Blip *q) { return rank(p) < rank(q); });
-    const float lh = 62 + (leg.size() + 1) * 23.f + (lines.empty() ? 0 : 8 + (lines.size() + 1) / 2 * 23.f), ly = 24;
+    // one mark for a whole station; from close by one for each way in, with the number of its line
+    std::vector<Blip> halts;
+    if (k < 1.15f)
+      for (auto &q : stop) {
+        const bool tram = inTown(q);
+        vec3 m{0, 0, 0};
+        int n = 0;
+        bool had = false;
+        for (auto &o : stop)
+          if (o.name == q.name && inTown(o) == tram) m = m + o.p, n++;
+        for (auto &h : halts) had |= h.name == q.name && (h.tag[0] == 'T') == tram;
+        if (!had) halts.push_back({m * (1.f / n), tram ? 0x00a88fu : 0x2457c5u, BI_METRO, false, q.name, tram ? "T" : "M", 0xffffff});
+      }
+    else
+      for (auto &b : fixed)
+        if (b.tag) halts.push_back(b);
+    const float lh = 62 + (leg.size() + 1 + rails[0] + rails[1]) * 23.f, ly = 24;
     used.push_back({lx - 4, ly - 4, lw + 8, lh + 8});
     used.push_back({0, 0, 330, 104});
     used.push_back({0, H - 62, W_, 62});
+    for (auto &b : halts) {
+      vec2 q = eye.to({b.p.x, b.p.z});
+      used.push_back({q.x - 11, q.y - 11, 22, 22});
+    }
+    if (k > .42f && k < 1.15f)
+      for (auto &b : halts) name(FN_CAPS, 12, {b.p.x, b.p.z + 19 / k}, Ink::C(b.tag[0] == 'T' ? 0x8fe6d6 : 0xb9d0ff), b.name, 0, .01f, 2);
     for (auto &b : fixed) {
+      if (b.tag) continue;
       vec2 q = eye.to({b.p.x, b.p.z});
       used.push_back({q.x - 11, q.y - 11, 22, 22});
     }
@@ -79785,17 +80396,9 @@ struct Chart {
         hover = &b;
       }
     };
-    std::vector<std::pair<const Blip *, vec2>> signs;
-    for (auto &b : fixed) {
-      if (b.tag) {  // the entrances of one station share a sign until there is room for each
-        const vec2 q = eye.to({b.p.x, b.p.z});
-        bool had = false;
-        for (auto &o : signs) had |= !strcmp(o.first->tag, b.tag) && o.first->name == b.name && len(o.second - q) < 23;
-        if (had) continue;
-        signs.push_back({&b, q});
-      }
-      show(b, 18);
-    }
+    for (auto &b : halts) show(b, 18);
+    for (auto &b : fixed)
+      if (!b.tag) show(b, 18);
     for (auto &b : gDash.blips) show(b, 18);
     if (gDash.goalOn) show({gDash.goal, 0xffc531, BI_GOAL, true, nullptr}, 21);
     if (gDash.pinOn) {
@@ -79823,11 +80426,7 @@ struct Chart {
       ink.line(cur + d * 8.f, cur + d * 19.f, 2, Ink::C(0xffffff));
     }
     if (hover) {
-      const std::string what_ = !hover->tag ? hover->name : fmt("%s %s: %s", isdigit(hover->tag[0]) ? "LINE" : hover->tag[1] ? "TRAM" : "RER", hover->tag, hover->name) + [&] {
-        for (int i = 0; i < (int)gMetro.stn.size(); i++)
-          if (gMetro.stn[i].name == hover->name && gMetro.line[gMetro.stn[i].line].name == hover->tag && !gMetro.changes(i).empty()) return ", change for " + gMetro.changes(i);
-        return std::string();
-      }();
+      const std::string what_ = !hover->tag ? hover->name : std::string(hover->name) + ": " + linesAt(hover->name, hover->tag[0] == 'T');
       float hw = ink.width(FN_CAPS, 14, what_) + 22, hx = clampf(cur.x + 18, 8, W_ - hw - 8);
       ink.box(hx, cur.y - 38, hw, 25, 5, Ink::C(Ink::CAB));
       ink.text(FN_CAPS, 14, hx + 11, cur.y - 25.5f, Ink::C(Ink::NIGHT), what_);
@@ -79858,20 +80457,18 @@ struct Chart {
       blip(lx + 27, yy, {{0, 0, 0}, lc[i], leg[i].first, false, nullptr}, t, 15);
       ink.text(FN_BODY, 15.5f, lx + 48, yy, Ink::C(Ink::PAPER), leg[i].second);
     }
-    yy += 8;
-    for (size_t i = 0; i < lines.size(); i++) {  // two to a row
-      const float X = lx + 27 + (i & 1 ? 86.f : 0);
-      if (!(i & 1)) yy += 23;
-      const Blip &b = *lines[i];
-      blip(X, yy, b, t, 15);
-      ink.text(FN_BODY, 15.5f, X + (rank(&b) >= 200 ? 19 : 16), yy, Ink::C(Ink::PAPER), rank(&b) >= 200 ? "Tram" : rank(&b) >= 100 ? "RER" : "Metro", -1);
+    for (int i = 0; i < 2; i++) {
+      if (!rails[i]) continue;
+      yy += 23;
+      blip(lx + 27, yy, {{0, 0, 0}, i ? 0x00a88fu : 0x2457c5u, BI_METRO, false, nullptr, i ? "T" : "M", 0xffffff}, t, 15);
+      ink.text(FN_BODY, 15.5f, lx + 48, yy, Ink::C(Ink::PAPER), i ? "Tram stop" : "Metro or RER");
     }
     float x = 28, y = H - 27;
     struct K {
       const char *k, *d;
     };
     for (auto &e :
-         {K{"W A S D", "Move"}, K{"Q E", "Zoom"}, K{"ENTER", gDash.pinOn && len(eye.to({gDash.pin.x, gDash.pin.z}) - cur) < 16 ? "Remove pin" : "Set a pin"},
+         {K{"T", "Transport map"}, K{"W A S D", "Move"}, K{"Q E", "Zoom"}, K{"ENTER", gDash.pinOn && len(eye.to({gDash.pin.x, gDash.pin.z}) - cur) < 16 ? "Remove pin" : "Set a pin"},
           K{"R", "Find me"}, K{"M", "Back"}}) {
       x += ink.keys(x, y, e.k, 13) + 8;
       ink.text(FN_BODY, 16, x, y, Ink::C(Ink::PAPER), e.d);
@@ -80533,6 +81130,16 @@ struct Front {
         tick_(1.3f);
         if (direct) return RESUME;
         go(HOME);
+        return NOTHING;
+      }
+      if (in.hit[K_T]) {
+        chart.transport = !chart.transport;
+        chart.openT = 0;
+        tick_(1.1f);
+      }
+      if (chart.transport) {
+        const vec2 m{(float)(in.down[K_RIGHT] - in.down[K_LEFT]), (float)(in.down[K_DOWN] - in.down[K_UP])};
+        if (chart.steerPlan(dt, m, mouse, mv, ck || in.hit[K_OK] || in.hit[K_OLLIE])) snd.play(SX_CLICK, .5f, 0, 1.2f);
         return NOTHING;
       }
       if (in.hit[K_RESET]) {
