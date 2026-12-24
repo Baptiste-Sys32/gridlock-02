@@ -49,6 +49,8 @@ Press **G** to grab your skateboard, **W** to push and **Space** to ollie. Land 
 | Space | Jump, ollie, hop or use the handbrake |
 | Shift | Sprint, manual or wheelie |
 | E | Talk, buy something or answer the phone |
+| Q, E | At the wheel: blinkers left and right |
+| X | At the wheel: hazard lights |
 | M | Open the city map (T: transport map) |
 | Z | Replay the last trick, stunt or crash |
 | Tab | Show all controls |
@@ -66,9 +68,17 @@ A metro modelled on Paris runs under the city: five lines that bend, climb and d
 | **12** | MF 67, the old classic | Columbus Circle, 7 Av-53, 8 Av-47, Times Square, 5 Av-34 |
 | **RER A** | Double-deck MI 09, under the river from one side of the map to the other | Bergenline (New Jersey), Times Square, Grand Central, 2 Av-41 |
 
-Change lines on foot, underground, at Times Square (1, 12, RER A), Grand Central (1, 10, RER A), 8 Av-47 (6, 12), Lexington-47 (6, 10) and Bergenline (6, RER A). Yellow signs and coloured lines on the floor show the way.
+Change lines on foot, underground, at Times Square (1, 12, RER A), Grand Central (1, 10, RER A), 8 Av-47 (6, 12), Lexington-47 (6, 10) and Bergenline (6, RER A). Yellow signs and coloured lines on the floor show the way. The ticket halls have small shops, murals and, in some of them, somebody playing the keyboard.
 
-A tram, the **T3a**, runs in the open along 12th Avenue from 57 St to Javits-34 St.
+## Trams and the cable line
+
+| Line | Route | Stops |
+| --- | --- | --- |
+| **T3a** | 12th Avenue | 57 St, 50 St, 46 St, 42 St, 38 St, Javits-34 St |
+| **T9** | 34th Street, from river to river | 12 Av, 10 Av, 8 Av, Herald Square, 5 Av, Lexington Av, 2 Av, 1 Av |
+| **C1** | Cabins for ten on a rope over the Hudson | Javits-34 St, Pershing Road, Bergenline Av, Boulevard East |
+
+The cabins of the C1 never stop. In a station each one lets go of the rope, rolls on a rail and creeps along the platform under a row of driven tyres: step in while its doors are open. One comes about every half minute, and the whole way across takes about seven minutes.
 
 The city map (**M**) marks the stations. Press **T** there for the transport map, which shows only the lines, stops and changes.
 
