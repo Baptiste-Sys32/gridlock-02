@@ -6166,7 +6166,7 @@ struct TramSigns {
         p.all(0xf5f5f1);
         p.fill(0x23333a, 0, 400, 720, 80);
         bullet(p, l, 60, 440, 32);
-        p.text("TRAMWAY", F_HELV, 44, 120, 440, 0xffffff, 400, -1);
+        p.text("TRAM", F_HELV, 44, 120, 440, 0xffffff, 400, -1);
         p.line(l.col, 60, 250, 660, 250, 14);
         for (size_t i = 0; i < l.stop.size(); i++) {
           const float x = lerp(60, 660, i / std::max(1.f, l.stop.size() - 1.f));
@@ -29239,7 +29239,7 @@ struct MetroSigns {
       for (int d = 0; d < 2; d++)
         toward.push_back(A.add(720, 116, [&](Paint &p) {
           p.all(0xf3f0e4);
-          p.text("DIR.", F_HELV, 40, 26, 58, 0x1c3f8c, 90, -1);
+          p.text("TO", F_HELV, 40, 32, 58, 0x1c3f8c, 90, -1);
           p.text((d ? near_ : far_).c_str(), F_HELV, 78, 412, 58, 0x1c3f8c, 560);
           small(p, 0x6a6a60, 720, 116, 9);
         }));
@@ -29257,7 +29257,7 @@ struct MetroSigns {
     metropolitain = A.add(720, 120, [](Paint &p) {
       p.all(0xf2e3a4);
       p.frame(0x2f6a4c, 5, 6);
-      p.text("METROPOLITAIN", F_ROCK, 74, 360, 62, 0x2a6246, 660);
+      p.text("METROPOLITAN", F_ROCK, 74, 360, 62, 0x2a6246, 660);
     });
     nogo = A.add(128, 128, [](Paint &p) {
       p.all(0xf4f4f0);
@@ -29322,13 +29322,13 @@ struct MetroSigns {
     }
     out = A.add(420, 110, [](Paint &p) {
       p.all(0x16357f);
-      p.text("SORTIE", F_HELV, 66, 40, 55, 0xffffff, 280, -1);
+      p.text("EXIT", F_HELV, 72, 40, 55, 0xffffff, 280, -1);
       arrow(p, 0xffffff, 365, 55, 34, PI / 2);
     });
     way = A.add(420, 110, [](Paint &p) {
       p.all(0x16357f);
       arrow(p, 0xffffff, 55, 55, 34, PI);
-      p.text("SORTIE", F_HELV, 66, 110, 55, 0xffffff, 280, -1);
+      p.text("EXIT", F_HELV, 72, 110, 55, 0xffffff, 280, -1);
     });
     metro = A.add(400, 110, [](Paint &p) {
       p.all(0xc41c22);
@@ -29343,10 +29343,10 @@ struct MetroSigns {
     board = A.add(560, 200, [](Paint &p) {
       p.all(0x0a0b0c);
       p.fill(0x2a2c30, 0, 98, 560, 4);
-      p.text("1er train", F_HELV, 40, 24, 150, 0xf2f2ec, 250, -1);
-      p.text("2e train", F_HELV, 40, 24, 50, 0xf2f2ec, 250, -1);
-      p.text("mn", F_HELV, 34, 500, 142, 0xf2f2ec);
-      p.text("mn", F_HELV, 34, 500, 42, 0xf2f2ec);
+      p.text("1st train", F_HELV, 40, 24, 150, 0xf2f2ec, 250, -1);
+      p.text("2nd train", F_HELV, 40, 24, 50, 0xf2f2ec, 250, -1);
+      p.text("min", F_HELV, 32, 503, 142, 0xf2f2ec);
+      p.text("min", F_HELV, 32, 503, 42, 0xf2f2ec);
     });
     step_ = A.add(256, 160, [](Paint &p) {  // where to wait for the doors: people get out down the middle and in at the sides
       const unsigned c = 0xf0c020;
@@ -29398,8 +29398,7 @@ struct MetroSigns {
       p.all(0x1d4f9c);
       p.fill(0xe8ecf0, 20, 150, 120, 120);
       p.fill(0x5b9bd8, 28, 158, 104, 104);
-      p.text("BILLETS", F_HELV, 20, 80, 238, 0xffffff, 96);
-      p.text("TICKETS", F_HELV, 20, 80, 206, 0xffffff, 96);
+      p.text("TICKETS", F_HELV, 20, 80, 222, 0xffffff, 96);
       p.fill(0x101214, 154, 190, 28, 60);
       p.fill(0x101214, 40, 60, 90, 34);
       p.fill(0xd8dce0, 152, 90, 34, 60);
@@ -40610,6 +40609,8 @@ struct Blip {
   int icon;
   bool edge;
   const char *name;
+  const char *tag = nullptr;  // line of a stop, written on its sign: "12", "A" for the RER, "T3a" for a tram
+  unsigned ink = 0;
 };  // edge: stays on the rim of the radar when it is far away; name: shown on the big map, may be null
 struct Dash {
   std::vector<Blip> blips;
@@ -78167,6 +78168,17 @@ struct Chart {
         band(p, 2.6f, 1.3f, C(0x201e25));
         band(p, 1.7f, .8f, C(l.col));
       }
+    for (auto &l : gTram.line) {  // the trams, which run in the open: an unbroken line and a dot for each stop
+      const vec3 a = l.place(l.a0, 0), b = l.place(l.a1, 0);
+      const std::vector<vec2> p{{a.x, a.z}, {b.x, b.z}};
+      band(p, 5.2f, 2.3f, C(0x201e25));
+      band(p, 3.6f, 1.5f, C(l.col));
+      for (auto &q : l.stop) {
+        const vec3 c = l.place(q.at, 0);
+        disc(c.x, c.z, 8.5f, C(0x201e25));
+        disc(c.x, c.z, 6, C(0xffffff));
+      }
+    }
     for (float x : {BR_TOWER_E, BR_TOWER_W})
       for (float s : {-1.f, 1.f}) rect(x - 5, BR_Z + s * 15 - 4, x + 5, BR_Z + s * 15 + 4, C(0xb0563a));
   }
@@ -78286,8 +78298,10 @@ struct Chart {
         for (int w : {1, -1})
           if (q.exit(e, w)) {
             const StairMouth m = MetroMap::mouthOf(q, e, w);
-            fixed.push_back({{(m.x0 + m.x1) * .5f, q.land, (m.z0 + m.z1) * .5f}, gMetro.line[q.line].col, BI_METRO, false, q.name});
+            fixed.push_back({{(m.x0 + m.x1) * .5f, q.land, (m.z0 + m.z1) * .5f}, gMetro.line[q.line].col, BI_METRO, false, q.name, gMetro.line[q.line].name, gMetro.line[q.line].ink});
           }
+    for (auto &l : gTram.line)
+      for (auto &q : l.stop) fixed.push_back({l.place(q.at, 0), l.col, BI_METRO, false, q.name, l.name, l.ink});
   }
 
   // ---- views ----
@@ -78452,8 +78466,17 @@ struct Chart {
       ink.ring(x, y, sz * (.5f + .8f * q), 1.8f, Ink::C(b.col, (1 - q) * a));
     }
     vec4 dark = Ink::C(Ink::NIGHT, a), c = Ink::C(b.col, a);
-    ink.box(x - sz * .56f, y - sz * .56f, sz * 1.12f, sz * 1.12f, sz * .30f, c, {0, 0, 0, -1}, sz * .09f, dark);
-    ink.icon(iconOf(b.icon), x, y, sz * .74f, pale(b.col) ? dark : Ink::C(Ink::PAPER, a));
+    if (b.tag) {  // as on the signs in the street: metro round, RER square, tram long
+      const size_t n = strlen(b.tag);
+      const float w = isdigit(b.tag[0]) ? 0 : n > 1 ? sz * 1.72f : sz * 1.12f, h = sz * 1.12f;
+      if (w > 0)
+        ink.box(x - w * .5f, y - h * .5f, w, h, n > 1 ? h * .5f : sz * .22f, c, {0, 0, 0, -1}, sz * .09f, dark);
+      else
+        ink.disc(x, y, sz * .60f, c, sz * .09f, dark);
+      ink.text(FN_CAPS, sz * (n > 1 && !w ? .70f : .80f), x, y, Ink::C(b.ink, a), b.tag, 0);
+    } else
+      ink.box(x - sz * .56f, y - sz * .56f, sz * 1.12f, sz * 1.12f, sz * .30f, c, {0, 0, 0, -1}, sz * .09f, dark);
+    if (!b.tag) ink.icon(iconOf(b.icon), x, y, sz * .74f, pale(b.col) ? dark : Ink::C(Ink::PAPER, a));
     if (fabsf(dy) > 5.5f) {
       Ink::Fx f;
       f.ol = 1.2f;
@@ -78657,8 +78680,15 @@ struct Chart {
     std::vector<unsigned> lc;
     static const char *what[] = {"",         "Destination", "Phone job", "Police", "Vehicle", "Spray shop", "Weapons", "Hospital", "Police station",
                                  "Side job", "Stunt",       "Money",     "Enemy",  "Friend",  "Skate spot", "Metro"};
+    std::vector<const Blip *> lines;  // of the metro and the trams: a block of their own below
     auto note = [&](const Blip &b) {
       if (b.icon <= 0 || b.icon >= 16) return;
+      if (b.tag) {
+        for (auto *q : lines)
+          if (!strcmp(q->tag, b.tag)) return;
+        lines.push_back(&b);
+        return;
+      }
       for (auto &q : leg)
         if (q.first == b.icon) return;
       leg.push_back({b.icon, what[b.icon]});
@@ -78667,7 +78697,9 @@ struct Chart {
     if (gDash.goalOn) note({gDash.goal, 0xffc531, BI_GOAL, true, nullptr});
     for (auto &b : gDash.blips) note(b);
     for (auto &b : fixed) note(b);
-    const float lh = 62 + (leg.size() + 1) * 23.f, ly = 24;
+    auto rank = [](const Blip *b) { return isdigit(b->tag[0]) ? atoi(b->tag) : b->tag[1] ? 200 : 100; };
+    std::sort(lines.begin(), lines.end(), [&](const Blip *p, const Blip *q) { return rank(p) < rank(q); });
+    const float lh = 62 + (leg.size() + 1) * 23.f + (lines.empty() ? 0 : 8 + (lines.size() + 1) / 2 * 23.f), ly = 24;
     used.push_back({lx - 4, ly - 4, lw + 8, lh + 8});
     used.push_back({0, 0, 330, 104});
     used.push_back({0, H - 62, W_, 62});
@@ -78741,7 +78773,17 @@ struct Chart {
         hover = &b;
       }
     };
-    for (auto &b : fixed) show(b, 18);
+    std::vector<std::pair<const Blip *, vec2>> signs;
+    for (auto &b : fixed) {
+      if (b.tag) {  // the entrances of one station share a sign until there is room for each
+        const vec2 q = eye.to({b.p.x, b.p.z});
+        bool had = false;
+        for (auto &o : signs) had |= !strcmp(o.first->tag, b.tag) && o.first->name == b.name && len(o.second - q) < 23;
+        if (had) continue;
+        signs.push_back({&b, q});
+      }
+      show(b, 18);
+    }
     for (auto &b : gDash.blips) show(b, 18);
     if (gDash.goalOn) show({gDash.goal, 0xffc531, BI_GOAL, true, nullptr}, 21);
     if (gDash.pinOn) {
@@ -78769,9 +78811,10 @@ struct Chart {
       ink.line(cur + d * 8.f, cur + d * 19.f, 2, Ink::C(0xffffff));
     }
     if (hover) {
-      float hw = ink.width(FN_CAPS, 14, hover->name) + 22, hx = clampf(cur.x + 18, 8, W_ - hw - 8);
+      const std::string what_ = !hover->tag ? hover->name : fmt("%s %s: %s", isdigit(hover->tag[0]) ? "LINE" : hover->tag[1] ? "TRAM" : "RER", hover->tag, hover->name);
+      float hw = ink.width(FN_CAPS, 14, what_) + 22, hx = clampf(cur.x + 18, 8, W_ - hw - 8);
       ink.box(hx, cur.y - 38, hw, 25, 5, Ink::C(Ink::CAB));
-      ink.text(FN_CAPS, 14, hx + 11, cur.y - 25.5f, Ink::C(Ink::NIGHT), hover->name);
+      ink.text(FN_CAPS, 14, hx + 11, cur.y - 25.5f, Ink::C(Ink::NIGHT), what_);
     }
     ink.side(0, 0, 210, H, Ink::C(Ink::NIGHT, .42f), Ink::C(Ink::NIGHT, 0));
     ink.side(W_ - 210, 0, 210, H, Ink::C(Ink::NIGHT, 0), Ink::C(Ink::NIGHT, .42f));
@@ -78798,6 +78841,14 @@ struct Chart {
       yy += 23;
       blip(lx + 27, yy, {{0, 0, 0}, lc[i], leg[i].first, false, nullptr}, t, 15);
       ink.text(FN_BODY, 15.5f, lx + 48, yy, Ink::C(Ink::PAPER), leg[i].second);
+    }
+    yy += 8;
+    for (size_t i = 0; i < lines.size(); i++) {  // two to a row
+      const float X = lx + 27 + (i & 1 ? 86.f : 0);
+      if (!(i & 1)) yy += 23;
+      const Blip &b = *lines[i];
+      blip(X, yy, b, t, 15);
+      ink.text(FN_BODY, 15.5f, X + (rank(&b) >= 200 ? 19 : 16), yy, Ink::C(Ink::PAPER), rank(&b) >= 200 ? "Tram" : rank(&b) >= 100 ? "RER" : "Metro", -1);
     }
     float x = 28, y = H - 27;
     struct K {
