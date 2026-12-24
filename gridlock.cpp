@@ -38656,6 +38656,11 @@ enum VehKind {
   VK_DB5,
   VK_EDV,
   VK_R1T,
+  VK_MUSTANG,
+  VK_COUNTACH,
+  VK_2CV,
+  VK_SEAL,
+  VK_DOLPHIN,
   VK_SPORTBIKE,
   VK_CHOPPER,
   VK_SCOOTER,
@@ -38663,10 +38668,11 @@ enum VehKind {
   VK_N
 };
 enum VehClass { VC_CAR, VC_MOTO, VC_BICYCLE };
-static bool electric(int k) { return (k >= VK_TESLA3 && k <= VK_TESLAX) || k == VK_EDV || k == VK_R1T; }  // no gears, no exhaust, a hum instead of an engine
+static bool electric(int k) { return (k >= VK_TESLA3 && k <= VK_TESLAX) || k == VK_EDV || k == VK_R1T || k == VK_SEAL || k == VK_DOLPHIN; }  // no gears, no exhaust, a hum instead of an engine
 static bool gull(int k) { return k == VK_DELOREAN || k == VK_TIMECAR; }                        // doors that swing up from the middle of the roof
+static bool scissor(int k) { return k == VK_COUNTACH; }                                         // doors that swing up round a hinge in front
 static bool vanLike(int k) { return k == VK_VAN || k == VK_EDV; }
-static bool hatchback(int k) { return k == VK_COMPACT || k == VK_SUV || k == VK_TESLAY || k == VK_TESLAX || k == VK_CIVIC || k == VK_PRIUS; }  // the rear window belongs to the lid
+static bool hatchback(int k) { return k == VK_COMPACT || k == VK_SUV || k == VK_TESLAY || k == VK_TESLAX || k == VK_CIVIC || k == VK_PRIUS || k == VK_DOLPHIN; }  // the rear window belongs to the lid
 // Saves number the vehicles in the order they were added to the game, so that an old save still finds the bike it was talking about.
 static int saveKind(int k) { return k < VK_DELOREAN ? k : k >= VK_SPORTBIKE ? k - VK_SPORTBIKE + VK_DELOREAN : k + (VK_N - VK_SPORTBIKE); }
 static int loadKind(int n) {
@@ -38805,6 +38811,16 @@ static const VehSpec VEH[VK_N] = {
      {1.52f, 1.16f, -.53f}, {1.45f, 0, -1.83f}, 52000},
     {"Rivian R1T",     VC_CAR, {2.755f, .77f, 1.03f}, 1.13f, .42f, .28f, 1.90f, -1.55f, .87f, 3130, 520, 51, 1.02f, .98f, .58f, .58f, .5f, 5,
      {.56f, .86f, -.43f}, {.67f, 0, -1.65f}, 71000},
+    {"Ford Mustang Fastback", VC_CAR, {2.33f, .585f, .90f}, .725f, .335f, .205f, 1.43f, -1.313f, .737f, 1380, 239, 58, 1.04f, .94f, .60f, .46f, 0, 4,
+     {-.36f, .50f, -.36f}, {-.05f, 0, -1.5f}, 42000},
+    {"Lamborghini Countach", VC_CAR, {2.07f, .465f, 1.0f}, .60f, .325f, .255f, 1.12f, -1.33f, .77f, 1490, 280, 83, 1.29f, 1.18f, .62f, .39f, 0, 2,
+     {.0f, .40f, -.38f}, {.10f, 0, -1.6f}, 115000},
+    {"Citroen 2CV",    VC_CAR, {1.915f, .72f, .74f}, .88f, .305f, .125f, 1.245f, -1.155f, .63f, 585, 24, 32, .94f, .84f, .64f, .50f, 1, 4,
+     {.0f, .62f, -.29f}, {.15f, 0, -1.35f}, 5500},
+    {"BYD Seal",       VC_CAR, {2.40f, .60f, .9375f}, .80f, .345f, .235f, 1.50f, -1.42f, .81f, 2080, 230, 50, 1.10f, 1.05f, .60f, .42f, 0, 5,
+     {-.14f, .52f, -.39f}, {.15f, 0, -1.6f}, 45000},
+    {"BYD Dolphin",    VC_CAR, {2.145f, .67f, .885f}, .87f, .325f, .205f, 1.38f, -1.32f, .765f, 1660, 150, 44.5f, 1.00f, .98f, .62f, .48f, 1, 5,
+     {-.06f, .60f, -.37f}, {.20f, 0, -1.55f}, 29000},
     {"Shuriken 900R",  VC_MOTO, {1.02f, .46f, .33f}, .62f, .31f, .16f, .70f, -.72f, 0, 285, 98, 78, 1.18f, 1.15f, .55f, .55f, 0, 2, {-.12f, .82f, 0},
      {-.1f, 0, -.75f}, 11000},
     {"Night Shift",   VC_MOTO, {1.22f, .50f, .42f}, .62f, .33f, .17f, .95f, -.72f, 0, 390, 62, 54, 1.02f, .90f, .50f, .48f, 0, 2, {-.30f, .70f, 0},
@@ -38856,7 +38872,7 @@ static vec3 latticeAt(const VehSpec &s, const vec3 *d, vec3 p) {  // displacemen
 // use this, so a bent axle looks and steers alike.
 static const float SUSP_REST = .42f;
 static float suspTravel(int kind) {
-  static const float t[VK_N] = {.25f, .23f, .20f, .13f, .20f, .29f, .27f, .20f, .27f, .29f, .30f, .17f, .17f, .19f, .22f, .23f, .20f, .20f, .20f, .22f, .25f, .13f, .13f, .11f, .06f};
+  static const float t[VK_N] = {.25f, .23f, .20f, .13f, .20f, .29f, .27f, .20f, .27f, .29f, .30f, .17f, .17f, .19f, .22f, .23f, .20f, .20f, .20f, .22f, .25f, .20f, .13f, .33f, .18f, .20f, .13f, .13f, .11f, .06f};
   return t[kind];
 }
 static vec3 wheelHub(int kind, int w, float susp, const vec3 *d) {
@@ -40637,6 +40653,159 @@ struct CarBuild {
         d.bowF = .16f;
         d.bowR = .11f;
         d.edge = .075f;
+        break;
+      case VK_MUSTANG:  // the 1967 fastback: long bonnet over a deep grille, hips, and one line from the roof to a clipped tail
+        d.plan = {{2.33f, 0},     {2.33f, .40f},  {2.318f, .69f},  {2.265f, .815f}, {2.12f, .872f}, {1.43f, .890f}, {.6f, .888f},
+                  {-.4f, .890f}, {-1.313f, .900f}, {-1.85f, .882f}, {-2.16f, .835f}, {-2.285f, .735f}, {-2.322f, .45f}, {-2.33f, 0}};
+        d.sh = {{-2.33f, .872f}, {-2.15f, .895f}, {-1.45f, .925f}, {-.80f, .892f}, {.2f, .872f}, {1.0f, .868f}, {1.7f, .850f}, {2.15f, .822f}, {2.33f, .795f}};
+        d.ctr = {{-2.33f, .880f}, {-2.2f, .908f}, {-1.9f, .930f}, {.6f, .955f}, {1.2f, .938f}, {1.8f, .898f}, {2.2f, .840f}, {2.33f, .797f}};
+        d.side = {{.18f, .13f}, {.25f, .075f}, {.35f, .032f}, {.48f, .008f}, {.60f, .010f}, {.68f, .008f}, {.76f, 0}, {.83f, .008f}, {.92f, .035f}};
+        d.nose = {{.18f, .26f}, {.28f, .15f}, {.38f, .080f}, {.48f, .052f}, {.58f, .034f}, {.68f, .014f}, {.75f, 0}, {.80f, .006f}};
+        d.tail = {{.20f, .22f}, {.30f, .10f}, {.40f, .035f}, {.52f, .020f}, {.62f, .034f}, {.72f, .030f}, {.80f, .008f}, {.86f, 0}, {.92f, .01f}};
+        d.over = {{-2.12f, .055f}, {-1.94f, .014f}, {.70f, .014f}, {.84f, .095f}};
+        d.y0 = .19f;
+        d.yb = .28f;
+        d.yF = .455f;
+        d.yR = .455f;
+        d.rs = .040f;
+        d.flare = .012f;
+        d.ra = .385f;
+        d.A[0] = {.70f, .872f};
+        d.A[1] = {.33f, 1.135f};
+        d.A[2] = {.02f, 1.232f};
+        d.C[0] = {-1.88f, .908f};
+        d.C[1] = {-1.20f, 1.195f};
+        d.C[2] = {-.60f, 1.250f};
+        d.roofUp = .014f;
+        d.crown = .050f;
+        d.roofW = .545f;
+        d.bulge = .012f;
+        d.bowF = .16f;
+        d.bowR = .07f;
+        d.edge = .055f;
+        break;
+      case VK_COUNTACH:  // one wedge from the nose to the roof, doors that stand up, a tail as wide as the road
+        d.plan = {{2.07f, 0},    {2.065f, .42f},  {2.03f, .72f},    {1.90f, .862f}, {1.62f, .915f}, {1.12f, .930f},  {.5f, .905f}, {-.3f, .915f},
+                  {-.95f, .955f}, {-1.33f, .965f}, {-1.75f, .950f}, {-1.96f, .88f}, {-2.045f, .72f}, {-2.065f, .40f}, {-2.07f, 0}};
+        d.sh = {{-2.07f, .805f}, {-1.8f, .845f}, {-1.33f, .862f}, {-.6f, .800f}, {.3f, .738f}, {.9f, .712f}, {1.12f, .706f}, {1.45f, .628f}, {1.8f, .505f}, {2.07f, .412f}};
+        d.ctr = {{-2.07f, .825f}, {-1.9f, .868f}, {-1.4f, .905f}, {.9f, .738f}, {1.12f, .716f}, {1.45f, .634f}, {1.8f, .510f}, {2.07f, .412f}};
+        d.side = {{.12f, .10f}, {.18f, .06f}, {.26f, .020f}, {.36f, .002f}, {.45f, 0}, {.52f, .010f}, {.68f, .055f}, {.84f, .105f}};
+        d.nose = {{.12f, .19f}, {.18f, .085f}, {.25f, .030f}, {.32f, .004f}, {.36f, 0}, {.40f, .012f}, {.46f, .035f}, {.50f, .06f}};
+        d.tail = {{.18f, .26f}, {.30f, .15f}, {.42f, .070f}, {.55f, .015f}, {.66f, 0}, {.76f, .012f}, {.85f, .035f}};
+        d.over = {{-1.78f, .085f}, {-1.55f, .014f}, {.86f, .014f}, {.98f, .10f}, {1.6f, .14f}};
+        d.overF = .010f;
+        d.y0 = .125f;
+        d.yb = .215f;
+        d.yF = .292f;
+        d.yR = .515f;
+        d.rs = .028f;
+        d.flare = .006f;
+        d.ra = .350f;
+        d.A[0] = {.86f, .707f};
+        d.A[1] = {.36f, .930f};
+        d.A[2] = {-.08f, 1.024f};
+        d.C[0] = {-1.42f, .861f};
+        d.C[1] = {-1.02f, .980f};
+        d.C[2] = {-.62f, 1.036f};
+        d.roofUp = .006f;
+        d.crown = .026f;
+        d.roofW = .485f;
+        d.bulge = .004f;
+        d.bowF = .16f;
+        d.bowR = .05f;
+        d.bowT = .05f;
+        d.edge = .028f;
+        break;
+      case VK_2CV:  // the tin snail: a narrow bonnet between loose wings, one arc for a roof
+        d.plan = {{1.80f, 0},    {1.79f, .15f},  {1.74f, .27f},  {1.55f, .365f}, {1.25f, .435f}, {.90f, .545f},  {.60f, .625f}, {.1f, .655f},
+                  {-.7f, .655f}, {-1.2f, .625f}, {-1.55f, .555f}, {-1.77f, .41f}, {-1.85f, .22f}, {-1.87f, 0}};
+        d.sh = {{-1.87f, .74f}, {-1.75f, .875f}, {-1.5f, .985f}, {-1.1f, 1.03f}, {0, 1.03f}, {.7f, 1.01f}, {1.1f, .975f}, {1.45f, .915f}, {1.70f, .820f}, {1.80f, .735f}};
+        d.ctr = {{-1.87f, .755f}, {-1.75f, .915f}, {-1.5f, 1.035f}, {-1.3f, 1.07f}, {.7f, 1.075f}, {1.1f, 1.055f}, {1.45f, .995f}, {1.70f, .875f}, {1.80f, .745f}};
+        d.side = {{.24f, .06f}, {.32f, .028f}, {.46f, .008f}, {.62f, 0}, {.80f, .004f}, {.95f, .018f}, {1.03f, .03f}};
+        d.nose = {{.24f, .20f}, {.36f, .11f}, {.50f, .035f}, {.62f, .004f}, {.70f, 0}, {.78f, .015f}, {.9f, .04f}};
+        d.tail = {{.24f, .18f}, {.36f, .08f}, {.50f, .022f}, {.62f, 0}, {.75f, .010f}, {.95f, .05f}};
+        d.over = {{-1.68f, .050f}, {-1.48f, .012f}, {.58f, .012f}, {.72f, .045f}};
+        d.overF = .020f;
+        d.overR = .020f;
+        d.y0 = .24f;
+        d.yb = .31f;
+        d.yF = .455f;
+        d.yR = .455f;
+        d.rs = .050f;
+        d.flare = 0;
+        d.ra = .355f;
+        d.A[0] = {.58f, 1.012f};
+        d.A[1] = {.42f, 1.27f};
+        d.A[2] = {.22f, 1.485f};
+        d.C[0] = {-1.56f, .998f};
+        d.C[1] = {-1.40f, 1.32f};
+        d.C[2] = {-.92f, 1.485f};
+        d.roofUp = .062f;
+        d.crown = .050f;
+        d.roofW = .530f;
+        d.bulge = .022f;
+        d.bowF = .055f;
+        d.bowR = .07f;
+        d.edge = .075f;
+        break;
+      case VK_SEAL:  // a long low electric saloon: pointed nose, one arch of glass, a tail that flicks up
+        d.plan = {{2.40f, 0},   {2.385f, .30f},   {2.32f, .58f}, {2.17f, .765f}, {1.92f, .872f}, {1.50f, .922f},  {.6f, .935f},
+                  {-.4f, .9375f}, {-1.42f, .9375f}, {-1.92f, .885f}, {-2.20f, .775f}, {-2.335f, .55f}, {-2.39f, .28f}, {-2.40f, 0}};
+        d.sh = {{-2.40f, 1.005f}, {-2.15f, 1.015f}, {-1.45f, 1.010f}, {-.5f, .955f}, {.9f, .925f}, {1.5f, .880f}, {1.95f, .785f}, {2.2f, .710f}, {2.40f, .655f}};
+        d.ctr = {{-2.40f, 1.022f}, {-2.2f, 1.062f}, {-1.85f, 1.066f}, {1.05f, .978f}, {1.5f, .892f}, {1.95f, .768f}, {2.22f, .692f}, {2.40f, .655f}};
+        d.side = {{.14f, .11f}, {.20f, .065f}, {.30f, .024f}, {.44f, .004f}, {.56f, .006f}, {.70f, 0}, {.80f, .014f}, {.96f, .050f}, {1.02f, .06f}};
+        d.nose = {{.14f, .16f}, {.20f, .050f}, {.27f, .006f}, {.36f, 0}, {.46f, .006f}, {.55f, .020f}, {.62f, .040f}, {.72f, .060f}, {.90f, .066f}};
+        d.ra = s.wheelR + .034f;
+        d.tail = {{.18f, .14f}, {.28f, .035f}, {.40f, 0}, {.54f, .012f}, {.62f, .045f}, {.72f, .055f}, {.88f, .040f}, {.99f, .025f}};
+        d.over = {{-2.10f, .080f}, {-1.90f, .014f}, {1.16f, .014f}, {1.30f, .075f}};
+        d.y0 = .145f;
+        d.yb = .245f;
+        d.yF = .505f;
+        d.yR = .585f;
+        d.rs = .050f;
+        d.A[0] = {1.16f, .914f};
+        d.A[1] = {.58f, 1.255f};
+        d.A[2] = {.04f, 1.370f};
+        d.C[0] = {-1.98f, 1.014f};
+        d.C[1] = {-1.46f, 1.285f};
+        d.C[2] = {-.86f, 1.382f};
+        d.roofUp = .036f;
+        d.crown = .050f;
+        d.roofW = .575f;
+        d.bulge = .016f;
+        d.bowF = .18f;
+        d.bowR = .11f;
+        d.edge = .058f;
+        break;
+      case VK_DOLPHIN:  // a friendly small hatch: short nose, tall glass, upright tail
+        d.plan = {{2.145f, 0},   {2.13f, .30f}, {2.065f, .56f},  {1.93f, .735f},  {1.70f, .832f}, {1.38f, .868f}, {.5f, .882f},
+                  {-.4f, .885f}, {-1.32f, .885f}, {-1.80f, .845f}, {-2.03f, .74f}, {-2.12f, .50f}, {-2.14f, .25f}, {-2.145f, 0}};
+        d.sh = {{-2.145f, 1.045f}, {-1.8f, 1.060f}, {-1.0f, 1.035f}, {0, .995f}, {.9f, .970f}, {1.38f, .930f}, {1.75f, .850f}, {1.98f, .780f}, {2.145f, .735f}};
+        d.ctr = {{-2.145f, 1.055f}, {-1.8f, 1.08f}, {1.1f, 1.035f}, {1.45f, .960f}, {1.75f, .862f}, {2.0f, .775f}, {2.145f, .735f}};
+        d.side = {{.16f, .10f}, {.23f, .055f}, {.33f, .020f}, {.46f, .004f}, {.58f, .006f}, {.72f, 0}, {.86f, .016f}, {1.04f, .050f}};
+        d.nose = {{.16f, .15f}, {.23f, .045f}, {.32f, .004f}, {.44f, 0}, {.54f, .010f}, {.62f, .026f}, {.70f, .050f}, {.80f, .085f}};
+        d.tail = {{.20f, .12f}, {.30f, .03f}, {.42f, 0}, {.58f, .010f}, {.68f, .035f}, {.80f, .045f}, {.96f, .050f}, {1.06f, .065f}};
+        d.ra = s.wheelR + .036f;
+        d.over = {{-2.1f, .016f}, {1.20f, .014f}, {1.32f, .065f}};
+        d.overR = .016f;
+        d.y0 = .165f;
+        d.yb = .265f;
+        d.yF = .555f;
+        d.yR = .605f;
+        d.A[0] = {1.20f, .946f};
+        d.A[1] = {.66f, 1.310f};
+        d.A[2] = {.16f, 1.470f};
+        d.C[0] = {-2.04f, 1.056f};
+        d.C[1] = {-1.86f, 1.330f};
+        d.C[2] = {-1.50f, 1.452f};
+        d.roofUp = .050f;
+        d.crown = .048f;
+        d.roofW = .580f;
+        d.bulge = .014f;
+        d.bowF = .17f;
+        d.bowR = .10f;
+        d.bowT = .04f;
+        d.edge = .058f;
         break;
       case VK_SPORT:  // mid-engined wedge
         d.plan = {{2.22f, 0},    {2.195f, .32f}, {2.10f, .59f},  {1.91f, .785f},  {1.66f, .890f}, {1.36f, .938f}, {.6f, .925f},
@@ -42964,6 +43133,682 @@ struct CarBuild {
       (void)p;
     }
   }
+  // A round lamp of the old kind: bright ring, bowl and a curved glass. p: middle of the glass, ax: where it looks.
+  void roundHead(vec3 p, vec3 ax, float r, Finish ring) {
+    o.head = p;
+    pair(o.part[VP_LAMP_L], o.part[VP_LAMP_R], [&](Pen &k) {
+      k.m.st = ring;
+      k.turn(p, ax, {{r * 1.20f, -.05f}, {r * 1.18f, .010f}, {r * 1.08f, .024f}, {r, .020f}, {r * .98f, .008f}}, hi ? 28 : 10);
+      k.m.st = S(0xe6eaed, M_METAL, .10f, 0, .55f);
+      k.turn(p, ax, {{r * .99f, .008f}, {r * .7f, -.014f}, {.001f, -.030f}}, hi ? 24 : 10);
+      if (!hi) return;
+      k.m.st = S(0xf2f4f6, M_PLAIN, .08f);
+      k.m.ball(p - ax * .004f, {.014f, .016f, .016f}, 8, 5);
+    });
+    if (hi)
+      pair(o.pane[VP_LAMP_L], o.pane[VP_LAMP_R], [&](Pen &k) {
+        k.m.st = S(0xc8d2d6, M_PANE, .05f, 0, .02f);
+        k.turn(p, ax, {{r * .99f, .014f}, {r * .7f, .028f}, {.001f, .036f}}, 24);
+      });
+    pair(o.lit[LT_HEAD_L], o.lit[LT_HEAD_R], [&](Pen &k) {
+      k.m.st = S(0xfff3dc, M_GLOW, .5f, .55f);
+      k.turn(p, ax, {{r * .9f, .024f}, {.0001f, .040f}}, 18);
+    });
+  }
+  // A thin pressed bumper that stands off the body, from the middle to z1; back: how far it sweeps away at the ends.
+  void blade(bool rear, float x, float y, float h, float z1, float back, Finish f, float guard) {
+    const float s_ = rear ? -1.f : 1.f;
+    both(o.part[rear ? VP_BUMP_R : VP_BUMP_F], [&](Pen &k) {
+      k.m.st = f;
+      auto P = [&](float z, float v) {
+        static const float yy[] = {-1, -.8f, 0, .8f, 1}, oo[] = {-.018f, .004f, .018f, .004f, -.018f};
+        const int i = std::min(3, std::max(0, (int)v));
+        const float t = fabsf(z / z1), e = .55f + .45f * sqrtf(std::max(0.f, 1 - powf(t, 8)));
+        return vec3{s_ * (x - back * powf(t, 3.2f) + lerp(oo[i], oo[i + 1], v - i)), y + h * e * lerp(yy[i], yy[i + 1], v - i), z};
+      };
+      k.grid(lin(0, z1, hi ? 14 : 5), {0, 1, 2, 3, 4}, P);
+      k.m.st = S(f.col * .3f, M_PLAIN, .8f);
+      k.in = true;
+      k.grid(lin(0, z1, hi ? 8 : 3), {0, 4}, [&](float z, float v) { return P(z, v) - vec3{s_ * .004f, 0, 0}; });
+      k.in = false;
+      if (!hi) return;
+      k.m.st = f;
+      if (guard > 0) k.m.roundBox(P(guard, 2) + vec3{s_ * .006f, .012f, 0}, {.020f, h * 1.9f, .021f}, .015f);
+      k.m.st = trim;
+      const vec3 a = P(z1 * .55f, 2);
+      k.m.bbox({std::min(a.x - s_ * .20f, a.x - s_ * .02f), y - .02f, a.z - .02f}, {std::max(a.x - s_ * .20f, a.x - s_ * .02f), y + .02f, a.z + .02f});
+    });
+    o.plateOn[rear] = rear ? VP_BUMP_R : VP_BUMP_F;
+  }
+  // Sheet metal over the rear window: leaves only a pane of half width b0 between the heights h0 and h1 open.
+  void windowFrame(float b0, float h0, float h1, Finish f) {
+    for (int in = 0; in < (hi ? 2 : 1); in++) {
+      auto P = [&](float b, float h) {  // one sheet outside the glass, one inside
+        const vec3 p = sh.screen(true, b, h), q = sh.screen(true, b, h + .08f);
+        return p + norm(vec3{-(q.y - p.y), q.x - p.x, 0}) * (in ? -.006f : .007f);
+      };
+      Pen k(&o.body);
+      k.hy = .8f;
+      k.in = !in;  // the grid runs from the roof down, so it faces the other way round
+      k.m.st = in ? S(0x222325, M_PLAIN, .9f) : f;
+      const Cuts H = lin(0, 1, n(8));
+      k.grid(lin(-1, -b0, 3), H, P);
+      k.grid(lin(b0, 1, 3), H, P);
+      if (h0 > 0) k.grid(lin(-b0, b0, n(8)), lin(0, h0, 2), P);
+      if (h1 < 1) k.grid(lin(-b0, b0, n(8)), lin(h1, 1, 3), P);
+      if (in || !hi) continue;
+      k.m.st = rubber;
+      for (float s_ : {-1.f, 1.f}) k.grid({s_ * b0 - .008f, s_ * b0 + .008f}, lin(h0, h1, 6), [&](float b, float h) { return P(b, h) + vec3{0, .002f, 0}; });
+      for (float h2 : {h0, h1}) k.grid(lin(-b0, b0, 10), {h2 - .010f, h2 + .010f}, [&](float b, float h) { return P(b, h) + vec3{0, .002f, 0}; });
+    }
+  }
+  // A coloured lens that lies on the panel instead of in it.
+  void flatLamp(float t0, float t1, float w0, float w1, int c, float off = .008f) {
+    static const unsigned base[] = {0x8e0d14, 0xc46a12, 0xc9ced0};
+    const auto put = [&](Pen &k, Finish f, float up, float in) {
+      k.m.st = f;
+      k.grid(lin(t0 + in, t1 - in, n(5)), lin(w0 + in, w1 - in, n(3)), [&](float t, float w) { return B(t, w, -up); });
+    };
+    if (c == 0) o.tail = B((t0 + t1) * .5f, (w0 + w1) * .5f, 0);
+    both(o.body, [&](Pen &k) { put(k, S(base[c], M_PLAIN, .10f), off, 0); });
+    if (c == 0) {
+      both(o.lit[LT_TAIL], [&](Pen &k) { put(k, S(0xa80f12, M_GLOW, .5f), off + .003f, .004f); });
+      both(o.lit[LT_BRAKE], [&](Pen &k) { put(k, S(0xff2214, M_GLOW, .5f, .28f), off + .005f, .006f); });
+    } else if (c == 1)
+      pair(o.lit[LT_IND_L], o.lit[LT_IND_R], [&](Pen &k) { put(k, S(0xff9a1e, M_GLOW, .5f, .30f), off + .004f, .005f); });
+    else
+      both(o.lit[LT_REV], [&](Pen &k) { put(k, S(0xf4f8ff, M_GLOW, .5f, .25f), off + .004f, .005f); });
+  }
+  void mustang() {
+    const CarDef &c = sh.d;
+    handleT = 3;
+    seatF = S(0x17181a, M_PLAIN, .5f);
+    inner = S(0x1b1c1f, M_PLAIN, .6f);
+    setHelm(.49f, .28f);
+    o.helmR = .19f;
+    hood(2.17f, .865f, c.bowF * .8f);
+    trunk(-2.20f, -1.985f, c.bowR * .8f, 0, 0);
+    const float xf = 1.95f, xr = -1.84f, w0 = .535f, w1 = .725f, gt = .565f;
+    // the mouth: a deep dark box with a fine mesh, a bright frame, and a bar across with a plain frame in the middle
+    fascia(o.body, false, 0, sh.uOf(xf), c.yF + .006f, {{0, gt, w0, w1}}, paint);
+    grille(0, gt, w0, w1, 1, 16, S(0x5b6064, M_METAL, .35f, 0, .6f), .10f);
+    surround(o.body, false, 0, gt, w0, w1, .012f, chrome, .010f);
+    both(o.body, [&](Pen &k) {
+      k.m.st = chrome;
+      const float wm = (w0 + w1) * .5f;
+      k.grid(lin(.115f, gt, n(5)), {0, 1, 2}, [&](float t, float v) { return F(t, wm + (v - 1) * .009f, v == 1 ? .018f : .030f); });
+      if (!hi) return;
+      for (float s_ : {-1.f, 1.f}) k.grid(lin(0, .125f, 2), {0, 1, 2}, [&](float t, float v) { return F(t, wm + s_ * .052f + (v - 1) * .006f, v == 1 ? .012f : .026f); });
+      k.grid({0, 1, 2}, {wm - .056f, wm + .056f}, [&](float t, float w) { return F(.119f + (t - 1) * .006f, w, t == 1 ? .012f : .026f); });
+    });
+    roundHead(F(.705f, .632f, .004f), norm(vec3{1, 0, .10f}), .080f, chrome);
+    both(o.body, [&](Pen &k) {  // the lamp sits in a shallow dish of paint
+      k.m.st = S(paint.col * .75f, M_CARPAINT, .4f);
+      k.turn(F(.705f, .632f, .004f), norm(vec3{1, 0, .10f}), {{.115f, .012f}, {.106f, .016f}, {.095f, -.02f}}, n(26));
+    });
+    pair(o.part[VP_BUMP_F], o.part[VP_BUMP_F], [&](Pen &k) {
+      k.m.st = S(0xd9791a, M_PLAIN, .14f);
+      k.grid(lin(.46f, .60f, n(3)), {.322f, .360f}, [&](float t, float w) { return F(t, w, -.010f); });
+    });
+    pair(o.lit[LT_IND_L], o.lit[LT_IND_R], [&](Pen &k) {
+      k.m.st = S(0xff9a1e, M_GLOW, .5f, .35f);
+      k.grid(lin(.47f, .59f, 3), {.327f, .355f}, [&](float t, float w) { return F(t, w, -.013f); });
+    });
+    bumper(false, .27f, c.yF, 0, 0, 0, paint, .004f);
+    bumper(true, .28f, c.yR, 0, 0, 0, paint, .004f);
+    blade(false, 2.335f, .440f, .040f, .855f, .26f, chrome, .36f);
+    blade(true, 2.345f, .470f, .040f, .855f, .22f, chrome, .38f);
+    const Edge a = line(.735f, .755f, .3f, .86f), d = line(-.555f, -.66f, .3f, .88f, -.01f);
+    wing(o.body, .755f, xf, a, false);
+    wing(o.body, xr, -.66f, d, true);
+    arches(paint);
+    door(0, d, a, inner, -.47f, .772f);
+    o.pivot[VP_DOOR_FL] = {.745f, .6f, -.86f};
+    o.pivot[VP_DOOR_FR] = {.745f, .6f, .86f};
+    // flanks: two creases running together into a pair of scoops in front of the rear wheel, a bright sill
+    auto crease = [&](Pen &k, float x0, float x1) {
+      k.m.st = paint;
+      for (float s_ : {-1.f, 1.f})
+        k.grid(cuts(x0, x1, .16f), {0, 1, 2, 3}, [&](float x, float v) {
+          static const float yy[] = {-.040f, -.004f, .004f, .026f}, oo[] = {.0008f, .017f, .017f, .0008f};
+          const float t = sat((1.02f - x) / 1.70f), y = .655f + s_ * lerp(.100f, .075f, t);
+          const int i = std::min(2, (int)clampf(v, 0, 3));
+          return sh.side(x, y + lerp(yy[i], yy[i + 1], v - i), lerp(oo[i], oo[i + 1], v - i) * smooth(1.03f, .80f, x));
+        });
+    };
+    if (hi) {
+      both(o.body, [&](Pen &k) { crease(k, .765f, 1.02f), crease(k, -.72f, -.645f); });
+      pair(o.part[VP_DOOR_FL], o.part[VP_DOOR_FR], [&](Pen &k) { crease(k, -.575f, .72f); });
+    }
+    both(o.body, [&](Pen &k) {
+      for (int i = 0; i < 2; i++) {
+        const float y0 = i ? .668f : .528f, y1 = y0 + .125f, x1 = -.725f, x0 = i ? -1.02f : -.925f;
+        k.m.st = S(0x08090a, M_PLAIN, .85f);
+        k.grid(lin(x0, x1, n(4)), {y0, y1}, [&](float x, float w) { return sh.side(x, w, .003f); });
+        k.m.st = paint;  // the hood over each scoop opens forwards
+        k.grid(lin(x0 - .02f, x1 - .085f, n(4)), {y0 - .004f, y0 + .012f, y1 - .012f, y1 + .004f}, [&](float x, float w) {
+          const float e = std::min(sat((w - y0 + .004f) / .016f), sat((y1 + .004f - w) / .016f));
+          return sh.side(x, w, .003f + e * (.004f + .042f * sat((x - x0 + .02f) / (x1 - x0))));
+        });
+      }
+      k.m.st = chrome;
+      k.grid(cuts(-.90f, 1.02f, .2f), {0, 1, 2}, [&](float x, float v) { return sh.side(x, .292f + (v - 1) * .012f, v == 1 ? .010f : .002f); });
+    });
+    glasshouse({{{0, .05f, 0}, {2, -.70f, -.50f}, 0}}, .87f, .92f, chrome, trim);
+    if (hi)
+      both(o.body, [&](Pen &k) {
+        for (int i = 0; i < 9; i++) {  // slats in the rear pillar
+          const float x = -.86f - i * .045f, h1 = .74f - i * .045f;
+          k.m.st = S(0x0b0c0d, M_PLAIN, .7f);
+          k.grid({0, 1}, lin(.16f, h1, 3), [&](float t, float h) {
+            vec3 p = sh.G(sh.sX(x - t * .034f, x + .13f - t * .034f, h), h);
+            p.z += .003f;
+            return p;
+          });
+          k.m.st = paint;
+          k.grid({0, 1}, lin(.15f, h1 + .01f, 3), [&](float t, float h) {
+            vec3 p = sh.G(sh.sX(x - .010f - t * .026f, x + .12f - t * .026f, h), h);
+            p.z += .004f + .012f * t;
+            return p;
+          });
+        }
+        k.m.st = chrome;  // gutter
+        k.grid(lin(.03f, .92f, 16), {0, 1}, [&](float a_, float v) {
+          vec3 p = sh.G(a_, .955f + v * .025f);
+          p.z += .005f;
+          return p;
+        });
+      });
+    // tail: a hollow panel with three upright lamps a side and a round filler cap
+    fascia(o.body, true, 0, sh.L - sh.uOf(xr), c.yR + .006f, {}, paint);
+    windowFrame(.74f, .10f, .84f, paint);
+    for (int i = 0; i < 3; i++) {
+      const float t0 = .430f + i * .098f, t1 = t0 + .072f, v0 = .565f, v1 = .745f;
+      flatLamp(t0, t1, v0, v1, 0);
+      if (hi)
+        both(o.body, [&](Pen &k) {
+          k.m.st = chrome;
+          for (float t : {t0 - .008f, t1})
+            k.grid({0, 1, 2}, {v0 - .008f, v1 + .008f}, [&](float u, float w) { return B(t + u * .004f, w, u == 1 ? -.018f : -.002f); });
+          for (float w : {v0 - .008f, v1}) k.grid({t0 - .008f, t1 + .008f}, {0, 1, 2}, [&](float t, float u) { return B(t, w + u * .004f, u == 1 ? -.018f : -.002f); });
+        });
+    }
+    pair(o.lit[LT_IND_L], o.lit[LT_IND_R], [&](Pen &k) {
+      k.m.st = S(0xff3a1a, M_GLOW, .5f, .34f);
+      k.grid(lin(.632f, .692f, 2), {.60f, .71f}, [&](float t, float w) { return B(t, w, -.016f); });
+    });
+    both(o.part[VP_BUMP_R], [&](Pen &k) {
+      k.m.st = S(0xc9ced0, M_PLAIN, .1f);
+      k.grid(lin(.50f, .62f, n(2)), {.335f, .372f}, [&](float t, float w) { return B(t, w, -.010f); });
+    });
+    pair(o.lit[LT_REV], o.lit[LT_REV], [&](Pen &k) {
+      k.m.st = S(0xf4f8ff, M_GLOW, .5f, .25f);
+      k.grid({.51f, .61f}, {.340f, .367f}, [&](float t, float w) { return B(t, w, -.013f); });
+    });
+    if (hi) {
+      Pen k(&o.body);
+      const vec3 p = B(0, .655f, -.002f);
+      k.m.st = chrome;
+      k.turn(p, {-1, 0, 0}, {{.078f, -.01f}, {.078f, .014f}, {.068f, .022f}, {.060f, .014f}}, 28);
+      k.m.st = S(0x1a1b1d, M_PLAIN, .4f);
+      k.turn(p, {-1, 0, 0}, {{.060f, .014f}, {.036f, .016f}}, 24);
+      k.m.st = chrome;
+      k.turn(p, {-1, 0, 0}, {{.036f, .014f}, {.032f, .024f}, {.001f, .027f}}, 20);
+    }
+    seats({s.seat, {-1.02f, .52f, 0}}, .50f);
+    shelf(-1.28f, .87f, .66f);
+    cockpit(.79f, -1.30f, .875f, .76f, inner, .24f);
+    underside(.19f, 2.05f, -2.10f, .72f);
+    exhaust(-2.30f, .235f, .50f, .032f, .28f, true);
+    engineBay(.90f, 2.02f, .62f, .32f, .78f, 8, 0x2a4f8a);
+    boot(-2.15f, -1.85f, .60f, .40f, .82f);
+    plates(.322f, .352f, VP_BUMP_R, .016f, .022f);
+    mirrors(.47f, .955f, chrome, {.042f, .044f, .064f});
+  }
+  void countach() {
+    const CarDef &c = sh.d;
+    handleT = 2;
+    seatF = S(0xcdb48a, M_PLAIN, .5f);
+    inner = S(0x2a2624, M_PLAIN, .6f);
+    const Finish blk = S(0x0d0e10, M_PLAIN, .45f);
+    setHelm(.50f, .25f);
+    o.helmTilt = .36f;
+    o.helmR = .172f;
+    hood(1.76f, .955f, c.bowF * .9f);
+    const float w0 = .305f, w1 = .366f, l0 = .44f, l1 = sh.uOf(1.80f);
+    fascia(o.body, false, 0, sh.uOf(1.60f), c.yF + .005f, {{l0, l1, w0, w1}}, paint);
+    headlamp(l0, l1, w0, w1, .06f, {{.53f, .335f, .024f}, {.62f, .335f, .024f}}, .70f, l1, S(0x1a1c1f, M_PLAIN, .3f));
+    bumper(false, .135f, c.yF, .58f, .165f, .240f, paint, .008f);
+    chin(false, .095f, .140f, blk);
+    if (hi) {  // the lids of the lamps that pop up
+      both(o.part[VP_HOOD], [&](Pen &k) {
+        k.hy = 0;
+        for (int i = 0; i < 2; i++) {
+          k.m.st = i ? paint : S(0x0b0c0d, M_PLAIN, .8f);
+          const float g = i ? .006f : 0;
+          k.grid(lin(1.33f + g, 1.62f - g, 5), lin(.36f + g, .655f - g, 4), [&](float x, float z) { return sh.top(x, std::min(z, lidZ(x) - .012f)) + vec3{0, i ? .0035f : .002f, 0}; });
+        }
+      });
+    }
+    // flanks: a long triangular duct cut into the door, black sills, square lips round the wheels
+    const Edge a = line(.70f, .80f, .3f, .72f), d = line(-.70f, -.52f, .3f, .80f);
+    wing(o.body, .80f, 1.60f, a, false);
+    wing(o.body, -1.75f, -.54f, d, true);
+    arches(blk);
+    archRings(paint, .072f, .034f);
+    door(0, d, a, inner, -.30f, .655f);
+    o.pivot[VP_DOOR_FL] = {.72f, .56f, -.86f};
+    o.pivot[VP_DOOR_FR] = {.72f, .56f, .86f};
+    auto duct = [&](Pen &k, bool front) {
+      auto cut = [&](float a_, float y) {  // the gap of the door leans, and the duct with it
+        const float e = -.70f + .18f * (y - .3f) / .5f;
+        return front ? lerp(e + .010f, .34f, a_) : lerp(-.93f, e - .014f, a_);
+      };
+      auto top_ = [](float x) { return .505f + .095f * smooth(.35f, -.75f, x); };
+      auto low_ = [](float x) { return .497f - .055f * smooth(.35f, -.75f, x); };
+      k.m.st = S(0x060707, M_PLAIN, .9f);
+      k.grid(lin(0, 1, n(14)), lin(0, 1, n(6)), [&](float a_, float v) {
+        const float x = cut(a_, .52f), y = lerp(low_(x), top_(x), v);
+        return sh.side(cut(a_, y), y, .0045f);
+      });
+      if (!hi) return;
+      k.m.st = paint;
+      for (int e = 0; e < 2; e++)
+        k.grid(lin(0, 1, 14), {0, 1, 2}, [&](float a_, float v) {
+          const float x = cut(a_, .52f), y = (e ? top_(x) : low_(x)) + (v - 1) * .008f;
+          return sh.side(cut(a_, y), y, v == 1 ? .013f : .0015f);
+        });
+    };
+    pair(o.part[VP_DOOR_FL], o.part[VP_DOOR_FR], [&](Pen &k) { duct(k, true); });
+    both(o.body, [&](Pen &k) { duct(k, false); });
+    glasshouse({{{0, .05f, 0}, {2, -.47f, -.36f}, 0}}, .84f, .90f, blk, blk);
+    if (hi)
+      pair(o.part[VP_DOOR_FL], o.part[VP_DOOR_FR], [&](Pen &k) {  // the glass is split: only its lower half winds down
+        k.m.st = rubber;
+        auto G = [&](float x, float h) {
+          vec3 p = sh.G(sh.sX(x, x, h), h);
+          p.z -= .003f;
+          return p;
+        };
+        k.bar(G(.40f, .44f), G(-.40f, .44f), .006f, .008f);
+      });
+    trunk(-1.86f, -1.49f, c.bowR * .9f, 0, 0);
+    both(o.body, [&](Pen &k) {  // the boxes on the shoulders that feed the engine
+      const vec3 q0{-.66f, .905f, .700f}, q1{-1.02f, .925f, .715f}, q2{-1.42f, .880f, .735f};
+      Ring r[] = {{q0, {0, 0, .105f}, {0, .088f, 0}, paint.col, paint.mat, paint.rough},
+                  {q1, {0, 0, .100f}, {0, .082f, 0}, paint.col, paint.mat, paint.rough},
+                  {q2, {0, 0, .070f}, {0, .020f, 0}, paint.col, paint.mat, paint.rough}};
+      k.m.st = paint;
+      k.m.loft(r, 3, 16, true, .35f);
+      k.m.st = S(0x060707, M_PLAIN, .9f);
+      k.m.bbox({q0.x - .01f, q0.y - .062f, q0.z - .084f}, {q0.x + .004f, q0.y + .070f, q0.z + .084f});
+      if (!hi) return;
+      k.m.st = blk;
+      for (int i = 0; i < 4; i++) k.m.bbox({q0.x - .01f, q0.y - .045f + i * .032f, q0.z - .084f}, {q0.x + .010f, q0.y - .040f + i * .032f, q0.z + .084f});
+      for (int i = 0; i < 6; i++) k.m.box({-.80f - i * .075f, .985f - .004f * i, .71f}, {.024f, .006f, .070f});
+    });
+    // tail: a leaning black panel with a lamp cluster each side, four pipes, a wing on two posts
+    fascia(o.body, true, 0, sh.L - sh.uOf(-1.75f), c.yR + .005f, {}, paint);
+    both(o.body, [&](Pen &k) {
+      k.m.st = S(0x0c0d0f, M_PLAIN, .35f);
+      k.grid(cuts(0, .82f, step), lin(0, 1, n(6)), [&](float t, float v) { return B(t, lerp(.548f, .735f - .035f * smooth(.55f, .82f, t), v), -.004f); });
+    });
+    flatLamp(.36f, .45f, .580f, .690f, 2);
+    flatLamp(.458f, .565f, .580f, .690f, 1);
+    flatLamp(.573f, .770f, .580f, .690f, 0);
+    bumper(true, .25f, c.yR, .60f, .285f, .45f, paint, .006f);
+    if (hi)
+      for (float z : {.105f, .185f}) exhaust(-2.03f, .325f, z, .036f, .20f, true);
+    {
+      Pen k(&o.part[VP_TRUNK]);
+      k.hy = .9f;
+      const float x = -1.78f, y = 1.065f;
+      k.m.st = paint;
+      k.grid(lin(-.90f, .90f, hi ? 18 : 6), {0, 1, 2, 3, 4, 5, 6}, [&](float z, float v) {
+        static const vec2 pr[] = {{.15f, -.004f}, {.12f, .014f}, {0, .030f}, {-.15f, .050f}, {-.155f, .036f}, {0, .000f}, {.15f, -.004f}};
+        const int i = std::min(5, (int)clampf(v, 0, 6));
+        const vec2 p = pr[i] + (pr[i + 1] - pr[i]) * (v - i);
+        return vec3{x + p.x - .20f * fabsf(z), y + p.y - .015f * fabsf(z), z};
+      });
+      for (float q_ : {-1.f, 1.f}) {
+        k.m.st = paint;
+        k.m.roundBox({x - .18f, y + .016f, q_ * .905f}, {.17f, .045f, .009f}, .007f);
+        k.m.st = blk;
+        Ring r[] = {{{x + .06f, y - .205f, q_ * .46f}, {.11f, 0, 0}, {0, 0, .018f}, blk.col, blk.mat, blk.rough},
+                    {{x - .07f, y + .012f, q_ * .46f}, {.09f, 0, 0}, {0, 0, .014f}, blk.col, blk.mat, blk.rough}};
+        k.m.loft(r, 2, 12, true, .8f);
+      }
+    }
+    if (hi) {
+      Pen k(&o.body);
+      k.m.st = blk;
+      for (int i = 0; i < 6; i++) {  // slats over the rear window
+        const float h = .10f + i * .14f;
+        k.grid(lin(-.80f, .80f, 6), {0, 1}, [&](float b, float v) {
+          const vec3 p = sh.screen(true, b, h + v * .10f), e = sh.screen(true, b, h + .12f), up = norm(vec3{-(e.y - p.y), .9f, 0});
+          return p + up * (.008f + (1 - v) * .028f);
+        });
+      }
+      for (float z : {s.seat.z, -s.seat.z}) seat(o.body, {s.seat.x, s.seat.y - .10f, z}, .235f, seatF, .46f, .28f);
+      MB m(&o.body);
+      m.st = S(0x1a1a1c, M_CLOTH, .9f);
+      m.bbox({-.58f, .2f, -.72f}, {-.53f, .78f, .72f});
+      m.bbox({-.60f, .78f, -.46f}, {-.55f, .95f, .46f});
+    }
+    cockpit(.91f, -.55f, .705f, .72f, inner, .19f);
+    underside(.125f, 1.80f, -1.80f, .72f);
+    boot(.95f, 1.70f, .50f, .22f, .50f);
+    plates(.215f, .490f, VP_BUMP_R, .016f, .020f);
+    mirrors(.58f, .820f, blk, {.050f, .048f, .088f});
+  }
+  void deuxchevaux() {
+    const CarDef &c = sh.d;
+    handleT = 3;
+    seatF = S(0x8c7c68, M_CLOTH, .9f);
+    inner = S(0x9a9488, M_CLOTH, .9f);
+    const Finish grey = S(0xaeb2b4, M_METAL, .34f, 0, .8f);
+    setHelm(.40f, .28f);
+    o.helmR = .20f;
+    hood(1.66f, .655f, c.bowF * .8f);
+    trunk(-1.78f, -1.63f, c.bowR * .7f, 0, 0);
+    fascia(o.body, false, 0, sh.uOf(1.60f), c.yF + .006f, {{0, .225f, .505f, .700f}}, paint);
+    grille(0, .225f, .505f, .700f, 0, 6, grey, .05f);
+    surround(o.body, false, 0, .225f, .505f, .700f, .014f, grey, .010f);
+    if (hi) {  // ribs pressed into the bonnet
+      Pen k(&o.part[VP_HOOD]);
+      k.hy = 0;
+      k.m.st = paint;
+      for (int i = -3; i <= 3; i++)
+        k.grid(lin(.86f, 1.52f, 8), {-1, 0, 1}, [&](float x, float v) {
+          const float z = i * .072f * lerp(1.f, .72f, (x - .86f) / .66f) + v * .013f;
+          return sh.top(x, z) + vec3{0, v == 0 ? .015f : .001f, 0};
+        });
+    }
+    // two lamps on a bar across the bonnet
+    const vec3 hp{1.525f, .880f, .515f};
+    roundHead(hp, norm(vec3{1, -.02f, .04f}), .078f, chrome);
+    both(o.body, [&](Pen &k) {
+      k.m.st = paint;
+      k.turn(hp - vec3{.045f, 0, 0}, {-1, 0, 0}, {{.093f, 0}, {.088f, .05f}, {.062f, .10f}, {.001f, .125f}}, n(22));
+      k.m.st = S(paint.col * .8f, M_CARPAINT, .4f);
+      k.m.cyl({hp.x - .08f, hp.y - .045f, 0}, {hp.x - .08f, hp.y - .035f, hp.z}, .016f, .016f, 8);
+    });
+    // loose wings over the wheels. a: round the wheel from the front, v: across, then down the outer edge
+    auto wingOver = [&](float ax, float xf, float xr, float h, float zi, float zo, float a0, float a1, float skirt) {
+      auto P = [&](float a, float v) {
+        const float w = v < 1 ? v : 1.f, k_ = 1 - .16f * powf(w, 5) - (v > 1 && skirt < .3f ? (v - 1) * skirt : 0), rx = cosf(a) > 0 ? xf : xr;
+        const bool deep = skirt > .3f;  // the rear ones hang down over the wheel as far as its middle
+        const float z = lerp(zi, zo, powf(w, .9f)) + (v > 1 ? .006f * sinf((v - 1) * PI) : 0), out = 1 - .22f * powf(fabsf(cosf(a)), 3) * w;
+        float y = c.wy + sinf(a) * h * k_;
+        if (deep && v > 1) y = lerp(y, std::min(y, c.wy + .055f), v - 1);
+        return vec3{ax + cosf(a) * rx * k_, y, zi + (z - zi) * out};
+      };
+      both(o.body, [&](Pen &k) {
+        const Cuts A = lin(a0, a1, hi ? 26 : 9), V = hi ? Cuts{0, .3f, .55f, .75f, .87f, .95f, 1, 1.5f, 2} : Cuts{0, .6f, 1, 2};
+        k.hy = .30f;
+        k.m.st = paint;
+        k.grid(A, V, P);
+        k.in = true;
+        k.m.st = S(0x121314, M_PLAIN, .95f);
+        k.grid(A, hi ? V : Cuts{0, 1, 2}, [&](float a, float v) {
+          const vec3 p = P(a, v), q{c.wy, 0, 0};
+          (void)q;
+          return vec3{ax + (p.x - ax) * .985f, c.wy + (p.y - c.wy) * .985f, p.z - .006f};
+        });
+        k.in = false;
+      });
+    };
+    wingOver(c.axF, .435f, .62f, .475f, .33f, .742f, -.10f, PI - .02f, .10f);
+    wingOver(c.axR, .47f, .47f, .445f, .56f, .742f, .02f, PI - .02f, .5f);
+    pair(o.body, o.body, [&](Pen &k) {  // indicators on the front wings
+      const vec3 p{1.545f, .600f, .640f};
+      k.m.st = S(0xd9791a, M_PLAIN, .14f);
+      k.turn(p, norm(vec3{1, .1f, .25f}), {{.034f, -.05f}, {.034f, .004f}, {.022f, .016f}, {.001f, .020f}}, n(16));
+    });
+    pair(o.lit[LT_IND_L], o.lit[LT_IND_R], [&](Pen &k) {
+      const vec3 p{1.545f, .600f, .640f};
+      k.m.st = S(0xff9a1e, M_GLOW, .5f, .35f);
+      k.turn(p, norm(vec3{1, .1f, .25f}), {{.030f, .008f}, {.022f, .019f}, {.001f, .024f}}, 12);
+    });
+    bumper(false, .32f, c.yF, 0, 0, 0, paint, .002f);
+    bumper(true, .32f, c.yR, 0, 0, 0, paint, .002f);
+    blade(false, 1.895f, .455f, .038f, .690f, .16f, grey, .27f);
+    blade(true, 1.895f, .455f, .038f, .690f, .12f, grey, .30f);
+    side4(line(.565f, .575f), line(-.245f, -.245f), line(-.255f, -.255f), line(-.93f, -1.00f, .3f, .95f, .02f), 1.60f, -1.62f, paint);
+    glasshouse({{{0, .04f, 0}, {2, -.225f, -.225f}, 0}, {{2, -.275f, -.275f}, {2, -.94f, -.90f}, 1}, {{2, -1.03f, -.965f}, {1, .10f, 0}, -1}}, .84f, .90f, S(paint.col * .92f, M_CARPAINT, .4f), paint);
+    if (hi)
+      pair(o.part[VP_DOOR_FL], o.part[VP_DOOR_FR], [&](Pen &k) {  // the front window folds in half
+        k.m.st = grey;
+        auto G = [&](float x, float h) {
+          vec3 p = sh.G(sh.sX(x, x, h), h);
+          p.z += .002f;
+          return p;
+        };
+        k.bar(G(.40f, .42f), G(-.215f, .42f), .007f, .010f);
+      });
+    // the roof is a sheet of canvas that rolls up, held by bows
+    {
+      const Finish canvas = S(0x2a2b2d, M_CLOTH, .95f);
+      Pen k(&o.body);
+      k.hy = 0;
+      k.m.st = canvas;
+      k.grid(lin(.055f, .985f, hi ? 40 : 6), lin(-.93f, .93f, n(12)), [&](float s_, float b) { return sh.roof(s_, b) + vec3{0, .005f + (hi ? .004f * powf(fabsf(cosf(s_ * PI * 5)), 6) : 0), 0}; });
+      if (hi) {
+        k.m.st = S(0x3a3b3d, M_CLOTH, .95f);
+        const vec3 a = sh.roof(.05f, -.90f), b = sh.roof(.05f, .90f), m_ = sh.roof(.05f, 0);
+        k.bar(a + vec3{0, .010f, 0}, m_ + vec3{0, .010f, 0}, .018f, .012f);
+        k.bar(m_ + vec3{0, .010f, 0}, b + vec3{0, .010f, 0}, .018f, .012f);
+      }
+    }
+    fascia(o.body, true, 0, sh.L - sh.uOf(-1.62f), c.yR + .006f, {}, paint);
+    {  // lamps on the rear wings
+      const vec3 p{-1.612f, .585f, .640f}, ax = norm(vec3{-1, .04f, .10f});
+      auto lamp_ = [&](Mesh &l, Mesh &r_, float y, float h, Finish f, float off) {
+        pair(l, r_, [&](Pen &k) {
+          k.m.st = f;
+          k.m.roundBox(p + vec3{-off, y, 0}, {.012f, h, .040f}, .010f);
+        });
+      };
+      both(o.body, [&](Pen &k) {
+        k.m.st = trim;
+        k.m.roundBox(p + vec3{.045f, 0, 0}, {.050f, .088f, .046f}, .012f);
+      });
+      lamp_(o.body, o.body, .040f, .038f, S(0x8e0d14, M_PLAIN, .12f), .004f);
+      lamp_(o.body, o.body, -.040f, .038f, S(0xc46a12, M_PLAIN, .12f), .004f);
+      lamp_(o.lit[LT_TAIL], o.lit[LT_TAIL], .040f, .034f, S(0xa80f12, M_GLOW, .5f), .007f);
+      lamp_(o.lit[LT_BRAKE], o.lit[LT_BRAKE], .040f, .032f, S(0xff2214, M_GLOW, .5f, .28f), .009f);
+      lamp_(o.lit[LT_IND_L], o.lit[LT_IND_R], -.040f, .034f, S(0xff9a1e, M_GLOW, .5f, .30f), .008f);
+      lamp_(o.lit[LT_REV], o.lit[LT_REV], -.082f, .008f, S(0xf4f8ff, M_GLOW, .5f, .25f), .009f);
+      o.tail = p;
+      (void)ax;
+    }
+    seats({s.seat, {-.78f, .60f, 0}}, .50f);
+    cockpit(.60f, -1.12f, 1.015f, .60f, inner, .33f, false);
+    underside(.25f, 1.42f, -1.55f, .58f);
+    exhaust(-1.80f, .29f, -.34f, .020f, .20f);
+    engineBay(.72f, 1.55f, .32f, .42f, .82f, 0, 0x7a8286);
+    boot(-1.72f, -1.40f, .42f, .44f, .80f);
+    plates(.385f, .610f, VP_BUMP_R, .028f, .012f);
+    windowFrame(.66f, .20f, .74f, S(0x2a2b2d, M_CLOTH, .95f));
+    mirrors(.50f, 1.085f, grey, {.036f, .046f, .052f}, true);
+  }
+  void byd() {
+    const CarDef &c = sh.d;
+    const bool seal = kind == VK_SEAL;
+    const float H = s.half.x;
+    hasLid[1] = seal;
+    handleT = seal ? 1 : 0;
+    handleF = seal ? S(paint.col, M_CARPAINT, .25f) : paint;
+    paint.rough = .22f;
+    seatF = seal ? S(0x23262b, M_PLAIN, .5f) : S(0x8f9aa6, M_PLAIN, .5f);
+    inner = seal ? S(0x3c4652, M_CLOTH, .9f) : S(0xaab2ba, M_PLAIN, .6f);
+    const Finish gloss = S(0x0b0c0e, M_PLAIN, .10f), house = S(0x17191c, M_PLAIN, .08f), led = S(0xe9eef2, M_PLAIN, .12f, .10f), beam = S(0xf4f8ff, M_GLOW, .5f, .34f), grey = S(0x4a4f55, M_CARPAINT, .3f);
+    setHelm(.46f, .29f);
+    hood(H - (seal ? .33f : .26f), c.A[0].x + .165f, c.bowF * 1.1f);
+    const float xf = H - .37f;
+    fascia(o.body, false, 0, sh.uOf(xf), c.yF + .006f, {}, paint);
+    const float l0 = seal ? .43f : .40f;
+    const Dart eye = seal ? Dart{false, l0, sh.uOf(H - .64f), {{0, -.058f}, {.4f, -.066f}, {.8f, -.034f}, {1, .006f}}, {{0, -.030f}, {.35f, -.006f}, {.75f, .018f}, {1, .024f}}}
+                          : Dart{false, l0, sh.uOf(H - .60f), {{0, -.072f}, {.5f, -.082f}, {.85f, -.045f}, {1, .002f}}, {{0, -.030f}, {.4f, -.004f}, {.8f, .016f}, {1, .022f}}};
+    sweptHead(eye, {{.42f, .46f, .018f}, {.58f, .50f, .018f}}, house, 1, 0);
+    // two nested brackets of light that open towards the wing
+    const auto hooks = [&](Pen &k, Finish f, float off) {
+      dart(k, eye, f, off, .03f, .94f, .84f, .97f);
+      dart(k, eye, f, off, .03f, .075f, .06f, .84f);
+      dart(k, eye, f, off, .075f, .62f, .06f, .18f);
+      if (seal) {
+        dart(k, eye, f, off, .15f, .36f, .62f, .73f);
+        dart(k, eye, f, off, .15f, .185f, .30f, .62f);
+        dart(k, eye, f, off, .185f, .36f, .30f, .40f);
+      }
+    };
+    pair(o.part[VP_LAMP_L], o.part[VP_LAMP_R], [&](Pen &k) { hooks(k, led, .0056f); });
+    pair(o.lit[LT_HEAD_L], o.lit[LT_HEAD_R], [&](Pen &k) { hooks(k, beam, .0078f); });
+    if (!seal) {  // a bright bar from lamp to lamp
+      const float w = sh.sh(0) - c.rs - .050f;
+      band(o.body, false, 0, l0, w - .020f, w + .020f, gloss, .004f);
+      band(o.body, false, 0, l0, w - .005f, w + .006f, S(0xc6ccd0, M_METAL, .2f, 0, .8f), .0062f);
+    } else if (hi)
+      both(o.body, [&](Pen &k) {  // a fold in the paint that carries the lamps on over the nose
+        k.m.st = paint;
+        k.grid(cuts(0, l0, .06f), {0, 1, 2}, [&](float t, float v) { return F(t, sh.sh(t) - c.rs - .044f + (v - 1) * .012f, v == 1 ? -.006f : -.0008f); });
+      });
+    const float yb0 = seal ? .220f : .245f;
+    bumper(false, yb0, c.yF, seal ? .66f : .58f, yb0 + .026f, yb0 + (seal ? .110f : .125f), paint, .006f);
+    chin(false, c.y0 - .005f, yb0 + .007f, trim);
+    // the corners of the bumper: on the big one a dark gill with drops of light in it, on the small one a dark wedge
+    const Dart gill = seal ? Dart{false, .72f, 1.12f, {{0, .318f}, {1, .345f}}, {{0, .350f}, {.35f, .470f}, {1, .485f}}} : Dart{false, .66f, .98f, {{0, .312f}, {1, .330f}}, {{0, .330f}, {.6f, .455f}, {1, .470f}}};
+    const auto drops = [&](Pen &k, Finish f, float off) {
+      k.m.st = f;
+      for (int i = 0; i < 4; i++)
+        k.grid(lin(0, 1, 2), lin(0, 1, 3), [&](float a, float v) {
+          const float h = .062f + .010f * i;
+          return F(.855f + i * .062f + a * .020f - .040f * (v - .5f), .372f + i * .006f + v * h, -off);
+        });
+    };
+    both(o.part[VP_BUMP_F], [&](Pen &k) {
+      dart(k, gill, gloss, .0085f);
+      if (seal && hi) drops(k, led, .0108f);
+    });
+    if (seal) pair(o.lit[LT_HEAD_L], o.lit[LT_HEAD_R], [&](Pen &k) { drops(k, beam, .0128f); });
+    pair(o.lit[LT_IND_L], o.lit[LT_IND_R], [&](Pen &k) { dart(k, eye, S(0xff9a1e, M_GLOW, .5f, .35f), .0095f, .03f, .94f, .84f, .97f); });
+    // tail: one line of light right across
+    const float xr = -H + .37f, lipT = seal ? .54f : .60f, r0 = lipT + .003f, lo = seal ? -.076f : -.110f, up_ = seal ? -.018f : -.014f;
+    fascia(o.body, true, lipT - .02f, sh.L - sh.uOf(xr), c.yR + .006f, {}, paint);
+    const Dart rl{true, r0, sh.L - sh.uOf(-H + (seal ? .54f : .42f)), {{0, lo}, {.55f, lo + .008f}, {1, -.032f}}, {{0, up_}, {.6f, up_ + .008f}, {1, .000f}}}, in{true, lipT - .003f, 0, {{0, lo}, {1, lo}}, {{0, up_}, {1, up_}}};
+    const Finish smoke = S(0x1d1113, M_PLAIN, .08f), ruby = S(0x8e0d13, M_PLAIN, .10f), red = S(0xa80f12, M_GLOW, .5f, 0), stop = S(0xff2214, M_GLOW, .5f, .28f);
+    const auto lineOut = [&](Pen &k, Finish f, float off) {
+      if (seal) dart(k, rl, f, off, 0, .93f, .60f, .82f), dart(k, rl, f, off, .30f, .80f, .16f, .32f);
+      else dart(k, rl, f, off, 0, .92f, .72f, .90f);
+    };
+    // the small one has a row of slanted strokes under the line, like stitches
+    const auto stitch = [&](Pen &k, const Dart &d, Finish f, float off, int n0, float a0, float a1) {
+      k.m.st = f;
+      for (int i = 0; i < n0; i++)
+        k.grid({0, 1}, {0, 1}, [&](float a_, float v) {
+          const float a = lerp(a0, a1, (i + .18f + a_ * .42f + (i & 1 ? v : 1 - v) * .30f) / n0), t = lerp(d.t0, d.t1, a);
+          return B(t, lerp(dartW(d, t, d.lo, a), dartW(d, t, d.hi, a), .12f + .48f * v), -off);
+        });
+    };
+    const auto lineIn = [&](Pen &k, Finish f, float off) { dart(k, in, f, off, 0, 1, seal ? .60f : .72f, seal ? .82f : .90f); };
+    o.tail = B(lerp(rl.t0, rl.t1, .3f), dartW(rl, lerp(rl.t0, rl.t1, .3f), rl.hi, .3f) - .04f, 0);
+    both(o.body, [&](Pen &k) {
+      dart(k, rl, smoke, .004f);
+      lineOut(k, ruby, .0062f);
+      if (!seal && hi) stitch(k, rl, ruby, .0064f, 5, .04f, .80f);
+    });
+    both(o.part[VP_TRUNK], [&](Pen &k) {
+      dart(k, in, smoke, .0045f);
+      lineIn(k, ruby, .0066f);
+      if (hi && !seal) stitch(k, in, ruby, .0068f, 8, .02f, .74f);
+      if (hi && seal)
+        for (int i = 0; i < 5; i++) dart(k, in, ruby, .0066f, .05f + i * .075f, .09f + i * .075f, .16f, .32f);
+    });
+    both(o.lit[LT_TAIL], [&](Pen &k) {
+      lineOut(k, red, .0088f), lineIn(k, red, .0092f);
+      if (!seal) stitch(k, rl, red, .0092f, 5, .04f, .80f), stitch(k, in, red, .0094f, 8, .02f, .74f);
+    });
+    both(o.lit[LT_BRAKE], [&](Pen &k) { lineOut(k, stop, .0106f), lineIn(k, stop, .0110f); });
+    both(o.lit[LT_REV], [&](Pen &k) { dart(k, in, S(0xf4f8ff, M_GLOW, .5f, .25f), .0112f, .04f, .18f, .12f, .34f); });
+    pair(o.lit[LT_IND_L], o.lit[LT_IND_R], [&](Pen &k) { dart(k, rl, S(0xff9a1e, M_GLOW, .5f, .30f), .0122f, .30f, .80f, .14f, .36f); });
+    bumper(true, .265f, c.yR, 0, 0, 0, paint, .006f);
+    chin(true, c.y0 + .02f, .273f, trim);
+    if (hi)
+      both(o.part[VP_BUMP_R], [&](Pen &k) {  // dark lower half with fins
+        k.m.st = trim;
+        const float d1 = seal ? .400f : .430f;
+        k.grid(cuts(0, .98f, step), lin(0, 1, 2), [&](float t, float v) { return B(t, lerp(.272f, lerp(d1, .345f, smooth(.52f, .86f, t)), v), -.019f); });
+        k.m.st = S(0x8a0f14, M_PLAIN, .12f);
+        k.grid(lin(.50f, .66f, 4), {d1 + .030f, d1 + .046f}, [&](float t, float w) { return B(t, w, -.008f); });
+        k.m.st = gloss;
+        for (float t : {.10f, .24f, .38f}) k.grid({t, t + .010f}, {.280f, d1 - .02f}, [&](float a, float w) { return B(a, w, -.030f); });
+      });
+    const float xb = c.A[0].x - .04f, xa = std::min(xb, c.axF - c.ra - .012f);
+    side4(line(xa, xb), line(seal ? -.03f : -.10f, seal ? -.09f : -.14f), line(seal ? -.04f : -.11f, seal ? -.10f : -.15f),
+          line(seal ? -.95f : -.90f, seal ? -1.22f : -1.12f, .3f, 1.0f, seal ? .05f : .03f), xf, xr, seal ? trim : paint);
+    if (seal) {
+      trunk(-H + .22f, c.C[0].x - .11f, c.bowR * .9f, lipT, c.yR + .012f);
+      glasshouse({{{0, .055f, 0}, {2, -.045f, -.10f}, 0}, {{2, -.115f, -.16f}, {1, .30f, 0}, 1}}, .865f, .925f, trim, gloss);
+      shelf(-1.24f, 1.0f, .78f);
+      Pen k(&o.part[VP_TRUNK]);  // the flick at the end of the lid
+      k.hy = .9f;
+      k.m.st = paint;
+      auto f = lid(true, -H + .22f, c.C[0].x - .11f, -c.bowR * .9f, .004f);
+      k.grid(lin(-.95f, .95f, n(14)), {0, 1, 2, 3}, [&](float b_, float v) {
+        const float q = 1 - .8f * powf(fabsf(b_) / .95f, 6.f);
+        const vec2 pr[] = {{.11f, .002f}, {.010f, .024f * q + .002f}, {-.040f, .044f * q + .002f}, {-.030f, .004f}};
+        const int i = std::min(2, (int)v);
+        const vec2 e = pr[i] + (pr[i + 1] - pr[i]) * (v - i);
+        return f(e.x > 0 ? e.x * 2.2f : 0, b_) + vec3{e.x > 0 ? 0 : e.x, e.y, 0};
+      });
+      sleek(o.body, 0, 1, -.90f, .90f, S(0x0a0b0c, M_PLAIN, .16f), .0015f);
+      sleek(o.body, .07f, .965f, -.90f, .90f, S(0x0c1013, M_METAL, .06f, 0, .35f), .003f);
+    } else {
+      glasshouse({{{0, .055f, 0}, {2, -.105f, -.145f}, 0}, {{2, -.165f, -.205f}, {2, -1.16f, -1.10f}, 1}}, .87f, .93f, trim, gloss, false);
+      tailgate(lipT, c.yR + .012f, .06f);
+      sleek(o.body, 0, 1, -.92f, .92f, grey, .0025f);  // the roof has a colour of its own, and so does the pillar behind the doors
+      if (hi)
+        both(o.body, [&](Pen &k) {
+          k.m.st = gloss;
+          k.grid({0, .5f, 1}, lin(.03f, .93f, 6), [&](float a, float h) {
+            const float x0 = lerp(-1.19f, -1.13f, h), x1 = lerp(-1.52f, -1.34f, h);
+            vec3 p = sh.G(sh.sX(lerp(x0, x1, a), lerp(x0, x1, a), h), h);
+            p.z += .004f;
+            return p;
+          });
+        });
+      Pen k(&o.part[VP_TRUNK]);  // roof spoiler over the rear window
+      k.hy = .9f;
+      k.m.st = grey;
+      k.grid(lin(-.92f, .92f, n(14)), {0, 1, 2, 3}, [&](float b, float v) {
+        static const vec2 pr[] = {{.05f, .006f}, {-.10f, .006f}, {-.19f, -.012f}, {-.06f, -.045f}};
+        const int i = std::min(2, (int)v);
+        const vec2 p = pr[i] + (pr[i + 1] - pr[i]) * (v - i);
+        const vec3 q = sh.roof(1, b);
+        return q + vec3{p.x * (1 - .25f * b * b), p.y, 0};
+      });
+      if (hi) {
+        MB m(&o.body);
+        m.st = S(0x202225, M_CLOTH, .95f);
+        m.bbox({-H + .32f, .60f, -.66f}, {-1.20f, .62f, .66f});
+      }
+    }
+    if (hi)
+      both(o.body, [&](Pen &k) {  // bright line under the side windows
+        k.m.st = seal ? S(0xb9bfc4, M_METAL, .25f, 0, .8f) : trim;
+        k.grid(lin(.03f, seal ? .965f : .80f, 16), {0, 1}, [&](float a, float v) {
+          vec3 p = sh.G(a, .010f + v * .032f);
+          p.z += .004f;
+          return p;
+        });
+      });
+    seats({s.seat, {seal ? -.90f : -.86f, s.seat.y - .01f, 0}}, .60f);
+    cockpit(c.A[0].x + .06f, seal ? -1.26f : -H + .30f, seal ? .920f : .965f, seal ? .78f : .74f, inner, .27f, true);
+    underside(c.y0, H - .24f, -H + .24f, s.half.z - .12f);
+    boot(c.A[0].x + .20f, H - .36f, .54f, .36f, .66f);
+    plates(seal ? .400f : .430f, seal ? .690f : .740f, VP_TRUNK, .016f, .010f);
+    mirrors(seal ? .84f : .86f, sh.sh(sh.uOf(.8f)) + .085f, seal ? paint : grey, {.055f, .058f, .098f});
+  }
   void van() {
     const CarDef &c = sh.d;
     hasLid[1] = false;
@@ -44028,6 +44873,19 @@ struct CarBuild {
       case VK_DB5:
         db5();
         break;
+      case VK_MUSTANG:
+        mustang();
+        break;
+      case VK_COUNTACH:
+        countach();
+        break;
+      case VK_2CV:
+        deuxchevaux();
+        break;
+      case VK_SEAL:
+      case VK_DOLPHIN:
+        byd();
+        break;
       default:
         bus();
     }
@@ -44045,10 +44903,10 @@ struct CarBuild {
 };
 
 // ---- wheels ----
-enum WheelStyle { WS_COVER, WS_POLICE, WS_FIVE, WS_MULTI, WS_AERO, WS_MUSCLE, WS_EXOTIC, WS_SIX, WS_TRUCK, WS_LIMO, WS_BUS, WS_TURBINE, WS_WIRE, WS_BLADE, WS_SAIL, WS_N };
+enum WheelStyle { WS_COVER, WS_POLICE, WS_FIVE, WS_MULTI, WS_AERO, WS_MUSCLE, WS_EXOTIC, WS_SIX, WS_TRUCK, WS_LIMO, WS_BUS, WS_TURBINE, WS_WIRE, WS_BLADE, WS_SAIL, WS_DIAL, WS_TIN, WS_N };
 // Centred on the hub, outer face towards +z. lod 0 near, 1 middle, 2 near but spinning too fast to see the spokes.
 static void buildWheel(Mesh &o, float R_, float W, int st, int lod) {
-  static const float ra[WS_N] = {.60f, .60f, .64f, .66f, .60f, .60f, .70f, .62f, .56f, .60f, .60f, .62f, .66f, .77f, .78f};
+  static const float ra[WS_N] = {.60f, .60f, .64f, .66f, .60f, .60f, .70f, .62f, .56f, .60f, .60f, .62f, .66f, .77f, .78f, .70f, .66f};
   const float rr = R_ * ra[st], h = W * .5f;
   Pen k(&o);
   k.hy = 0;
@@ -44096,9 +44954,11 @@ static void buildWheel(Mesh &o, float R_, float W, int st, int lod) {
                 : st == WS_LIMO || st == WS_MUSCLE ? chr
                 : st == WS_BLADE                   ? S(0xa9afb4, M_METAL, .28f, 0, .82f)
                 : st == WS_SAIL                    ? S(0x4a4e53, M_METAL, .36f, 0, .55f)
+                : st == WS_DIAL                    ? S(0xc2a45c, M_METAL, .34f, 0, .72f)
+                : st == WS_TIN                     ? S(0xd9d2bf, M_PLAIN, .45f)
                                                    : alloy;
   if (mid) {
-    bool sp = st == WS_FIVE || st == WS_EXOTIC || st == WS_SIX || st == WS_MUSCLE || st == WS_MULTI || st == WS_BLADE || st == WS_SAIL;
+    bool sp = st == WS_FIVE || st == WS_EXOTIC || st == WS_SIX || st == WS_MUSCLE || st == WS_MULTI || st == WS_BLADE || st == WS_SAIL || st == WS_DIAL;
     m.st = face;
     turn({{rr, h * .86f}, {rr * .88f, h * .62f}, {rr * .30f, h * .62f}, {.0005f, h * .70f}}, 14);
     if (sp) {
@@ -44274,6 +45134,34 @@ static void buildWheel(Mesh &o, float R_, float W, int st, int lod) {
       hub(rr * .17f, h * .80f, S(0x1c1d20, M_METAL, .3f, 0, .5f));
       break;
     }
+    case WS_DIAL: {  // a disc with five round holes, like the dial of a telephone
+      rotor();
+      const Finish disc = S(0xc2a45c, M_METAL, .34f, 0, .72f);
+      m.st = disc;
+      const float r = rr * .61f, q = rr * .205f;
+      k.grid(lin(0, TAU, 60), {0, 1, 2, 3}, [&](float a, float v) {  // from the rim inwards, leaving room for the holes
+        const float d = fabsf(fmodf(a + TAU / 10, TAU / 5) - TAU / 10), hole = r * sinf(std::min(d, PI / 2)) < q ? sqrtf(std::max(0.f, q * q - powf(r * sinf(d), 2))) : 0, mid_ = r * cosf(d);
+        const float x[] = {rr - .008f, hole > 0 ? mid_ + hole : r, hole > 0 ? mid_ - hole : r, rr * .16f}, z[] = {h * .86f, h * .80f, h * .77f, h * .72f};
+        const int i = (int)clampf(v + .01f, 0, 3);
+        return vec3{cosf(a) * x[i], sinf(a) * x[i], z[i]};
+      }, 0, [&](int i, int j) {
+        const float a = TAU * (i + .5f) / 60, d = fabsf(fmodf(a + TAU / 10, TAU / 5) - TAU / 10);
+        return j == 1 && r * sinf(d) < q;
+      });
+      for (int i = 0; i < 5; i++) {
+        const float a = TAU * i / 5;
+        k.turn({cosf(a) * r, sinf(a) * r, h * .78f}, {0, 0, 1}, {{q * 1.10f, .002f}, {q * 1.04f, .010f}, {q * .95f, .004f}, {q * .93f, -.045f}}, 20);
+      }
+      hub(rr * .19f, h * .82f, S(0x2a2c2e, M_METAL, .4f, 0, .5f));
+      break;
+    }
+    case WS_TIN: {  // a pressed steel wheel, painted, with a small bright cap
+      m.st = S(0xd9d2bf, M_PLAIN, .45f);
+      turn({{rr - .008f, h * .84f}, {rr * .90f, h * .40f}, {rr * .74f, h * .30f}, {rr * .60f, h * .74f}, {rr * .34f, h * .80f}, {rr * .30f, h * .70f}}, 32);
+      lugs(3, rr * .44f, h * .78f, .012f);
+      hub(rr * .32f, h * 1.0f, chr);
+      break;
+    }
     case WS_BLADE:  // five pairs of blades
       rotor();
       m.st = face;
@@ -44330,7 +45218,12 @@ struct CarArt {
                                          {WS_AERO, WS_FIVE},
                                          {WS_WIRE},
                                          {WS_POLICE},
-                                         {WS_FIVE, WS_BLADE}};
+                                         {WS_FIVE, WS_BLADE},
+                                         {WS_MUSCLE, WS_FIVE},
+                                         {WS_DIAL},
+                                         {WS_TIN},
+                                         {WS_SAIL, WS_BLADE},
+                                         {WS_BLADE, WS_SIX}};
     w = t[k];
   }
   void init() {
@@ -44596,7 +45489,10 @@ struct CarArt {
   // Where a wheel hangs: its hub in body axes.
   static vec3 hub(int k, int i, float susp) { return wheelHub(k, i, susp, nullptr) + vec3{0, (wheelSize(k, i).x - 1) * VEH[k].wheelR, 0}; }
   // Some cars stand on smaller wheels in front than behind. Only the eye is told; to the physics all four are the same.
-  static vec3 wheelSize(int k, int i) { return !gull(k) ? vec3{1, 1, 1} : i < 2 ? vec3{.945f, .945f, .92f} : vec3{1.055f, 1.055f, 1.10f}; }
+  static vec3 wheelSize(int k, int i) {
+    if (k == VK_COUNTACH) return i < 2 ? vec3{.955f, .955f, .92f} : vec3{1.045f, 1.045f, 1.28f};
+    return !gull(k) ? vec3{1, 1, 1} : i < 2 ? vec3{.945f, .945f, .92f} : vec3{1.055f, 1.055f, 1.10f};
+  }
 };
 static CarArt carArt;
 // Joints of a car's driver in the world, from the snapshot alone.
@@ -44649,6 +45545,14 @@ struct Garage {
     static const unsigned ev[] = {0xf1f2f0, 0xf1f2f0, 0xf1f2f0, 0x9a1219, 0x9a1219, 0x0d0e10, 0x1c3a78, 0x44484c}, db[] = {0xb9bdbb, 0xb9bdbb, 0xb9bdbb, 0x1d3a2a, 0x141a2e, 0x5a1016},
                           civ[] = {0xc3141b, 0x101216, 0xa6abaf, 0x1f3f86, 0x7d8489, 0xe8e9e6}, pri[] = {0xb9c4bd, 0xa9b9c4, 0xc9cbc9, 0xe8e9e6, 0x7a1f24, 0x3c4a5e};
     static const unsigned r1[] = {0x2c5578, 0x2a6e6c, 0x3d4c3e, 0xe6e7e4, 0x595d61, 0x121416, 0xc79a2e, 0x7c2b22};
+    static const unsigned mus[] = {0x1f3b2b, 0x1f3b2b, 0x9a1a1c, 0xe9e6da, 0x1d4f7c, 0x121316, 0x7d7a3a}, cou[] = {0xc4120e, 0xc4120e, 0xf0b400, 0xeeeeea, 0x101114},
+                          duck[] = {0xa9c1cc, 0xe4dcc0, 0x9fb79a, 0xd9b23a, 0xb5452f, 0x8d9294, 0x6a8f9c}, seal[] = {0x7fb0c4, 0x7fb0c4, 0xeef0f0, 0x5b6268, 0x101215, 0x2c4a78},
+                          dol[] = {0xe58f86, 0x4f8fc9, 0xeef0f0, 0xd8cbb0, 0x7fc3b8, 0x6b7076};
+    if (kind == VK_SEAL) return rgb(seal[r.i(6)]);
+    if (kind == VK_DOLPHIN) return rgb(dol[r.i(6)]);
+    if (kind == VK_MUSTANG) return rgb(mus[r.i(7)]);
+    if (kind == VK_COUNTACH) return rgb(cou[r.i(5)]);
+    if (kind == VK_2CV) return rgb(duck[r.i(7)]);
     if (kind == VK_EDV) return rgb(0x33424f);
     if (kind == VK_R1T) return rgb(r1[r.i(8)]);
     if (electric(kind)) return rgb(ev[r.i(8)]);
@@ -49739,7 +50643,7 @@ struct Noises : Foley {
 // gives a V8 its burble and a V-twin its limp.
 struct MotorSpec {
   int cyl;
-  float at[8];
+  float at[12];
   int bank;
   float uneven, idle, red;  // at: when each cylinder fires, 0..1 over two turns. bank: bit set = second exhaust pipe. uneven: how much the cylinders differ
   float pipe, back, shut, open, silOff, silOn;  // pipe: length in milliseconds there and back, and how much returns. shut, open: corner of the pulse in Hz off
@@ -49880,6 +50784,11 @@ static const MotorSpec MOTOR[VK_N] = {
     {6, {0, .1667f, .3333f, .5f, .6667f, .8333f}, 0x2A, .10f, 740, 5700, 6.9f, .58f, 230, 1500, 900, 3600, 138, .9f, 340, .80f, .05f, 2100, .012f, 8.8f, .014f, 2.0f, 1.05f},  // DB5: a straight six with three carburettors
     {0, {}, 0, 0, 0, 1, 1, 0, 100, 100, 100, 100, 100, 0, 100, 0, 0, 100, 0, 1, 0, 1, 0},  // two electric ones
     {0, {}, 0, 0, 0, 1, 1, 0, 100, 100, 100, 100, 100, 0, 100, 0, 0, 100, 0, 1, 0, 1, 0},
+    {8, {0, .125f, .25f, .375f, .5f, .625f, .75f, .875f}, 0x96, .20f, 740, 5800, 9.0f, .60f, 200, 1000, 760, 2700, 90, 1.1f, 225, .55f, .04f, 1800, .010f, 8.3f, .022f, 1.8f, 1.12f},  // Mustang: the small V8 through two pipes
+    {12, {0, .0833f, .1667f, .25f, .3333f, .4167f, .5f, .5833f, .6667f, .75f, .8333f, .9167f}, 0xAAA, .10f, 950, 7800, 4.4f, .58f, 300, 2500, 1300, 6000, 190, .7f, 560, 1.15f, .05f, 3000, .020f, 12.9f, .007f, 2.6f, 1.00f},  // Countach: twelve cylinders and six carburettors
+    {2, {0, .5f}, 0, .08f, 820, 5600, 4.6f, .52f, 240, 950, 800, 2300, 205, .8f, 430, .45f, .26f, 2700, .046f, 9.7f, .018f, 1.5f, .82f},  // 2CV: a flat twin, and gears that sing louder than it
+    {0, {}, 0, 0, 0, 1, 1, 0, 100, 100, 100, 100, 100, 0, 100, 0, 0, 100, 0, 1, 0, 1, 0},
+    {0, {}, 0, 0, 0, 1, 1, 0, 100, 100, 100, 100, 100, 0, 100, 0, 0, 100, 0, 1, 0, 1, 0},
     {4,   {0, .25f, .5f, .75f}, 0, .17f, 1250, 11500, 3.1f, .60f, 420, 3400, 1500, 7800, 250, .4f, 640, 1.0f, .03f, 3600, .030f, 7.9f, .010f, 2.8f,
      .92f},  // sport bike
     {2,  {0, .4375f}, 0,   .20f, 820,  5600, 8.8f,  .66f,  240,   1250, 900,  3100,
@@ -49888,7 +50797,7 @@ static const MotorSpec MOTOR[VK_N] = {
     {0, {}, 0, 0, 0, 1, 1, 0, 100, 100, 100, 100, 100, 0, 100, 0, 0, 100, 0, 1, 0, 1, 0}};
 struct Motor {
   enum { CAP = 1024 };
-  float ph = 0, carry[2] = {}, p1[2] = {}, p2[2] = {}, ret[2] = {}, line[2][CAP] = {}, tilt[8] = {}, env = 0, kn = 0, s1 = 0, s2 = 0, dc = 0, walk = 0, wob = 0;
+  float ph = 0, carry[2] = {}, p1[2] = {}, p2[2] = {}, ret[2] = {}, line[2][CAP] = {}, tilt[12] = {}, env = 0, kn = 0, s1 = 0, s2 = 0, dc = 0, walk = 0, wob = 0;
   int w = 0, k = 0;
   Svf box, air, tap, shell;
   Hiss nz{4711};
@@ -49980,7 +50889,7 @@ static const HornSpec HORN[VK_N] = {{{404, 511, 0, 0}, 2300, 90, .9f},       {{3
                                     {{147, 185, 220, 294}, 1500, 16, 1.25f}, {{233, 294, 0, 0}, 1500, 30, 1.1f},
                                     {{392, 494, 0, 0}, 2300, 90, .9f},       {{392, 494, 0, 0}, 2300, 90, .9f},    {{415, 523, 0, 0}, 2500, 110, .85f},
                                     {{415, 523, 0, 0}, 2500, 110, .85f},     {{370, 466, 0, 0}, 2400, 100, .9f},   {{440, 554, 0, 0}, 2500, 110, .8f},
-                                    {{466, 0, 0, 0}, 2500, 110, .7f},        {{349, 415, 523, 0}, 2000, 70, .9f},  {{330, 415, 0, 0}, 2000, 90, .9f},  {{311, 392, 494, 0}, 2000, 80, .95f},  {{523, 0, 0, 0}, 3000, 130, .6f},
+                                    {{466, 0, 0, 0}, 2500, 110, .7f},        {{349, 415, 523, 0}, 2000, 70, .9f},  {{330, 415, 0, 0}, 2000, 90, .9f},  {{311, 392, 494, 0}, 2000, 80, .95f}, {{311, 392, 0, 0}, 2200, 90, .95f}, {{440, 554, 0, 0}, 2700, 120, .9f}, {{466, 0, 0, 0}, 2700, 120, .6f}, {{415, 523, 0, 0}, 2300, 95, .85f}, {{440, 554, 0, 0}, 2400, 100, .8f},  {{523, 0, 0, 0}, 3000, 130, .6f},
                                     {{415, 0, 0, 0}, 2200, 100, .8f},        {{622, 0, 0, 0}, 3400, 140, .5f},    {{2480, 0, 0, 0}, 9000, 400, 0}};
 
 // What the audio thread is told about one vehicle, every frame.
@@ -50081,7 +50990,7 @@ struct Ride {
     // lifting off at high revs: unburnt fuel goes bang in the pipe. Lorries sigh instead.
     if (t.engine && wasLoad > .72f && load < .5f && rev > .5f) {
       wasLoad = 0;
-      if (kind == VK_MUSCLE || kind == VK_SPORT || kind == VK_SPORTBIKE || kind == VK_CHOPPER) {
+      if (kind == VK_MUSCLE || kind == VK_SPORT || kind == VK_MUSTANG || kind == VK_COUNTACH || kind == VK_SPORTBIKE || kind == VK_CHOPPER) {
         pops = 1 + (int)(3 * fabsf(nz()));
         popT = .07f;
       } else if (heavy)
@@ -53807,7 +54716,7 @@ struct Ears {
       const bool big = c.kind == VK_TRUCK || c.kind == VK_BUS;
       t.d = len(c.p + vec3{0, .8f, 0} - eye);
       const float d = std::max(0.f, t.d - VEH[c.kind].half.x), a = fall(d, big                                           ? 11.f
-                                                                           : c.kind == VK_MUSCLE || c.kind == VK_CHOPPER ? 10.f
+                                                                           : c.kind == VK_MUSCLE || c.kind == VK_MUSTANG || c.kind == VK_COUNTACH || c.kind == VK_CHOPPER ? 10.f
                                                                                                                          : 7.5f) *
                                                                    smooth(170, 110, d);
       if ((i + tick) % 7 == 0) t.wall = t.d < 180 ? hidden(c.p + vec3{0, 1, 0}) : 1;
@@ -53882,12 +54791,12 @@ struct Ears {
       q.horn = t.horn > 0;
       q.beep = c.lights & VL_REVERSE;
       if (mine && !rp) {
-        q.gain = c.kind == VK_SPORTBIKE ? .44f : c.kind == VK_SPORT || c.kind == VK_DB5 ? .50f : c.kind == VK_MUSCLE ? .60f : .85f;
+        q.gain = c.kind == VK_SPORTBIKE ? .44f : c.kind == VK_SPORT || c.kind == VK_COUNTACH || c.kind == VK_DB5 ? .50f : c.kind == VK_MUSCLE || c.kind == VK_MUSTANG ? .60f : .85f;
         q.dull = 0;
         if (tr[i].shift && VEH[c.kind].cls == VC_CAR && cold > 0) snd.push({SX_SHIFT, -1, .10f + .10f * t.load, r.r(-.15f, .15f), r.r(.8f, .95f), 0, 0, true});
       } else {
         float d = std::max(0.f, t.d - VEH[c.kind].half.x), big = c.kind == VK_TRUCK || c.kind == VK_BUS        ? 11.f
-                                                                 : c.kind == VK_MUSCLE || c.kind == VK_CHOPPER ? 10.f
+                                                                 : c.kind == VK_MUSCLE || c.kind == VK_MUSTANG || c.kind == VK_COUNTACH || c.kind == VK_CHOPPER ? 10.f
                                                                                                                : 7.5f;
         q.gain = .85f * fall(d, q.horn ? 16.f : big) * smooth(170, 110, d);
         q.pan = pan(c.p);
@@ -54218,7 +55127,7 @@ struct Ears {
                                                 {ST_CHATTER, ST_CANDELA, ST_GUTTER}, {ST_BLUE, ST_CHATTER, ST_CANDELA},
                                                 {ST_MIRROR, ST_MIRROR, ST_GUTTER},   {ST_MIRROR, ST_GUTTER, ST_MIRROR},   {ST_MIRROR, ST_CHATTER, ST_CRATE},
                                                 {ST_CHATTER, ST_MIRROR, ST_BLUE},    {ST_BLUE, ST_CHATTER, ST_MIRROR},    {ST_CRATE, ST_GUTTER, ST_MIRROR},
-                                                {ST_CHATTER, ST_BLUE, ST_CHATTER},   {ST_BLUE, ST_BLUE, ST_CHATTER},   {ST_CHATTER, ST_CRATE, ST_MIRROR},   {ST_GUTTER, ST_MIRROR, ST_CHATTER},   {ST_MIRROR, ST_GUTTER, ST_CRATE},
+                                                {ST_CHATTER, ST_BLUE, ST_CHATTER},   {ST_BLUE, ST_BLUE, ST_CHATTER},   {ST_CHATTER, ST_CRATE, ST_MIRROR},   {ST_GUTTER, ST_MIRROR, ST_CHATTER},   {ST_GUTTER, ST_CANDELA, ST_GUTTER},  {ST_MIRROR, ST_MIRROR, ST_CRATE},   {ST_CANDELA, ST_BLUE, ST_CANDELA},   {ST_MIRROR, ST_CHATTER, ST_BLUE},   {ST_MIRROR, ST_MIRROR, ST_CHATTER},   {ST_MIRROR, ST_GUTTER, ST_CRATE},
                                                 {ST_GUTTER, ST_GUTTER, ST_BLUE},     {ST_CANDELA, ST_MIRROR, ST_CANDELA}, {}};
           dialGen[in] = c.gen;
           dial[in] = mute ? (int)ST_OFF : rode ? TASTE[c.kind][c.gen % 3] : (int)ST_MIRROR;
@@ -54281,7 +55190,10 @@ static const Feel FEEL[VK_SPORTBIKE] = {{1.02f, 1.06f, .95f, 1.0f, 1.00f, .96f, 
                                         {1.05f, 1.09f, .50f, 1.3f, 1.05f, .94f, 1, 9000, 1},      {1.03f, 1.08f, .65f, 1.15f, .95f, .93f, 1, 9000, 1},
                                         {1.02f, 1.08f, .70f, 1.05f, .90f, .93f, 1, 9000, 1},      {1.05f, 1.08f, .75f, 1.3f, 1.08f, .95f, 6, 6800, 1.15f},
                                         {1.00f, 1.08f, .95f, 1.05f, .95f, .93f, 5, 5000, 1.2f},   {1.03f, 1.02f, .90f, 1.05f, 1.15f, 1.15f, 5, 5700, 1.05f},
-                                        {.96f, 1.12f, .85f, .78f, .60f, .92f, 1, 9000, 1.25f},    {1.02f, 1.09f, .75f, 1.05f, .95f, .95f, 1, 9000, 1}};
+                                        {.96f, 1.12f, .85f, .78f, .60f, .92f, 1, 9000, 1.25f},    {1.02f, 1.09f, .75f, 1.05f, .95f, .95f, 1, 9000, 1},
+                                        {1.05f, 1.01f, .85f, 1.12f, 1.18f, 1.28f, 4, 5800, 1},    {1.07f, 1.11f, .42f, 1.4f, 1.05f, 1.0f, 5, 7800, 1},
+                                        {1.00f, 1.10f, 1.20f, 1.05f, .85f, .92f, 4, 5600, 1.5f},  {1.05f, 1.09f, .55f, 1.25f, 1.05f, .95f, 1, 9000, 1},
+                                        {1.02f, 1.08f, .80f, 1.15f, .92f, .93f, 1, 9000, 1}};
 static_assert(sizeof FEEL / sizeof *FEEL == VK_SPORTBIKE, "one row for each car");
 
 // What a kind of vehicle is like from outside: where its skin is, how far each node may move and what it takes to bend it.
@@ -54312,6 +55224,11 @@ struct Hull {
                                       {.58f, .70f, .96f, 1, .74f, .66f, .56f},
                                       {1, 1, 1, 1, 1, .92f, .52f},
                                       {.62f, .60f, .98f, 1, .92f, .64f, .60f},
+                                      {.64f, .76f, .96f, 1, .74f, .66f, .58f},
+                                      {.76f, .84f, .98f, 1, .76f, .60f, .42f},
+                                      {.55f, .92f, 1, 1, .92f, .62f, .52f},
+                                      {.62f, .72f, 1, 1, .90f, .72f, .60f},
+                                      {.62f, .76f, 1, 1, 1, .92f, .70f},
                                       {.8f, .9f, .75f, .8f, .9f, 1, .8f},
                                       {.6f, .7f, .6f, .7f, .8f, 1, .8f},
                                       {.7f, .9f, .8f, .6f, .8f, 1, .8f},
@@ -54975,7 +55892,7 @@ static void partBox(int kind, int part, vec3 &c, vec3 &h) {
 }
 static bool hasPart(int kind, int part) {
   if (part == VP_DOOR_RL || part == VP_DOOR_RR)
-    return kind != VK_COMPACT && kind != VK_SPORT && kind != VK_MUSCLE && kind != VK_BUS && kind != VK_TRUCK && !vanLike(kind) && !gull(kind) && kind != VK_DB5;
+    return kind != VK_COMPACT && kind != VK_SPORT && kind != VK_MUSCLE && kind != VK_BUS && kind != VK_TRUCK && !vanLike(kind) && !gull(kind) && kind != VK_DB5 && kind != VK_MUSTANG && kind != VK_COUNTACH;
   if (kind == VK_BUS) return part != VP_HOOD && part != VP_TRUNK && part != VP_DOOR_FL && part != VP_DOOR_FR;
   if (part == VP_TRUNK || part == VP_HOOD) return kind != VK_TRUCK && !(vanLike(kind) && part == VP_TRUNK);
   return true;
@@ -55627,7 +56544,7 @@ static void driveCar(Shell &b, float dt) {
     c.flipT = std::max(0.f, c.flipT - dt * 2);
   float cdA = s.power * 1000 * .84f / (s.vmax * s.vmax * s.vmax * m);
   c.v -= c.v * (std::min(len(c.v) * cdA, .5f) * dt);
-  if (down) c.v -= b.Y * (a * a * (c.kind == VK_SPORT ? .0016f : .0007f) * CAR_G * .5f * dt);
+  if (down) c.v -= b.Y * (a * a * (c.kind == VK_SPORT || c.kind == VK_COUNTACH ? .0016f : .0007f) * CAR_G * .5f * dt);
   c.w *= 1 - .25f * dt;
   float wy = waterY(b.G.x, b.G.z);
   if (b.G.y < wy + .3f) {  // in the water: it floats for a moment, then goes down by the nose
@@ -55739,7 +56656,7 @@ static void aftermath(Vehicle &c) {
   const vec3 at = c.at({c.s().half.x * .8f, c.s().cy, 0});
   float in = 0;
   for (int q = 0; q < LZ; q++) in = std::max(in, -c.d[((LX - 1) * LY + 1) * LZ + q].x);
-  if (in > .22f && c.boil == 0 && c.kind != VK_BUS && c.kind != VK_SPORT && !gull(c.kind) && !electric(c.kind)) c.boil = r.r(16, 30), noiseAt(SX_SPRAY, at, .5f, .7f);
+  if (in > .22f && c.boil == 0 && c.kind != VK_BUS && c.kind != VK_SPORT && c.kind != VK_COUNTACH && c.kind != VK_2CV && !gull(c.kind) && !electric(c.kind)) c.boil = r.r(16, 30), noiseAt(SX_SPRAY, at, .5f, .7f);
   if (in > .28f && bang > 11 && c.stuck == 0 && r.chance(c.driver == DR_PLAYER ? .22f : .4f)) c.stuck = r.r(4, 12);
 }
 // After the contacts of a tick: health, parts, sound, sparks and the news.
@@ -58333,6 +59250,8 @@ struct Hang {
       r = vanLike(k) ? qaxis({0, 1, 0}, -a[i]) : k == VK_R1T ? qaxis({0, 0, 1}, a[i]) : qaxis({0, 0, 1}, -a[i]);
     else if (i <= VP_DOOR_RR && gull(k))
       r = qaxis({1, 0, 0}, (i & 1 ? -.6f : .6f) * fabsf(a[i]));
+    else if (i <= VP_DOOR_RR && scissor(k))
+      r = qaxis({0, 0, 1}, -.5f * fabsf(a[i]));
     else if (i <= VP_DOOR_RR)
       r = qaxis({0, 1, 0}, i & 1 ? a[i] : -a[i]);
     else
@@ -58405,7 +59324,7 @@ inline void Garage::draw(const Snap &s, const View &vw) {
     const bool ahead = dot(o.p - vw.eye, look) > -sp.half.x - 1;
     // colour: sun-faded, dusty or freshly washed, and black once it has burned
     float dirt = (id & 255) / 255.f;
-    dirt *= dirt * (k == VK_LIMO || k == VK_SPORT || k == VK_POLICE || k == VK_DB5 ? .06f : .20f);
+    dirt *= dirt * (k == VK_LIMO || k == VK_SPORT || k == VK_POLICE || k == VK_DB5 || k == VK_COUNTACH || k == VK_MUSTANG || k == VK_2CV ? .06f : .20f);
     float char_ = sat(o.burn * 1.4f);
     vec3 c = lerp(lerp(o.col, vec3{.36f, .33f, .28f}, dirt), vec3{.030f, .026f, .024f}, char_ * .94f);
     vec4 tint{c.x, c.y, c.z, 1};
@@ -58501,7 +59420,7 @@ inline void Garage::draw(const Snap &s, const View &vw) {
     auto place = [&](int i) {
       if (i == swung) {
         vec3 h = A.pivot[k][i];
-        return X * mTrans(h) * mQuat(gull(k) ? qaxis({1, 0, 0}, 1.32f * o.door) : qaxis({0, 1, 0}, -1.12f * o.door)) * mTrans(-h);
+        return X * mTrans(h) * mQuat(gull(k) ? qaxis({1, 0, 0}, 1.32f * o.door) : scissor(k) ? qaxis({0, 0, 1}, -1.18f * fabsf(o.door)) : qaxis({0, 1, 0}, -1.12f * o.door)) * mTrans(-h);
       }
       return o.loose >> i & 1 ? X * hg.pose(o, i) : X;
     };
@@ -66992,6 +67911,10 @@ struct Player {
       const float u = open * 1.32f, out = s.half.z - .16f, down = s.cy + s.half.y - .62f;
       return c.at({s.door.x + .05f, s.cy + s.half.y + out * sinf(u) - down * cosf(u), side * (.16f + out * cosf(u) + down * sinf(u))});
     }
+    if (scissor(c.kind)) {  // he lifts its rear edge until it stands
+      const float u = open * 1.18f, r = 1.10f;
+      return c.at({.72f - r * cosf(u), std::min(1.62f, .62f + r * sinf(u)), side * (s.half.z - .06f)});
+    }
     vec3 hinge{s.door.x + .52f, s.cy + .10f, side * s.half.z}, h{-.92f, 0, .02f * side};
     return c.at(hinge + vec3{h.x * cosf(a) - h.z * sinf(a) * side, 0, h.z * cosf(a) - h.x * sinf(a)});
   }
@@ -74601,7 +75524,7 @@ struct Moments {
   static std::string money(long v) { return "$" + commas(v); }
   static std::string a_(int kind) {
     static const char *n[VK_N] = {"A CAB", "A SEDAN", "A COMPACT", "A SPORTS CAR", "A MUSCLE CAR", "AN SUV",    "A LIMO",   "A POLICE CAR",
-                                  "A VAN", "A TRUCK", "A BUS", "A DELOREAN", "A TIME MACHINE", "A TESLA", "A TESLA", "A TESLA", "A CIVIC", "A PRIUS", "A DB5", "A PARCEL VAN", "A RIVIAN", "A MOTORCYCLE", "A CHOPPER",    "A SCOOTER", "A BICYCLE"};
+                                  "A VAN", "A TRUCK", "A BUS", "A DELOREAN", "A TIME MACHINE", "A TESLA", "A TESLA", "A TESLA", "A CIVIC", "A PRIUS", "A DB5", "A PARCEL VAN", "A RIVIAN", "A MUSTANG", "A COUNTACH", "A 2CV", "A BYD SEAL", "A BYD DOLPHIN", "A MOTORCYCLE", "A CHOPPER",    "A SCOOTER", "A BICYCLE"};
     return n[kind];
   }
   void close() {
@@ -75372,7 +76295,12 @@ inline void Traffic::init() {
                  {VK_DELOREAN, k.want == 3 ? .014f : .006f},
                  {VK_DB5, posh ? .010f : .002f},
                  {VK_EDV, k.want == 3 ? 0 : .042f},
-                 {VK_R1T, posh ? .020f : .009f}};
+                 {VK_R1T, posh ? .020f : .009f},
+                 {VK_MUSTANG, west ? .020f : .012f},
+                 {VK_COUNTACH, posh ? .006f : show ? .004f : .001f},
+                 {VK_2CV, .010f},
+                 {VK_SEAL, posh ? .022f : .010f},
+                 {VK_DOLPHIN, .020f}};
         float sum = 0, at = 0;
         for (auto &e : t) sum += e.w;
         o.kind = VK_SEDAN;
@@ -75453,13 +76381,14 @@ inline int Traffic::kindFor(int id) {
   const int ds = districtAt(l.p[l.p.size() / 2] + vec3{0, 5, 0});
   const float h = gEnv.hour;
   const bool night = h > 22 || h < 5.5f, work = h > 7 && h < 18, fast = l.spd > 16;
-  //                          cab  sedan comp sport musc suv  limo police van truck bus delorean timecar model3 y x civic prius db5 edv r1t sbike chop scoot bmx
-  static const float city[] = {45, 17, 5, .7f, 1.8f, 7, 1.6f, 1.7f, 4.6f, 3.4f, 0, .30f, 0, 1.5f, 1.3f, .7f, 2.6f, 2.8f, .22f, 2.4f, .6f, 1.4f, 1.0f, 1.4f, 2.6f},
-                     hell[] = {33, 22, 9, .5f, 4, 9, .8f, 1.7f, 6.4f, 5, 0, .40f, 0, 1.0f, .9f, .35f, 4.2f, 2.4f, .10f, 3.0f, .4f, 1.4f, 2.0f, 1.0f, 1.6f},
-                     nj[] = {3, 36, 17, 1.2f, 6, 18, .8f, 1.6f, 6.4f, 6, 0, .50f, 0, 2.0f, 2.4f, 1.2f, 4.4f, 3.6f, .22f, 3.0f, 1.6f, 1.4f, 2.2f, .6f, 0};
+  //                          cab  sedan comp sport musc suv  limo police van truck bus delorean timecar model3 y x civic prius db5 edv r1t mustang countach 2cv seal dolphin sbike chop scoot bmx
+  static const float city[] = {45, 17, 5, .7f, 1.8f, 7, 1.6f, 1.7f, 4.6f, 3.4f, 0, .30f, 0, 1.5f, 1.3f, .7f, 2.6f, 2.8f, .22f, 2.4f, .6f, .55f, .16f, .35f, .8f, .9f, 1.4f, 1.0f, 1.4f, 2.6f},
+                     hell[] = {33, 22, 9, .5f, 4, 9, .8f, 1.7f, 6.4f, 5, 0, .40f, 0, 1.0f, .9f, .35f, 4.2f, 2.4f, .10f, 3.0f, .4f, .90f, .06f, .45f, .4f, .8f, 1.4f, 2.0f, 1.0f, 1.6f},
+                     nj[] = {3, 36, 17, 1.2f, 6, 18, .8f, 1.6f, 6.4f, 6, 0, .50f, 0, 2.0f, 2.4f, 1.2f, 4.4f, 3.6f, .22f, 3.0f, 1.6f, 1.1f, .14f, .8f, 1.2f, 1.5f, 1.4f, 2.2f, .6f, 0};
   const float *t = q.kind == RK_JERSEY ? nj : ds == DS_HELLS || ds == DS_PIERS || ds == DS_BRIDGE || ds == DS_TURTLE ? hell : city;
   float w[VK_N], sum = 0;
   for (int k = 0; k < VK_N; k++) w[k] = t[k];
+  if (q.kind == RK_JERSEY && q.hw < UnionHill::HW + .1f) w[VK_2CV] = 9;  // at home on the hill
   if (l.right < 0 && (q.kind == RK_AVENUE || q.hw > 8) && !fast && ds != DS_JERSEY) w[VK_BUS] = night ? 3 : 11;
   if (night) {
     w[VK_CAB] *= 1.4f;
@@ -76025,7 +76954,7 @@ inline void Traffic::parked(vec3 c) {
 // ---- how they drive ----------------------------------------------------------
 // think() looks at the road ahead and asks for an acceleration, move() carries it out, ponder() takes the slower decisions: lanes, stops, horns.
 
-static const float HANDS[VK_N] = {1, 1, 1.12f, 1, 1, 1, .8f, 1, .95f, .82f, .72f, 1, 1, 1.05f, 1, .95f, 1.1f, 1, .95f, .9f, 1, 1.25f, 1.15f, 1.15f, 1.15f};  // how briskly each kind takes a bend
+static const float HANDS[VK_N] = {1, 1, 1.12f, 1, 1, 1, .8f, 1, .95f, .82f, .72f, 1, 1, 1.05f, 1, .95f, 1.1f, 1, .95f, .9f, 1, .98f, 1, .92f, 1, 1, 1.25f, 1.15f, 1.15f, 1.15f};  // how briskly each kind takes a bend
 
 inline int Traffic::pick(const Agent &a, int id) {  // the way across the next junction
   const auto &nx = gMap.lane[id].next;
@@ -76644,7 +77573,7 @@ inline void Traffic::blow(Agent &a, float loud) {
   a.honk = r.r(.35f, .75f);
   if (clock_ < gTime - .001f || (gTime - hornAt < .16f && gTime >= hornAt)) return;
   hornAt = gTime;
-  static const float P[VK_N] = {1, .94f, 1.22f, 1.05f, .86f, .9f, .92f, 1, .97f, .72f, .66f, 1.0f, 1.0f, 1.08f, 1.05f, .98f, 1.15f, 1.18f, .9f, .98f, .88f, 1.3f, 1.05f, 1.55f, 1};
+  static const float P[VK_N] = {1, .94f, 1.22f, 1.05f, .86f, .9f, .92f, 1, .97f, .72f, .66f, 1.0f, 1.0f, 1.08f, 1.05f, .98f, 1.15f, 1.18f, .9f, .98f, .88f, .88f, 1.06f, 1.26f, 1.0f, 1.12f, 1.3f, 1.05f, 1.55f, 1};
   noiseAt(a.kind == VK_BMX ? SX_BELL : SX_HORN, a.p + vec3{0, 1, 0}, loud, P[a.kind] * lerp(.96f, 1.04f, (a.gen & 31) / 31.f));
   if (a.kind != VK_BMX) gEvents.push(EV_HORN, a.p, 1, a.car, a.drv);
 }
@@ -78852,6 +79781,7 @@ static const struct {
     {VK_TESLA3, 42000, 0xeff0ee, "It has no engine. I looked everywhere. I charged you extra for the wire. It's outside your place."},
     {VK_DELOREAN, 55000, 0xb4b7b9, "Stainless steel. The doors go up. Do not park it under anything. It's outside your place."},
     {VK_DB5, 98000, 0xb9bdbb, "It's British. The man who had it before never paid a parking ticket either. It's outside your place."},
+    {VK_COUNTACH, 115000, 0xf0b400, "You can't see out of the back. The man said what's behind you doesn't matter. It's outside your place."},
 };
 static const int STOCK_N = sizeof STOCK / sizeof *STOCK;
 static const vec3 FLEET[] = {{-1676, 41, 128}, {-1692, 41, 128}, {-1708, 41, 128}, {-1676, 41, 157}, {-1692, 41, 157}, {-1716, 41, 143}};

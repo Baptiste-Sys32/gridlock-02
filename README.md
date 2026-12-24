@@ -88,6 +88,6 @@ West of Bergenline Avenue in New Jersey stands a hill with narrow, winding stree
 
 ## Cars
 
-Besides the game's own makes, a few real ones drive around, without badges: the DeLorean, Tesla Model 3, Model Y and Model X, Honda Civic, Toyota Prius, Aston Martin DB5, Rivian R1T and Rivian's electric delivery van, here for a parcel firm that does not exist. Very rarely a DeLorean turns up with extra hardware on the back. Take it to 88 mph.
+Besides the game's own makes, a few real ones drive around, without badges: the DeLorean, Tesla Model 3, Model Y and Model X, Honda Civic, Toyota Prius, Aston Martin DB5, 1967 Ford Mustang Fastback, Lamborghini Countach, Citroën 2CV, BYD Seal and Dolphin, Rivian R1T and Rivian's electric delivery van, here for a parcel firm that does not exist. The Countach's doors swing up, and the 2CV is most at home in the narrow streets of Union Hill. Very rarely a DeLorean turns up with extra hardware on the back. Take it to 88 mph.
 
 Progress is saved in `~/Library/Application Support/GRIDLOCK 02/save.txt` on macOS, or `$XDG_DATA_HOME/GRIDLOCK 02/save.txt` on Linux when `XDG_DATA_HOME` is an absolute path (otherwise `~/.local/share/GRIDLOCK 02/save.txt`).
