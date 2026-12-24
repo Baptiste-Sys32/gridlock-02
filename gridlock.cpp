@@ -69,6 +69,7 @@
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
+#include <X11/XKBlib.h>
 #include <X11/keysym.h>
 #undef Font
 #undef Window
@@ -74579,54 +74580,20 @@ static int mapKey(int code) {
     if (q.first == code) return q.second;
   return -1;
 }
-static int keysymToCode(KeySym ks) {
-  if (ks >= 'A' && ks <= 'Z') ks = ks - 'A' + 'a';
-  switch (ks) {
-    case XK_w: return LX_W;
-    case XK_s: return LX_S;
-    case XK_a: return LX_A;
-    case XK_d: return LX_D;
-    case XK_Up: return LX_UP;
-    case XK_Down: return LX_DOWN;
-    case XK_Left: return LX_LEFT;
-    case XK_Right: return LX_RIGHT;
-    case XK_space: return LX_SPACE;
-    case XK_j: return LX_J;
-    case XK_k: return LX_K;
-    case XK_l: return LX_L;
-    case XK_u: return LX_U;
-    case XK_i: return LX_I;
-    case XK_o: return LX_O;
-    case XK_n: return LX_N;
-    case XK_m: return LX_M;
-    case XK_z: return LX_Z;
-    case XK_c: return LX_C;
-    case XK_r: return LX_R;
-    case XK_b: return LX_B;
-    case XK_p: return LX_P;
-    case XK_Escape: return LX_ESC;
-    case XK_Tab: return LX_TAB;
-    case XK_f: return LX_F;
-    case XK_g: return LX_G;
-    case XK_h: return LX_H;
-    case XK_e: return LX_E;
-    case XK_q: return LX_Q;
-    case XK_x: return LX_X;
-    case XK_v: return LX_V;
-    case XK_t: return LX_T;
-    case XK_1: return LX_1;
-    case XK_2: return LX_2;
-    case XK_3: return LX_3;
-    case XK_4: return LX_4;
-    case XK_5: return LX_5;
-    case XK_Return:
-    case XK_KP_Enter: return LX_RETURN;
-    case XK_Shift_L: return SRC_SHIFT;
-    case XK_Shift_R: return SRC_RSHIFT;
-    case XK_Control_L: return SRC_CTRL;
-    case XK_Control_R: return SRC_RCTRL;
-    default: return -1;
-  }
+// Keys are taken by their place, as on macOS, so W A S D lie under the same fingers on every keyboard (Z Q S D on AZERTY).
+// These are X keycodes for a PC keyboard, which follow the position of the key and not the letter printed on it.
+static const uint8_t LETTER_KEY[26] = {38, 56, 54, 40, 26, 41, 42, 43, 31, 44, 45, 46, 58, 57, 32, 33, 24, 27, 39, 28, 30, 55, 25, 53, 29, 52};
+static int keycodeToCode(unsigned kc) {
+  static const std::pair<uint8_t, int> k[] = {
+      {25, LX_W},     {39, LX_S},      {38, LX_A},      {40, LX_D},      {111, LX_UP},    {116, LX_DOWN},  {113, LX_LEFT}, {114, LX_RIGHT},
+      {65, LX_SPACE}, {44, LX_J},      {45, LX_K},      {46, LX_L},      {30, LX_U},      {31, LX_I},      {32, LX_O},     {57, LX_N},
+      {58, LX_M},     {52, LX_Z},      {54, LX_C},      {27, LX_R},      {56, LX_B},      {33, LX_P},      {9, LX_ESC},    {23, LX_TAB},
+      {41, LX_F},     {42, LX_G},      {43, LX_H},      {26, LX_E},      {24, LX_Q},      {53, LX_X},      {55, LX_V},     {28, LX_T},
+      {10, LX_1},     {11, LX_2},      {12, LX_3},      {13, LX_4},      {14, LX_5},      {36, LX_RETURN}, {104, LX_RETURN},
+      {50, SRC_SHIFT}, {62, SRC_RSHIFT}, {37, SRC_CTRL}, {105, SRC_RCTRL}};
+  for (auto &q : k)
+    if (q.first == kc) return q.second;
+  return -1;
 }
 #else
 static int mapKey(int code) {
@@ -75205,6 +75172,104 @@ typedef GLXContext (*glXCreateContextAttribsARBProc)(Display *, GLXFBConfig, GLX
 typedef void (*glXSwapIntervalEXTProc)(Display *, GLXDrawable, int);
 typedef int (*glXSwapIntervalMESAProc)(unsigned int);
 
+// Where each screen lies on the desktop and how many pictures a second it shows, asked from RandR. The library is loaded at run time like Cairo, so building
+// needs nothing more, and without it every screen counts as one of 60.
+struct Screens {
+  // As in Xrandr.h, whose layout is fixed.
+  struct Mode {
+    XID id;
+    unsigned w, h;
+    unsigned long clock;
+    unsigned hStart, hEnd, hTotal, hSkew, vStart, vEnd, vTotal;
+    char *name;
+    unsigned nameLen;
+    unsigned long flags;
+  };
+  struct Res {
+    Time t, tConfig;
+    int nCrtc;
+    XID *crtc;
+    int nOut;
+    XID *out;
+    int nMode;
+    Mode *mode;
+  };
+  struct Crtc {
+    Time t;
+    int x, y;
+    unsigned w, h;
+    XID mode;
+    unsigned short turn;
+    int nOut;
+    XID *out;
+    unsigned short turns;
+    int nMay;
+    XID *may;
+  };
+  struct One {
+    int x, y, w, h;
+    double hz;
+  };
+  std::vector<One> all;
+  int event = -1;  // the type of the event that says that the screens have changed
+  Display *dpy = nullptr;
+  X11Window root = 0;
+  Res *(*getRes)(Display *, X11Window) = nullptr;
+  void (*freeRes)(Res *) = nullptr;
+  Crtc *(*getCrtc)(Display *, Res *, XID) = nullptr;
+  void (*freeCrtc)(Crtc *) = nullptr;
+
+  void open(Display *d, X11Window win, X11Window r) {
+    void *lib = dlopen("libXrandr.so.2", RTLD_LAZY);  // stays loaded: closing the display calls into it
+    if (!lib) return;
+    auto has = (Bool(*)(Display *, int *, int *))dlsym(lib, "XRRQueryExtension");
+    auto version = (Status(*)(Display *, int *, int *))dlsym(lib, "XRRQueryVersion");
+    auto select = (void (*)(Display *, X11Window, int))dlsym(lib, "XRRSelectInput");
+    getRes = (decltype(getRes))dlsym(lib, "XRRGetScreenResourcesCurrent");
+    freeRes = (decltype(freeRes))dlsym(lib, "XRRFreeScreenResources");
+    getCrtc = (decltype(getCrtc))dlsym(lib, "XRRGetCrtcInfo");
+    freeCrtc = (decltype(freeCrtc))dlsym(lib, "XRRFreeCrtcInfo");
+    int base = 0, err = 0, major = 0, minor = 0;
+    if (!has || !version || !select || !getRes || !freeRes || !getCrtc || !freeCrtc) return;
+    if (!has(d, &base, &err) || !version(d, &major, &minor) || major * 100 + minor < 103) return;
+    dpy = d;
+    root = r;
+    select(d, win, 1);  // RRScreenChangeNotifyMask
+    event = base;       // + RRScreenChangeNotify, which is 0
+    read();
+  }
+  void read() {
+    all.clear();
+    Res *r = dpy ? getRes(dpy, root) : nullptr;
+    if (!r) return;
+    for (int i = 0; i < r->nCrtc; i++) {
+      Crtc *c = getCrtc(dpy, r, r->crtc[i]);
+      if (!c) continue;
+      for (int k = 0; k < r->nMode && c->mode; k++) {
+        const Mode &m = r->mode[k];
+        if (m.id != c->mode || !m.hTotal || !m.vTotal) continue;
+        const double lines = m.vTotal * (m.flags & 0x20 ? 2. : 1.) * (m.flags & 0x10 ? .5 : 1.);  // RR_DoubleScan, RR_Interlace
+        all.push_back({c->x, c->y, (int)c->w, (int)c->h, m.clock / (m.hTotal * lines)});
+        break;
+      }
+      freeCrtc(c);
+    }
+    freeRes(r);
+  }
+  // The beat of the screen that shows most of a window, 0 if that is not known.
+  double hz(int x, int y, int w, int h) const {
+    double best = 0, most = 0;
+    for (auto &q : all) {
+      const double a = std::max(0., (double)std::min(x + w, q.x + q.w) - std::max(x, q.x)) * std::max(0., (double)std::min(y + h, q.y + q.h) - std::max(y, q.y));
+      if (a > most) {
+        most = a;
+        best = q.hz;
+      }
+    }
+    return best;
+  }
+};
+
 struct Window {
   Display *dpy = nullptr;
   X11Window win = 0;
@@ -75212,6 +75277,7 @@ struct Window {
   Colormap cmap = 0;
   X11Cursor blankCursor = 0;
   Atom wmDelete = 0, wmState = 0, wmFull = 0;
+  Screens screens;
   Held held;
   Pacer pace;
   bool quit = false, ready = false, fresh = true, grabbed = false, busy = false, menus = true;
@@ -75376,6 +75442,7 @@ struct Window {
       exit(1);
     }
 
+    screens.open(dpy, win, root);
     XMapWindow(dpy, win);
     XFlush(dpy);
     glXMakeCurrent(dpy, win, ctx);
@@ -75385,26 +75452,44 @@ struct Window {
     } else if (auto siMesa = (glXSwapIntervalMESAProc)glXGetProcAddressARB((const GLubyte *)"glXSwapIntervalMESA")) {
       siMesa(1);
     }
-    for (int i = 0; i < 26; i++) ink.label[i] = (char)('A' + i);
+    labels();
+  }
+  // What is printed on the letter keys, for the keycaps on the screen: the layout in use is asked again whenever the window gets the keyboard.
+  void labels() {
+    XkbStateRec st{};
+    const int group = XkbGetState(dpy, XkbUseCoreKbd, &st) == Success ? st.group : 0;
+    for (int i = 0; i < 26; i++) {
+      const KeySym ks = XkbKeycodeToKeysym(dpy, LETTER_KEY[i], group, 0);
+      ink.label[i] = ks > 32 && ks < 127 ? (char)toupper((int)ks) : (char)('A' + i);
+    }
   }
   void pump() {
     while (XPending(dpy) > 0) {
       XEvent ev;
       XNextEvent(dpy, &ev);
+      if (ev.type == MappingNotify) {
+        XRefreshKeyboardMapping(&ev.xmapping);
+        labels();
+        continue;
+      }
+      if (ev.type == screens.event) {
+        screens.read();
+        fresh = true;
+        continue;
+      }
       if (ev.type == ClientMessage && (Atom)ev.xclient.data.l[0] == wmDelete) {
         quit = true;
         continue;
       }
       if (ev.type == ConfigureNotify) {
-        if (ev.xconfigure.width != pw || ev.xconfigure.height != ph) {
-          pw = std::max(1, ev.xconfigure.width);
-          ph = std::max(1, ev.xconfigure.height);
-          fresh = true;
-        }
+        pw = std::max(1, ev.xconfigure.width);
+        ph = std::max(1, ev.xconfigure.height);
+        fresh = true;  // it may also have moved to another screen
         continue;
       }
       if (ev.type == FocusIn) {
         isFocused = true;
+        labels();
         continue;
       }
       if (ev.type == FocusOut) {
@@ -75428,7 +75513,7 @@ struct Window {
           f11Held = down;
           continue;
         }
-        int c = keysymToCode(ks);
+        int c = keycodeToCode(ev.xkey.keycode);
         if (c >= 0) held.set(c, down, in);
         continue;
       }
@@ -75493,11 +75578,15 @@ struct Window {
       }
     }
   }
+  // Follows the size of the window and the beat of the screen it is on.
   void place() {
     if (!fresh) return;
     fresh = false;
     scale = std::min(1.f, 1700.f / pw);
-    pace.screen(60.0);
+    int x = 0, y = 0;
+    X11Window child;
+    XTranslateCoordinates(dpy, win, DefaultRootWindow(dpy), 0, 0, &x, &y, &child);
+    pace.screen(screens.hz(x, y, pw, ph));
     R.budget = (float)std::min(13.5, 1000 / pace.hz * (pace.hz > 90 ? 1.62 : .82));
   }
   void show() {

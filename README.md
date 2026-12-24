@@ -26,7 +26,7 @@ The game uses macOS frameworks and needs no extra assets or libraries.
 
 ## Run it on Linux
 
-You’ll need Clang along with the X11, OpenGL and ALSA development headers (`clang`, `libx11-dev`, `libgl-dev`, `libasound2-dev` on Debian/Ubuntu) and `libcairo2` installed at runtime (loaded via `dlopen`).
+You’ll need Clang along with the X11, OpenGL and ALSA development headers (`clang`, `libx11-dev`, `libgl-dev`, `libasound2-dev` on Debian/Ubuntu) and `libcairo2` installed at runtime (loaded via `dlopen`). With `libxrandr2` present, the game follows your monitor's refresh rate; without it, it assumes 60 Hz.
 
 ```sh
 clang++ -std=c++17 -O2 gridlock.cpp -o gridlock \
