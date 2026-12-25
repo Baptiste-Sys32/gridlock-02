@@ -269,6 +269,7 @@ struct Paris {
     heights(r);
     suburbs();
     bends();
+    corners();
     ponds();
     for (int n = r.num(1); n > 0; n--) {
       Place p;
@@ -318,6 +319,94 @@ struct Paris {
           for (int n = 0; n < 4; n++) y += p[n] * s[m] * h[std::max(0, std::min(nz - 1, b + m - 1)) * nx + std::max(0, std::min(nx - 1, a + n - 1))];
         g[(size_t)j * GX + i] = std::max(4.2f, y * .1f - SEA);
       }
+  }
+  // Where two streets meet at a narrow angle the building line runs out into a blade. Paris cuts such corners off: here with a front
+  // a few metres wide, always inside the old line. What the street leaves on the tip stays open pavement; strips too thin for any house go.
+  static constexpr float TIP = 5;  // how wide the new front is
+  struct Blunt {
+    int cut = 0, left = 0, gone = 0;  // corners cut, corners that had no room for it, strips left out
+  } blunt;
+  static float mean(const std::vector<vec2> &p) {  // width of a strip of this shape
+    float r = 0;
+    for (size_t i = 0; i < p.size(); i++) r += len(p[(i + 1) % p.size()] - p[i]);
+    return fabsf(size(p)) * 2 / std::max(.1f, r);
+  }
+  // Finds the sharpest corner of the outline that is still to do and cuts it; false when there is none.
+  bool trim(std::vector<vec2> &p, std::vector<vec2> &skip, std::vector<vec2> &fresh) {
+    static constexpr float ARM = 6, SHARP = 6.6f;  // sharp: two points 6 m from the corner lie closer together than this, below 67 degrees
+    const int n = (int)p.size();
+    std::vector<float> at(n + 1, 0), turn(n);
+    for (int i = 0; i < n; i++) at[i + 1] = at[i] + len(p[(i + 1) % n] - p[i]);
+    const float all = at[n];
+    if (n < 3 || all < 4 * ARM) return false;
+    for (int i = 0; i < n; i++) {
+      const vec2 a = p[i] - p[(i + n - 1) % n], b = p[(i + 1) % n] - p[i];
+      turn[i] = atan2f(a.x * b.y - a.y * b.x, dot(a, b));
+    }
+    auto spot = [&](float s) {
+      s = fmodf(s + 2 * all, all);
+      const int i = std::max(0, std::min(n - 1, (int)(std::upper_bound(at.begin(), at.end(), s) - at.begin()) - 1));
+      return p[i] + (p[(i + 1) % n] - p[i]) * ((s - at[i]) / std::max(1e-4f, at[i + 1] - at[i]));
+    };
+    const bool solid = size(p) > 0;
+    float best = SHARP, c = -1;
+    auto test = [&](float s) {
+      const vec2 v = spot(s), a = spot(s - ARM), b = spot(s + ARM);
+      for (vec2 q : skip)
+        if (len(q - v) < 4) return;
+      for (vec2 q : fresh)  // a front that was made here is not a corner to cut
+        if (len(q - v) < 2.7f) return;
+      if (const float w = len(a - b); w < best && inside(p, v + (a + b - v * 2) * .02f) == solid) best = w, c = s;
+    };
+    for (int i = 0; i < n; i++) {
+      if (turn[i] > .25f) test(at[i]);
+      if (at[i + 1] - at[i] < 3.2f && turn[i] > .2f && turn[(i + 1) % n] > .2f) test((at[i] + at[i + 1]) * .5f);
+    }
+    if (c < 0) return false;
+    for (float w : {TIP, 3.6f, 2.6f})
+      for (float e = .25f; e < std::min(60.f, all * .4f); e += .25f) {
+        const vec2 a = spot(c - e), b = spot(c + e);
+        if (len(a - b) < w) continue;
+        auto in = [&](int i) {  // does this point go?
+          const float d = fabsf(fmodf(at[i] - c + 2.5f * all, all) - .5f * all);
+          return d < e + .3f;
+        };
+        bool ok = inside(p, (a + b) * .5f) == solid;
+        auto side = [](vec2 a, vec2 b, vec2 c) { return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x); };
+        for (int i = 0; i < n && ok; i++) {
+          const vec2 u = p[i], v = p[(i + 1) % n];
+          if (in(i) || in((i + 1) % n)) continue;
+          ok = (side(a, b, u) > 0) == (side(a, b, v) > 0) || (side(u, v, a) > 0) == (side(u, v, b) > 0);
+        }
+        if (!ok) break;
+        std::vector<vec2> o;
+        int i = 0;
+        while (i < n && !in(i)) i++;
+        while (i < 2 * n && in(i % n)) i++;  // the first that stays, after the corner
+        o.push_back(b);
+        for (int k = 0; k < n; k++)
+          if (const int j = (i + k) % n; !in(j)) o.push_back(p[j]);
+        o.push_back(a);
+        if (o.size() < 3) break;
+        p.swap(o);
+        fresh.push_back(a), fresh.push_back(b);
+        blunt.cut++;
+        return true;
+      }
+    skip.push_back(spot(c));
+    blunt.left++;
+    return true;
+  }
+  void corners() {
+    for (Area &f : front) {
+      std::vector<vec2> skip, fresh;
+      for (int g = 0; g < 40 && trim(f.p, skip, fresh);) g++;
+      f.lo = {1e9f, 1e9f}, f.hi = {-1e9f, -1e9f};
+      for (vec2 v : f.p) f.lo = {std::min(f.lo.x, v.x), std::min(f.lo.y, v.y)}, f.hi = {std::max(f.hi.x, v.x), std::max(f.hi.y, v.y)};
+    }
+    const size_t n = front.size();
+    front.erase(std::remove_if(front.begin(), front.end(), [](const Area &f) { return size(f.p) > 0 && mean(f.p) < 2.4f; }), front.end());
+    blunt.gone = (int)(n - front.size());
   }
   // The streets end with the city, the plan of the parks and squares does not: those out there, in the middle of nowhere, are left out.
   void suburbs() {
@@ -541,6 +630,23 @@ struct Paris {
       spanOf[i] = (int)span.size();
       span.push_back(b);
     }
+  }
+  bool deck(vec2 p, float &y) const {  // is p on the roadway of a bridge? Its ends reach a little way over what the plan calls road
+    for (const Span &b : span) {
+      const Street &q = street[b.street];
+      const float r = q.hw + .5f;
+      for (size_t k = 1; k < q.p.size(); k++) {
+        const vec2 a = q.p[k - 1], e = q.p[k] - a, w = p - a;
+        if (p.x < std::min(a.x, q.p[k].x) - r || p.x > std::max(a.x, q.p[k].x) + r || p.y < std::min(a.y, q.p[k].y) - r || p.y > std::max(a.y, q.p[k].y) + r) continue;
+        const float L = len(e);
+        if (L < .01f) continue;
+        const float s = dot(w, e) / L;
+        if (s < 0 || s > L || fabsf(w.x * e.y - w.y * e.x) > r * L || q.d[k - 1] + s < b.s0 || q.d[k - 1] + s > b.s1) continue;
+        y = b.y(q.d[k - 1] + s);
+        return true;
+      }
+    }
+    return false;
   }
   float roadY(int i, float s, vec2 p) const {  // the surface of street i at point p, s metres along it
     if (spanOf[i] >= 0)

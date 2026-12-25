@@ -132,6 +132,33 @@ inline void RoadMap::build() {
     }
   }
   turns();
+  // A lane is a chain of straight pieces and the land under it is not: more points wherever the two part, or cars would hover and dip on their way.
+  for (Lane &l : lane) {
+    if (l.link)
+      for (size_t k = 1; k + 1 < l.p.size(); k++)
+        if (float y; P.zone(l.p[k].x, l.p[k].z) >= Paris::ROAD && !P.deck({l.p[k].x, l.p[k].z}, y)) l.p[k].y = P.land(l.p[k].x, l.p[k].z);
+    std::vector<vec3> o{l.p[0]};
+    std::function<void(vec3, vec3, vec3, vec3, int)> on = [&](vec3 a, vec3 b, vec3 ta, vec3 tb, int deep) {  // ta, tb: which way the lane runs there
+      const vec3 e = b - a;
+      if (const float w = len(flat(e)); deep < 5 && w > 1.2f) {
+        float off = 0;
+        for (float t : {.25f, .5f, .75f}) {
+          const vec3 m = a + e * t;
+          if (float y; P.zone(m.x, m.z) < Paris::ROAD || P.deck({m.x, m.z}, y)) return o.push_back(b);  // on a bridge
+          off = std::max(off, fabsf(P.land(m.x, m.z) - m.y));
+        }
+        if (off > .03f && fabsf(a.y - P.land(a.x, a.z)) < .1f && fabsf(b.y - P.land(b.x, b.z)) < .1f) {
+          const vec3 m = a + e * .5f + (ta - tb) * (w / 8), c{m.x, P.land(m.x, m.z), m.z}, t = norm(e * (1.5f / w) - (ta + tb) * .25f);  // on the curve, not on the chord
+          on(a, c, ta, t, deep + 1), on(c, b, t, tb, deep + 1);
+          return;
+        }
+      }
+      o.push_back(b);
+    };
+    auto way = [&](size_t k) { return norm(flat(l.p[std::min(k + 1, l.p.size() - 1)] - l.p[k]) * (k + 1 < l.p.size() ? 1.f : 0) + (k ? norm(flat(l.p[k] - l.p[k - 1])) * (k + 1 < l.p.size() ? len(flat(l.p[k + 1] - l.p[k])) : 1.f) : vec3{})); };
+    for (size_t k = 1; k < l.p.size(); k++) on(l.p[k - 1], l.p[k], way(k - 1), way(k), 0);
+    if (o.size() > l.p.size() || l.link) l.p.swap(o), seal(l);
+  }
   bin.assign((size_t)BX * BZ, {});
   for (int id = 0; id < (int)lane.size(); id++) {
     int last = -1;

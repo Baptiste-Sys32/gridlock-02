@@ -543,16 +543,17 @@ struct CityKit {
   void house(const City::House &h) {
     static const unsigned WALL[8] = {0xd9ccb0, 0xd2c4a6, 0xe0d5bd, 0xcbbd9f, 0xd6cbb6, 0xe2dac8, 0xc6b89c, 0xdcd0b8}, ROOF[5] = {0x6f7a84, 0x78828b, 0x66717b, 0x7f878d, 0x5d666f};
     Rng r(h.seed * 7 + 3);
-    const float shade = r.r(.90f, 1.05f), top = h.y1 + ATTIC, first = h.y1 - (h.floors - 1) * STOREY, seed = (h.seed % 29 + 1) * 64.f;
+    const float shade = r.r(.90f, 1.05f), first = h.y1 - (h.floors - 1) * STOREY, seed = (h.seed % 29 + 1) * 64.f;
     const vec3 wall = rgb(WALL[h.seed % 8]) * shade;
     const bool modern = h.floors > 8;
     const Finish face = S(wall, M_FACADE, .85f, 0, (modern ? 4 : 1) / 8.f), base = S(wall * .93f, M_STONE, .8f, 0, .9f), roof = S(ROOF[(h.seed >> 5) % 5], M_ROOF, .7f), back = S(wall * .9f, M_FACADE, .88f, 0, (modern ? 4 : 2) / 8.f);
+    const Finish bare = S(rgb(0xb9ad98) * (.8f + .2f * (h.seed % 97) / 97.f), M_STONE, .9f, 0, .5f);
     std::vector<City::Pt> c(C.chain.begin() + h.first, C.chain.begin() + h.first + h.n);
     if (look == SHELL) {  // corners only
       std::vector<City::Pt> o{c[0]};
       for (size_t i = 1; i + 1 < c.size(); i++) {
         const vec2 a = c[i].out - o.back().out, b = c[i + 1].out - c[i].out;
-        if (len(a) > 1 && fabsf(a.x * b.y - a.y * b.x) > .3f * len(a) * len(b)) o.push_back(c[i]);
+        if ((len(a) > 1 && fabsf(a.x * b.y - a.y * b.x) > .3f * len(a) * len(b)) || fabsf(c[i].d - o.back().d) > 2 || fabsf(c[i].d - c[i + 1].d) > 2) o.push_back(c[i]);
       }
       o.push_back(c.back());
       c.swap(o);
@@ -582,6 +583,19 @@ struct CityKit {
         a = b;
       }
     }
+    auto ridge = [&](const City::Pt &p) { return h.y1 + ATTIC * p.h; };
+    // which way string course and cornice stand out at each point, so that they meet at the corners
+    std::vector<vec2> jut(n);
+    for (int i = 0; i < n; i++) {
+      vec2 s[2] = {};
+      for (int j = i; j > 0 && dot(s[0], s[0]) == 0; j--)
+        if (const vec2 e = c[j].out - c[j - 1].out; len(e) > .05f) s[0] = norm(vec2{e.y, -e.x});
+      for (int j = i; j + 1 < n && dot(s[1], s[1]) == 0; j++)
+        if (const vec2 e = c[j + 1].out - c[j].out; len(e) > .05f) s[1] = norm(vec2{e.y, -e.x});
+      for (int e : {0, 1})
+        if (dot(s[e], s[e]) == 0) s[e] = s[1 - e];
+      jut[i] = (s[0] + s[1]) * (1 / std::max(.35f, 1 + dot(s[0], s[1])));
+    }
     auto vv = [&](float y) { return (y - first) * (3.4f / STOREY); };
     for (int i = 1; i < n; i++) {
       City::Pt a = c[i - 1], b = c[i];
@@ -595,11 +609,10 @@ struct CityKit {
           m.quad(up(b.out, low(b.out)), up(a.out, low(a.out)), up(a.out, first), up(b.out, first));
           m.st = face;
           m.quadUV(up(b.out, first), up(a.out, first), up(a.out, h.y1), up(b.out, h.y1), {ub, 0, ua, vv(h.y1)});
-          const vec2 e = norm(b.out - a.out), o{e.y, -e.x};
           m.st = base;
           for (float y : {first - .12f, h.y1 - .22f}) {  // string course and cornice
             const float s = y > first ? .34f : .16f, t = y > first ? .3f : .2f;
-            const vec3 p = up(b.out + o * s, y), q = up(a.out + o * s, y), z{0, t, 0};
+            const vec3 p = up(b.out + jut[i] * s, y), q = up(a.out + jut[i - 1] * s, y), z{0, t, 0};
             m.quad(p, q, q + z, p + z);
             m.quad(p + z, q + z, up(a.out, y + t), up(b.out, y + t));
             m.quad(up(b.out, y), up(a.out, y), q, p);
@@ -614,19 +627,19 @@ struct CityKit {
         }
       }
       m.st = roof;
-      if (look == SHELL) {  // at the corner of a block, where a house has no back, the roof ends at its edge and not above the street
-        for (City::Pt *q : {&a, &b})
-          if (len(q->in - q->out) < len(q->rim - q->out)) q->in = q->rim;
-        m.quad(up(b.out, h.y1), up(a.out, h.y1), up(a.in, top), up(b.in, top));
-      }
+      const float ya = ridge(a), yb = ridge(b);
+      if (look == SHELL)
+        m.quad(up(b.out, h.y1), up(a.out, h.y1), up(a.in, ya), up(b.in, yb));
       else {
-        m.quad(up(b.out, h.y1), up(a.out, h.y1), up(a.rim, top), up(b.rim, top));
-        if (len(b.in - a.in) > .05f || len(b.rim - a.rim) > .05f) flatTop(a, b, top);
+        m.quad(up(b.out, h.y1), up(a.out, h.y1), up(a.rim, ya), up(b.rim, yb));
+        if (len(b.in - b.rim) > .02f || len(a.in - a.rim) > .02f) flatTop(a, b, ya, yb);
       }
-      if (len(b.in - a.in) > .3f) {
-        m.st = look == SHELL ? S(wall * .8f, M_STONE, .85f, 0, .8f) : back;
+      if (len(b.in - a.in) > .05f) {  // windows only on to a yard: where it stands back to back with another house the wall is bare
+        const bool yard = a.d > City::DEEP - .3f && b.d > City::DEEP - .3f;
+        m.st = look == SHELL ? S(wall * .8f, M_STONE, .85f, 0, .8f) : yard ? back : bare;
         const float l = std::min(low(a.in), low(b.in)), va = v[i].a, vb = v[i].b;
-        m.quadUV(up(a.in, l), up(b.in, l), up(b.in, top), up(a.in, top), {va, vv(l), vb, vv(top)});
+        const vec3 A = up(a.in, l), B = up(b.in, l), Bt = up(b.in, yb), At = up(a.in, ya);
+        if (yard) m.quadUV(A, B, Bt, At, {va, vv(l), vb, vv(yb)}); else m.quad(A, B, Bt, At);
       }
       if (nr) {
         Poly q{a.out, b.out, b.in, a.in};
@@ -639,32 +652,36 @@ struct CityKit {
           const vec2 A = q[j], B = q[(j + 1) % q.size()], D = q[(j + 2) % q.size()];
           ok &= ((B.x - A.x) * (D.y - B.y) - (B.y - A.y) * (D.x - B.x)) * sg > -.01f;
         }
-        if (ok) k.solidPoly(q, h.y0 - 1.5f, top, SF_CONCRETE);
+        if (ok) k.solidPoly(q, h.y0 - 1.5f, h.y1 + ATTIC, SF_CONCRETE);
         else {  // folded over: two triangles
-          k.solidPoly({a.out, b.out, b.in}, h.y0 - 1.5f, top, SF_CONCRETE);
-          k.solidPoly({a.out, b.in, a.in}, h.y0 - 1.5f, top, SF_CONCRETE);
+          k.solidPoly({a.out, b.out, b.in}, h.y0 - 1.5f, h.y1 + ATTIC, SF_CONCRETE);
+          k.solidPoly({a.out, b.in, a.in}, h.y0 - 1.5f, h.y1 + ATTIC, SF_CONCRETE);
         }
       }
     }
     // the bare wall that rises beside a lower neighbour
-    if (h.next < 0 || look == SHELL) return;
+    if (h.next < 0) return;
     const City::House &g = C.house[h.next];
     if (fabsf(g.y1 - h.y1) < .3f) return;
     const bool tall = h.y1 > g.y1;
     const City::Pt &e = tall ? c.back() : C.chain[g.first];
     const float lo = std::min(h.y1, g.y1), hi = std::max(h.y1, g.y1);
-    m.st = S(rgb(0xb9ad98) * r.r(.8f, 1), M_STONE, .9f, 0, .5f);
+    m.st = bare;
     auto wallTo = [&](vec2 a, vec2 b, float a0, float b0, float a1, float b1) {
       if (len(a - b) < .05f) return;
       if (tall) m.quad(up(b, b0), up(a, a0), up(a, a1), up(b, b1)); else m.quad(up(a, a0), up(b, b0), up(b, b1), up(a, a1));
     };
-    wallTo(e.out, e.rim, lo, lo + ATTIC, hi, hi + ATTIC);
-    wallTo(e.rim, e.in, lo + ATTIC, lo + ATTIC, hi + ATTIC, hi + ATTIC);
+    const float at = ATTIC * e.h;
+    if (look == SHELL) return wallTo(e.out, e.in, lo, lo + at, hi, hi + at);
+    wallTo(e.out, e.rim, lo, lo + at, hi, hi + at);
+    wallTo(e.rim, e.in, lo + at, lo + at, hi + at, hi + at);
   }
-  void flatTop(const City::Pt &a, const City::Pt &b, float y) {
-    const vec3 n{0, 1, 0};
-    const uint32_t v = m.vert({b.rim.x, y, b.rim.y}, n, b.rim);
-    m.vert({a.rim.x, y, a.rim.y}, n, a.rim), m.vert({a.in.x, y, a.in.y}, n, a.in), m.vert({b.in.x, y, b.in.y}, n, b.in);
+  void flatTop(const City::Pt &a, const City::Pt &b, float ya, float yb) {
+    const vec3 p[4] = {{b.rim.x, yb, b.rim.y}, {a.rim.x, ya, a.rim.y}, {a.in.x, ya, a.in.y}, {b.in.x, yb, b.in.y}};
+    vec3 n = cross(p[2] - p[0], p[3] - p[1]);
+    n = n.y > 1e-3f ? norm(n) : vec3{0, 1, 0};
+    const uint32_t v = m.vert(p[0], n, b.rim);
+    m.vert(p[1], n, a.rim), m.vert(p[2], n, a.in), m.vert(p[3], n, b.in);
     m.tri(v, v + 1, v + 2), m.tri(v, v + 2, v + 3);
   }
 

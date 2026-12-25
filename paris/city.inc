@@ -22,6 +22,7 @@ struct City {
   };
   struct Pt {  // one point of the front of a house, the point of its back that belongs to it, and the edge of the roof between them
     vec2 out, in, rim;
+    float h, d;  // how much of the roof's height it has there; how deep the house is
   };
   struct House {
     int first, n;  // points in chain
@@ -239,8 +240,14 @@ struct City {
       h.first = (int)chain.size();
       auto put = [&](vec2 v, vec2 m, float most, float rim) {
         const float D = std::max(.05f, front.room(v, m, most));
-        chain.push_back({v, v + m * D, v + m * std::min(rim, D)});
+        chain.push_back({v, v + m * D, v + m * std::min(rim, D), std::min(1.f, D / rim), D});
       };
+      struct Bend {
+        int g;
+        vec2 m;
+        float t;
+      };
+      std::vector<Bend> bend;  // the corners of this house
       auto plain = [&](float s, bool end) {
         int i;
         const vec2 v = spot(s, i);
@@ -251,7 +258,7 @@ struct City {
         const vec2 a = d[(i + n - 1) % n], b = d[i], m = norm(inw(a) + inw(b));
         const float t = turn[i], c = std::max(.3f, cosf(t * .5f));
         if (t > .5f)
-          chain.push_back({p[i], p[i], p[i] + m * (1.3f / c)});  // the back of a corner is the corner itself: the houses beside it end at its diagonal
+          bend.push_back({(int)chain.size(), m, t}), chain.push_back({p[i], p[i], p[i], 0, 0});  // its back is worked out below
         else if (t < -.5f) {
           put(p[i], inw(a), DEEP, 1.3f), put(p[i], m, DEEP / c, 1.3f / c), put(p[i], inw(b), DEEP, 1.3f);
         } else
@@ -266,20 +273,19 @@ struct City {
         put(p[i0], m, DEEP / std::max(.3f, cosf(turn[i0] * .5f)), 1.3f), put(p[i0], inw(d[i0]), DEEP, 1.3f);
       } else
         plain(s0 + .005f, false);
-      float s = s0;
+      float s = s0, e = at[i0 + 1] + (at[i0 + 1] <= s0 + .02f ? all : 0);
       int i = i0;
       for (int guard = 0; guard < n + 2; guard++) {
-        const float e = at[i + 1] + (at[i + 1] <= s0 + .02f ? all : 0), stop = std::min(e, s1);
+        const float stop = std::min(e, s1);
         if (const float L = stop - s; L > 9) {  // in a long stretch, look at the depth in between
-          const int m = (int)(L / 6);
-          for (int g = 1; g < m; g++) {
-            const vec2 v = spot(s + L * g / m, i0);
-            const float D = front.room(v, inw(d[i]), DEEP), was = len(chain.back().in - chain.back().out);
-            if (fabsf(D - was) > 1.2f) put(v, inw(d[i]), DEEP, 1.3f);
-          }
+          const int m = (int)(L / 4);
+          std::vector<float> D(m + 1);
+          for (int g = 0; g <= m; g++) D[g] = front.room(spot(s + std::max(.05f, std::min(L - .05f, L * g / m)), i0), inw(d[i]), DEEP);
+          for (int g = 1; g < m; g++)  // before and after every jump, so that no roof runs straight from shallow to deep across the street behind
+            if (fabsf(D[g] - D[g - 1]) > 1.2f || fabsf(D[g] - D[g + 1]) > 1.2f || fabsf(D[g] - chain.back().d) > 1.2f) put(spot(s + L * g / m, i0), inw(d[i]), DEEP, 1.3f);
         }
         if (e >= s1 - .02f) break;
-        s = e, i = (i + 1) % n;
+        s = e, i = (i + 1) % n, e += at[i + 1] - at[i];
         vertex(i);
       }
       {  // the end, seen from this side of it
@@ -293,6 +299,28 @@ struct City {
           put(v, inw(d[j]), DEEP, 1.3f);
       }
       h.n = (int)chain.size() - h.first;
+      // The back of a corner lies on its diagonal, as deep as the house is beside it, and no deeper than where the diagonals of two corners meet.
+      auto slope = [](float t) { return tanf(std::min(t, 3.05f) * .5f); };
+      for (size_t b = 0; b < bend.size(); b++) {
+        const Bend &q = bend[b];
+        float D = DEEP;
+        for (int e : {-1, 1}) {
+          const int g = q.g + e;
+          if (g < h.first || g >= h.first + h.n) continue;
+          const float w = len(chain[g].out - chain[q.g].out);
+          if (b + e < bend.size() && bend[b + e].g == g)
+{
+            const vec2 mid = (chain[g].out + chain[q.g].out) * .5f, u = (chain[q.g].out - chain[g].out) * ((float)e / std::max(.05f, w));
+            D = std::min({D, w / (slope(q.t) + slope(bend[b + e].t)), front.room(mid, inw(u * -1.f), DEEP)});
+          }
+          else
+            D = std::min({D, chain[g].d, w / slope(q.t)});
+        }
+        D = std::max(D, .05f);
+        const float c = std::max(.05f, cosf(q.t * .5f)), e = std::min(1.3f, D);
+        City::Pt &o = chain[q.g];
+        o.in = o.out + q.m * (D / c), o.rim = o.out + q.m * (e / c), o.h = e / 1.3f, o.d = D;
+      }
       float hi = -1e9f;
       h.y0 = 1e9f;
       for (int g = h.first; g < h.first + h.n; g++) {
@@ -303,7 +331,7 @@ struct City {
       Rng u(h.seed | 1);
       h.quarter = (int16_t)qr;
       float back = 0;
-      for (int g = h.first; g < h.first + h.n; g++) back = std::max(back, len(chain[g].in - chain[g].out));
+      for (int g = h.first; g < h.first + h.n; g++) back = std::max(back, chain[g].d);
       h.floors = (int16_t)(back < 3 ? 2 : u.chance(.07f) ? std::max(2, q.floors[0] - u.i(3)) : q.floors[0] + u.i(q.floors[1] - q.floors[0] + 1));
       h.y1 = hi + CURB + 4.1f + (h.floors - 1) * 3.2f;
       h.next = k + 1 < cuts.size() ? base + (int)k + 1 : base;

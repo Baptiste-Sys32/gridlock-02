@@ -43882,6 +43882,10 @@ enum VehKind {
 };
 enum VehClass { VC_CAR, VC_MOTO, VC_BICYCLE };
 static bool electric(int k) { return (k >= VK_TESLA3 && k <= VK_TESLAX) || k == VK_EDV || k == VK_R1T || k == VK_SEAL || k == VK_DOLPHIN; }  // no gears, no exhaust, a hum instead of an engine
+static bool manual(int k) {  // a clutch and a stick: on a hill nothing holds it but the brakes. The others stay where they stop
+  return k == VK_COMPACT || k == VK_SPORT || k == VK_MUSCLE || k == VK_VAN || k == VK_TRUCK || k == VK_TANKER || k == VK_STAIRS || k == VK_DELOREAN || k == VK_TIMECAR || k == VK_CIVIC ||
+         k == VK_DB5 || k == VK_MUSTANG || k == VK_COUNTACH || k == VK_2CV;
+}
 static float dialPer(int k) { return k == VK_DELOREAN || k == VK_TIMECAR ? 2.23694f : PER_H; }  // what the speedometer shows for a metre a second. Some cars never change theirs
 static bool gull(int k) { return k == VK_DELOREAN || k == VK_TIMECAR; }                        // doors that swing up from the middle of the roof
 static bool scissor(int k) { return k == VK_COUNTACH; }                                         // doors that swing up round a hinge in front
@@ -44089,6 +44093,38 @@ static vec3 latticeAt(const VehSpec &s, const vec3 *d, vec3 p) {  // displacemen
 // Where a wheel sits. susp is 0 with the wheel hanging, SUSP_REST standing still and 1 at the bump stop; d is the lattice (or null). Physics and drawing both
 // use this, so a bent axle looks and steers alike.
 static const float SUSP_REST = .42f;
+static float suspTravel(int kind);
+// How a vehicle stands on the land at p, heading yaw: its wheels on the ground, in pitch and roll; one on two wheels follows the slope along its length and
+// stays upright. Anywhere but on the open land, on a deck or a floor, it stands level.
+struct Stand {
+  vec3 p;
+  quat q;
+  float susp[4] = {SUSP_REST, SUSP_REST, SUSP_REST, SUSP_REST};
+};
+static Stand standOn(int kind, vec3 p, float yaw) {
+  Stand o{p, qaxis({0, 1, 0}, -yaw)};
+  if (NEW_YORK) return o;
+  const float over = p.y - paris().y(p.x, p.z);
+  if (float y; over < -.35f || over > .6f || paris().zone(p.x, p.z) == Paris::QUAYSIDE || paris().deck({p.x, p.z}, y)) return o;
+  const VehSpec &s = VEH[kind];
+  const vec3 f = yawDir(yaw), rt{-f.z, 0, f.x};
+  const bool car = s.cls == VC_CAR;
+  float h[4], x[4], z[4];
+  const float base = paris().y(p.x, p.z) - paris().land(p.x, p.z);  // on the pavement or on the road
+  for (int w = 0; w < 4; w++) {
+    x[w] = w < 2 ? s.axF : s.axR, z[w] = car ? (w & 1 ? s.track : -s.track) : 0;
+    const vec3 q = p + f * x[w] + rt * z[w];
+    h[w] = paris().land(q.x, q.z) + base;
+  }
+  // the plane through the four of them; what is left over goes into the springs
+  const float wb = s.axF - s.axR, front = (h[0] + h[1]) * .5f, rear = (h[2] + h[3]) * .5f, a = (front - rear) / wb, b = car ? (h[1] + h[3] - h[0] - h[2]) / (4 * s.track) : 0, c = rear - a * s.axR;
+  const vec3 F = norm(f + vec3{0, a, 0}), N = norm(cross(rt + vec3{0, b, 0}, f + vec3{0, a, 0}));
+  o.q = qbasis(F, car ? N : vec3{0, 1, 0});
+  o.p.y = c + clampf(over, 0, .03f);
+  if (car)
+    for (int w = 0; w < 4; w++) o.susp[w] = clampf(SUSP_REST + (h[w] - (c + a * x[w] + b * z[w])) / suspTravel(kind), .05f, .95f);
+  return o;
+}
 static float suspTravel(int kind) {
   static const float t[VK_N] = {.25f, .23f, .20f, .13f, .20f, .29f, .27f, .20f, .27f, .29f, .30f, .17f, .17f, .19f, .22f, .23f, .20f, .20f, .20f, .22f, .25f, .20f, .13f, .33f, .18f, .20f, .30f, .30f, .24f, .13f, .13f, .11f, .06f};
   return t[kind];
@@ -50854,6 +50890,7 @@ struct Garage {
     carArt.init();
   }
   int spawn(int kind, vec3 p, float yaw, VehMode m = VM_PARKED, vec3 col = {-1, 0, 0}) {  // returns the index, or -1 when the pool is full
+    const Stand st = m == VM_RAIL ? Stand{p, qaxis({0, 1, 0}, -yaw)} : standOn(kind, p, yaw);
     for (int i = 0; i < VEH_MAX; i++)
       if (!v[i].on) {
         Vehicle n;
@@ -50861,8 +50898,9 @@ struct Garage {
         n.id = i;
         n.kind = kind;
         n.gen = ++gens;
-        n.p = p;
-        n.q = qaxis({0, 1, 0}, -yaw);
+        n.p = st.p;
+        n.q = st.q;
+        for (int k = 0; k < 4; k++) n.susp[k] = st.susp[k];
         n.mode = m;
         n.col = col.x < 0 ? paintFor(kind) : col;
         n.engine = m != VM_PARKED;
@@ -61752,6 +61790,7 @@ static void driveCar(Shell &b, float dt) {
     brk = std::max(brk, thr);
     thr = 0;
   }
+  const float still = thr == 0 && brk < .05f && !c.in.hand && (c.driver != DR_PLAYER || !manual(c.kind)) ? .6f * sat((1.2f - a) / .6f) : 0;  // holds itself on a hill
   c.thr = damp(c.thr, fabsf(thr), 12, dt);
   c.v.y -= CAR_G * dt;
   c.shiftT = std::max(0.f, c.shiftT - dt);
@@ -61844,7 +61883,7 @@ static void driveCar(Shell &b, float dt) {
     float vx = dot(vc, u), vy = dot(vc, r), hold = N0[w] / CAR_G / dt, over = N[w] / N0[w],
           mu = s.grip * (front ? f.front : f.rear) * surfaceGrip(g[w].surf) * wet * (1.04f - .06f * std::min(over, 3.f)) * (1 - 1.1f * fabsf(c.toe[w])),
           F = mu * N[w];
-    float drive = push * (front ? s.drive : 1 - s.drive) * .5f, stop = brk * s.brake * N[w] + (c.thr < .05f ? .045f : .012f) * N[w], fx_, fy;
+    float drive = push * (front ? s.drive : 1 - s.drive) * .5f, stop = std::max(brk, still) * s.brake * N[w] + (c.thr < .05f ? .045f : .012f) * N[w], fx_, fy;
     bool lock4 = c.in.hand && !front;
     float sl;
     if (lock4) {
@@ -62300,7 +62339,8 @@ inline void Garage::step(float dt) {
       if (c.soft && c.s().cls == VC_CAR) bendStep(c, {0, 0, 0}, dt);
       continue;
     }
-    bool asked = fabsf(c.in.thr) > .02f || (c.driver == DR_PLAYER && fabsf(c.in.steer) > .02f) || c.soft || c.in.jump;
+    bool asked = fabsf(c.in.thr) > .02f || (c.driver == DR_PLAYER && fabsf(c.in.steer) > .02f) || c.soft || c.in.jump ||
+                 (c.driver == DR_PLAYER && c.s().cls == VC_CAR && manual(c.kind) && c.up().y < .999f && !c.in.hand && c.in.brk < .1f);  // it may roll
     if (c.driver == DR_NONE) {
       c.in = VehCtl();
       c.in.hand = true;
@@ -70059,7 +70099,7 @@ struct Traffic {
     float pace = 1, head = 1.2f, s0 = 2, A = 2, off = 1,
           rude = 0;  // share of the speed limit, headway, standing gap, acceleration, distance kept from the stop line, 0 polite .. 1 cab driver on a bad day
     float wait = 0, slow = 0, clear = 0, give = 0, honk = 0, panic = 0, way = 0, haltT = 0, haltS = 0, haltLat = 0, mindT = 0, sigT = 0, dive = 0, diveV = 0,
-          roll = 0, tm = 0, age = 0, quiet = 0, back_ = 0, lastBack = 0, push = 0, asked = 0;
+          roll = 0, bank = 0, tm = 0, age = 0, quiet = 0, back_ = 0, lastBack = 0, push = 0, asked = 0;
     int askLane = -1, haltLane = -1, sig = 0,
         foe = -1;  // wait: seconds held up by something other than a light; slow: seconds in this queue, red lights included; clear: a siren is behind him and
                    // he makes room by going on over the crossing, give: he stops short of it because one is coming from the side; way: seconds left of making
@@ -70113,9 +70153,28 @@ struct Traffic {
     int car = -1;
     float gone = -INF;
   };  // a parking space and the car in it; gone: when that car was taken away
+  static void down(vec3 &q) {  // the lane runs along its middle: beside it, on a slope, the land is higher or lower. A turning loop at a dead end can lie a metre off
+    if (NEW_YORK) return;
+    float y;
+    if (!paris().deck({q.x, q.z}, y)) {
+      if (paris().zone(q.x, q.z) < Paris::ROAD) return;
+      y = paris().land(q.x, q.z);
+    }
+    if (fabsf(y - q.y) < 1.5f) q.y = y;
+  }
+  static float lean(vec3 F, vec3 T, vec3 dir, float track) {  // angle about the long axis at which both sides touch the land; none on a bridge
+    if (NEW_YORK) return 0;
+    const vec3 h = norm(flat(dir)), rt{-h.z * track, 0, h.x * track};
+    float b = 0;
+    for (vec3 q : {F, T}) {
+      if (float y; fabsf(paris().land(q.x, q.z) - q.y) > .3f || paris().deck({q.x, q.z}, y)) return 0;
+      b += paris().land(q.x + rt.x, q.z + rt.z) - paris().land(q.x - rt.x, q.z - rt.z);
+    }
+    return -atanf(b / (4 * track));
+  }
   struct FarS {
     vec3 p;
-    float v, yaw, pitch, odo;
+    float v, yaw, pitch, bank, odo;
     uint32_t gen;
     int lights;
     uint8_t kind, r, g, b;
@@ -72053,6 +72112,7 @@ struct Player {
   Stage stage = S_WALK;
   int target = -1;
   float stT = 0, side = 1, wire = 0, sitD = .48f;
+  bool parked = false;  // the hand brake is still on, as whoever left the car had it: until he first drives
   vec3 st0;
   bool jacked = false;
   VehMode oldMode = VM_PARKED;
@@ -72166,6 +72226,7 @@ struct Player {
     turned = 0;
     yawWas = c.yaw();
     mode(c.s().cls == VC_CAR ? PM_CAR : PM_BIKE);
+    parked = !jacked && c.s().cls == VC_CAR && len(c.v) < .5f;
     wire = c.engine || c.s().cls == VC_BICYCLE ? 0 : .5f;
     c.engine = c.s().cls != VC_BICYCLE;
     if (wire > 0) snd.play(electric(c.kind) ? SX_BELL : SX_START, electric(c.kind) ? .16f : .7f, 0, electric(c.kind) ? 1.7f : 1.f);
@@ -73740,8 +73801,9 @@ struct Player {
       }
     } else
       k.hand = true;
+    if (go_ != 0 && wire <= 0) parked = false;
     k.steer = axis(in, K_RIGHT, K_LEFT);
-    k.hand |= in.down[K_OLLIE];
+    k.hand |= in.down[K_OLLIE] || parked;
     k.jump = in.down[K_OLLIE];
     k.horn = in.down[K_HORN] && c.kind != VK_POLICE;
     if (in.hit[K_HORN] && c.kind == VK_POLICE) c.siren = !c.siren;
@@ -82943,7 +83005,10 @@ inline void Traffic::stand(Agent &a) {
   a.T += vec3{-e.z, 0, e.x} * a.lat;
   a.dir = norm(a.F - a.T);
   a.T = a.F - a.dir * (sp.axF - sp.axR);
+  down(a.F), down(a.T);
+  a.dir = norm(a.F - a.T);
   a.p = a.T - a.dir * sp.axR;
+  a.bank = sp.cls == VC_CAR ? lean(a.F, a.T, a.dir, sp.track) : 0;
 }
 inline void Traffic::drop(Agent &a) {
   if (a.car >= 0 && slot[a.car] == a.gen && cars.v[a.car].on && cars.v[a.car].gen == a.gen) cars.remove(a.car);
@@ -83952,6 +84017,7 @@ inline void Traffic::move(int i, float dt) {
   vec3 t, e, b;
   along(a, 0, a.F, t);
   a.F += vec3{-t.z, 0, t.x} * a.lat;
+  down(a.F);
   const float wb = sp.axF - sp.axR;
   if (!geo[a.plan[0]].level || (a.back[0] >= 0 && !geo[a.back[0]].level)) {
     along(a, -wb, b, e);
@@ -83962,8 +84028,9 @@ inline void Traffic::move(int i, float dt) {
   const float h = std::max(.1f, len(flat(q))), r_ = wb / sqrtf(1 + (q.y / h) * (q.y / h));
   q = vec3{q.x / h * r_, q.y, q.z / h * r_};
   a.T = {a.F.x - q.x, a.T.y, a.F.z - q.z};
+  down(a.T);
   const vec3 was = a.dir;
-  a.dir = norm(q);
+  a.dir = norm(a.F - a.T);
   a.p = a.T - a.dir * sp.axR;
   const float turn = dt > 0 ? -cross(was, a.dir).y / dt : 0,
               aim = clampf(wrapPi(atan2f(t.z, t.x) + (a.v > .3f ? atan2f(a.latV, a.v) : 0) - atan2f(a.dir.z, a.dir.x)), -sp.steer, sp.steer);
@@ -83973,6 +84040,10 @@ inline void Traffic::move(int i, float dt) {
   a.dive += a.diveV * dt;
   a.roll = damp(a.roll, clampf(-turn * a.v * .011f, -.035f, .035f), 6, dt);
   if (dt > .05f) a.dive = dive, a.diveV = 0;
+  if (sp.cls == VC_CAR) {  // the road may lean to one side: looked up under the wheels, and eased over, since the land is made of flat pieces
+    const float b = Traffic::lean(a.F, a.T, a.dir, sp.track);
+    a.bank = dt < .5f ? damp(a.bank, b, 7, dt) : b;
+  }
   // lamps
   const int nx = l->link ? a.plan[0] : l->len - a.s < 34 ? a.plan[1] : -1;
   int s = a.sigT > 0 ? a.sig : 0;
@@ -84006,7 +84077,7 @@ inline void Traffic::sync(int i, float dt) {
   const vec3 f = norm(F - T);
   c.p = T - f * sp.axR;
   quat q = qbasis(f, {0, 1, 0});
-  if (sp.cls == VC_CAR) q = qmul(q, qmul(qaxis({0, 0, 1}, a.dive), qaxis({1, 0, 0}, a.roll)));
+  if (sp.cls == VC_CAR) q = qmul(q, qmul(qaxis({0, 0, 1}, a.dive), qaxis({1, 0, 0}, a.roll + a.bank)));
   c.q = q;
   const float go = a.back_ > 0 ? -1.3f : a.v;
   c.v = f * go;
@@ -84361,7 +84432,7 @@ inline void Traffic::crashed(int i, float dt) {
 inline bool Traffic::rejoin(Agent &a) {
   Vehicle &c = cars.v[a.car];
   const VehSpec &sp = c.s();
-  if (c.up().y < .985f && fabsf(c.p.y) < .3f) return false;
+  if (NEW_YORK ? c.up().y < .985f && fabsf(c.p.y) < .3f : dot(c.up(), W.ground(c.p.x, c.p.z, c.p.y + .5f).n) < .97f) return false;
   if (len(c.v) > 1.2f || len(c.w) > .5f) return false;
   const vec3 F = c.at({sp.axF, 0, 0}), f = norm(flat(c.fwd()));
   float s = 0;
@@ -84387,7 +84458,9 @@ inline bool Traffic::rejoin(Agent &a) {
   s = clampf(s + dot(F - p, d), 0, gMap.lane[l].len);
   eval(l, s, p, d);
   const float side = dot(F - p, vec3{-d.z, 0, d.x});
-  if (dot(d, f) < .62f || fabsf(side) > 4.2f || fabsf(F.y - p.y) > .35f || s < .5f || s > gMap.lane[l].len - .5f) return false;
+  vec3 road = p + vec3{-d.z, 0, d.x} * side;  // beside the lane, where the car stands
+  down(road);
+  if (dot(d, f) < .62f || fabsf(side) > 4.2f || fabsf(F.y - road.y) > .35f || s < .5f || s > gMap.lane[l].len - .5f) return false;
   a.plan[0] = l;
   a.back[0] = a.back[1] = -1;
   a.s = s;
@@ -84399,7 +84472,9 @@ inline bool Traffic::rejoin(Agent &a) {
   a.F.y = p.y;
   a.T = c.at({sp.axR, 0, 0});
   a.T.y = p.y;
-  a.dir = f;
+  down(a.F), down(a.T);
+  a.dir = NEW_YORK ? f : norm(a.F - a.T);
+  a.bank = sp.cls == VC_CAR ? lean(a.F, a.T, a.dir, sp.track) : 0;
   a.halt = H_NONE;
   a.haltLane = -1;
   a.run = false;
@@ -84492,7 +84567,7 @@ inline void Traffic::record() {
   for (auto &a : ag)
     if (a.on && a.car < 0) {
       const float late = (tick - a.at) * DT;
-      o.push_back({a.p + a.dir * (a.v * late), a.v, atan2f(a.dir.z, a.dir.x), asinf(clampf(a.dir.y, -1, 1)), fmodf(a.odo, 500.f), a.gen, a.lights, a.kind,
+      o.push_back({a.p + a.dir * (a.v * late), a.v, atan2f(a.dir.z, a.dir.x), asinf(clampf(a.dir.y, -1, 1)), a.bank, fmodf(a.odo, 500.f), a.gen, a.lights, a.kind,
                    b8(a.col.x), b8(a.col.y), b8(a.col.z)});
     }
 }
@@ -84527,7 +84602,7 @@ inline void Traffic::gather(const Snap &s, const View &v) {
     if (!inView(p, 6) || real(f.gen)) continue;
     VehS o;
     o.p = p;
-    o.q = qbasis(d, {0, 1, 0});
+    o.q = qmul(qbasis(d, {0, 1, 0}), qaxis({1, 0, 0}, f.bank));
     o.col = {f.r / 255.f, f.g / 255.f, f.b / 255.f};
     o.kind = f.kind;
     o.gen = f.gen;
@@ -84542,12 +84617,13 @@ inline void Traffic::gather(const Snap &s, const View &v) {
     const Spot &k = spot[i];
     if ((s.t - k.gone < 900 && s.t > k.gone) || !inView(k.p, 4) || len(k.p - v.eye) > 250 || gPark.apart(v.eye, k.p) || real(PARKED + i)) continue;
     VehS o;
-    o.p = k.p;
-    o.q = qaxis({0, 1, 0}, -k.yaw);
+    const Stand st = standOn(k.kind, k.p, k.yaw);  // as spawn() will put it there
+    o.p = st.p;
+    o.q = st.q;
     o.col = k.col;
     o.kind = k.kind;
     o.gen = PARKED + i;
-    for (float &q : o.susp) q = VEH[k.kind].cls == VC_CAR ? SUSP_REST : BIKE_SAG;
+    for (int w = 0; w < 4; w++) o.susp[w] = VEH[k.kind].cls == VC_CAR ? st.susp[w] : BIKE_SAG;
     if (VEH[k.kind].cls != VC_CAR) o.ex[BX_KICK] = 1, o.steer = .30f;
     extra.push_back(o);
   }
