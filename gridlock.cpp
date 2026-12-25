@@ -1261,7 +1261,7 @@ vec4 river(vec2 p,float amp){ vec2 w=vec2(-.79,.61)*uTime; vec4 a=texture(uWave,
 static const char *VS_SCENE = R"GLSL(
 layout(location=0) in vec3 aP; layout(location=1) in vec4 aN; layout(location=2) in vec2 aUV; layout(location=3) in vec4 aC; layout(location=4) in vec4 aM;
 layout(location=5) in vec4 aI0; layout(location=6) in vec4 aI1; layout(location=7) in vec4 aI2; layout(location=8) in vec4 aTint; layout(location=9) in float aDef;
-uniform mat4 uVP; uniform sampler2D uDef; uniform float uGust; invariant gl_Position;
+uniform mat4 uVP; uniform vec3 uOrg; uniform sampler2D uDef; uniform float uGust; invariant gl_Position;
 #ifdef MIRROR
 uniform float uPlane;
 #endif
@@ -1284,7 +1284,7 @@ void bend(inout vec3 p,inout vec3 n,out vec3 sq,out float amt){ int r=int(aDef+.
 out vec3 vB; out vec3 vK;
 #endif
 void main(){ vec3 p=aP,n=aN.xyz,sq=vec3(0.); float amt=0.; int m=int(aM.x*255.+.5); if(aDef>.5){ bend(p,n,sq,amt); if(m==19||m==6) p+=normalize(n)*min(.16*(sq.x+sq.y+sq.z)+.02*amt,.035); } vec4 q=vec4(p,1.),w=vec4(dot(aI0,q),dot(aI1,q),dot(aI2,q),1.); if(m==12){ float g=uGust,a=.035+.03*sin(g*.43+w.x*.031+w.z*.023); w.x+=a*sin(g*1.9+w.x*.55+w.z*.37+w.y*.6)+.012*sin(g*6.3+dot(w.xyz,vec3(2.1,3.3,1.7))); w.z+=a*cos(g*1.6+w.x*.41-w.z*.52+w.y*.5); w.y+=.5*a*sin(g*2.7+w.x*.9+w.z*.7); }      // foliage stirs in the wind
-  gl_Position=uVP*w;
+  gl_Position=uVP*vec4(w.xyz-uOrg,1.);
 #ifdef COLOUR
   vN=vec4(dot(aI0.xyz,n),dot(aI1.xyz,n),dot(aI2.xyz,n),amt); vec3 c=aC.rgb; if(m==17&&aTint.w>0.) c*=aTint.rgb; c=pow(c,vec3(2.2)); c*=.94-.30*pow(dot(c,vec3(.33)),1.5); vC=vec4(c,aM.y);
 #endif
@@ -1772,8 +1772,8 @@ void main(){ vec4 f=uIVP*vec4(q*2.-1.,1.,1.); vec3 d=normalize(f.xyz/f.w-uCam); 
 
 static const char *VS_PART = R"GLSL(
 layout(location=0) in vec4 aPS; layout(location=1) in vec4 aCol; layout(location=2) in vec2 aQ; layout(location=3) in vec2 aK;
-uniform mat4 uVP; out vec4 vC; out vec2 vQ; flat out vec2 vK; flat out float vS; out vec3 vP; out vec3 vL;
-void main(){ vC=aCol; vQ=aQ; vK=aK; vS=aPS.w; vP=aPS.xyz; vL=vec3(0.); if(aK.x<7.5){ vL=uPal[17].rgb*lampGlow(vP); vec3 sp=vec3(0.); lamps(vP,vec3(0.,1.,0.),vec3(0.,1.,0.),1.,3.,vL,sp); vL/=max(1.,max(vL.r,vL.g)); } gl_Position=uVP*vec4(aPS.xyz,1.); }
+uniform mat4 uVP; uniform vec3 uOrg; out vec4 vC; out vec2 vQ; flat out vec2 vK; flat out float vS; out vec3 vP; out vec3 vL;
+void main(){ vC=aCol; vQ=aQ; vK=aK; vS=aPS.w; vP=aPS.xyz; vL=vec3(0.); if(aK.x<7.5){ vL=uPal[17].rgb*lampGlow(vP); vec3 sp=vec3(0.); lamps(vP,vec3(0.,1.,0.),vec3(0.,1.,0.),1.,3.,vL,sp); vL/=max(1.,max(vL.r,vL.g)); } gl_Position=uVP*vec4(aPS.xyz-uOrg,1.); }
 )GLSL";
 // kinds: 0 water drop, 1 vapour or dust, 2 spark, 3 leaf, 4 water jet (q.y = seconds in flight), 5 falling water sheet, 6 flame, 7 mark on the ground, 8
 // contact shadow, 9 crumbs of glass and trim
@@ -3698,6 +3698,7 @@ struct Renderer {
     vec3 fwd = norm(v.at - v.eye), upv = v.up;
     if (v.roll != 0) upv = qrot(qaxis(fwd, v.roll), upv);
     mat4 Vm = mLook(v.eye, v.at, upv), VP = P * Vm;
+    const mat4 NVP = P * mLook({0, 0, 0}, v.at - v.eye, upv);  // the same with the eye as the origin: far from the middle of the map a float is too coarse to keep a sign in front of its wall
     environment();
     lampLights(v.eye);
     airLights(v.eye, fwd);
@@ -3823,10 +3824,11 @@ struct Renderer {
       glBindBuffer(GL_ARRAY_BUFFER, partVb);
       glBufferData(GL_ARRAY_BUFFER, parts.size() * sizeof(PartV), parts.data(), GL_STREAM_DRAW);
     }
-    auto drawParts = [&](const mat4 &vp, vec3 cam, float w, float h) {
+    auto drawParts = [&](const mat4 &vp, vec3 cam, float w, float h, vec3 org) {
       if (parts.empty()) return;
       common(part, cam, w, h);
       part.m("uVP", vp);
+      part.v3("uOrg", org);
       glBindVertexArray(partVao);
       glDrawArrays(GL_TRIANGLES, 0, (GLsizei)parts.size());
     };
@@ -3848,6 +3850,7 @@ struct Renderer {
         Prog &p = pr[f];
         common(p, cam, w, h);
         p.m("uVP", vp);
+        if (pr == scene) p.v3("uOrg", cam);
         p.f("uPlane", plane);
         p.f("uGust", gTime);
         solidSides(f, pr == low);
@@ -3878,7 +3881,7 @@ struct Renderer {
       glEnable(GL_BLEND);
       glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
       glDepthMask(GL_FALSE);
-      drawParts(RVP, rcam, w, h);
+      drawParts(RVP, rcam, w, h, {0, 0, 0});
       glDepthMask(GL_TRUE);
       glDisable(GL_BLEND);
       glDisable(GL_SCISSOR_TEST);
@@ -3895,7 +3898,8 @@ struct Renderer {
     {  // the depth of everything solid first: then each pixel is lit once, for what is really seen there, and not for what gets covered later
       glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
       pre.use();
-      pre.m("uVP", VP);
+      pre.m("uVP", NVP);
+      pre.v3("uOrg", v.eye);
       pre.f("uGust", gTime);
       for (int f : {(int)FM_BASE, (int)FM_WALL, (int)FM_RICH, (int)FM_GROUND}) {
         solidSides(f, false);
@@ -3903,7 +3907,7 @@ struct Renderer {
       }
       glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     }
-    opaque(scene, VP, v.eye, fw, fh, inMain);
+    opaque(scene, NVP, v.eye, fw, fh, inMain);
     if (!fades.empty()) {
       static const GLbitfield some[] = {0, 1, 9, 11, 15};
       glEnable(GL_SAMPLE_MASK);
@@ -3911,7 +3915,7 @@ struct Renderer {
         const GLbitfield b = some[(int)(q.k * 4 + .5f)];
         glSampleMaski(0, q.rest ? 15 & ~b : b);
         see(view, {q.m}, v.eye, px, 0, 1e9f, &veil);
-        opaque(scene, VP, v.eye, fw, fh, {});
+        opaque(scene, NVP, v.eye, fw, fh, {});
       }
       glDisable(GL_SAMPLE_MASK);
     }
@@ -3928,7 +3932,7 @@ struct Renderer {
     };
     thinly([&](const std::vector<Batch> &b) {
       see(view, {}, v.eye, px);
-      opaque(scene, VP, v.eye, fw, fh, b);
+      opaque(scene, NVP, v.eye, fw, fh, b);
     });
     if (!(deep && v.eye.y < under.x - 6)) drawSky(VP, v.eye, fw, fh);  // down on the platforms and in the tunnels there is none
     glEnable(GL_BLEND);
@@ -3936,12 +3940,13 @@ struct Renderer {
     glDepthMask(GL_FALSE);
     see(view, glassy, v.eye, px, 0, 1e9f, &veil);
     common(scene[FM_PANE], v.eye, fw, fh);
-    scene[FM_PANE].m("uVP", VP);
+    scene[FM_PANE].m("uVP", NVP);
+    scene[FM_PANE].v3("uOrg", v.eye);
     play(FM_PANE);
     play(inMain, FM_PANE);
     thinly([&](const std::vector<Batch> &b) { play(b, FM_PANE); });
     glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
-    drawParts(VP, v.eye, fw, fh);
+    drawParts(NVP, v.eye, fw, fh, v.eye);
     if (gEnv.rain > .02f && !deep) {
       common(rainP, v.eye, fw, fh);
       rainP.m("uVP", VP);
@@ -7267,6 +7272,220 @@ struct JetMap {
   }
 };
 static JetMap gJet;
+// The terminal of the airport: arrivals below, departures above them, a terrace under the roof. Both halves mirror each other; u is the distance from the middle.
+// Those who build it, those who move in it and those who put people there all ask here where things are.
+struct AirHall {
+  typedef Airport A;
+  static constexpr float MID = (A::TX0 + A::TX1) * .5f, F = 40.14f, H1 = 5.6f, H2 = 10.8f, SLAB = .5f;
+  static constexpr float EDGE = 646, PART = 657.5f, WALL = 664, END2 = 684, G2 = 53, W2 = 101;  // F: NJ_Y + CURB; where the upper floors begin, the glass across the terrace, the wall to the gates, the end of the terrace, its half widths
+  static constexpr float LIFT_U = 44, LIFT_Z = 644.6f, LH = 1.28f, STAY = 7;                    // the lifts: where, half their width, how long they wait
+  static constexpr float HOLE0 = MID - 187, HOLE1 = MID - 177.6f, HZ0 = 669.4f, HZ1 = 672.6f, BAGS = MID - 50;  // the way down to the baggage; its hall ends at BAGS
+  static constexpr float EXIT = MID - 117;                                                       // through the customs
+  static constexpr int ISLES = 7, DESKS = 6, LANES = 8;
+  static float level(int l) { return F + (l == 0 ? 0 : l == 1 ? H1 : H2); }
+  static float isle(int k) { return 64.f + 22 * k; }          // check-in: the middle of an island
+  static float deskZ(int k) { return 650.6f + 1.9f * k; }
+  static float lane(int k) { return MID - 21 + 6.f * k; }     // security
+  static float gate(int i) { return -2720 + i * 64.f; }
+  static float door(int i) { return -2680 + i * 80.f; }
+  static bool in(vec3 p) { return p.x > A::TX0 && p.x < A::TX1 && p.z > A::TZ0 && p.z < A::TZ1 && p.y > NJ_Y - .5f && p.y < F + 18; }
+
+  enum Kind : uint8_t { GOODS, BOTTLES, CLOTHES, CASES, CAFE, SCENT, DESK, WC };
+  struct Name {
+    const char *text;
+    unsigned col;
+    Kind kind;
+  };
+  static constexpr int NAMES = 46;
+  static const Name &name(int i) {
+    static const Name n[NAMES] = {{"TAX FREE PERFUMES", 0x1b1b1f, SCENT}, {"THE WINE CELLAR", 0x4a1420, BOTTLES}, {"MERIDIAN WATCHES", 0x14261e, CASES}, {"ROSE & THORN", 0xb8848c, CLOTHES}, {"CHOCOLATE WORKS", 0x4a2c1a, GOODS},
+                                  {"CLAUDINE'S BOOKS", 0x6a2433, GOODS}, {"TOY HANGAR", 0xd8402a, GOODS}, {"GOURMET MARKET", 0x2f5a3a, GOODS}, {"SKY OPTICS", 0x1d5a78, CASES}, {"LAYOVER CAFE", 0x3a2b24, CAFE},
+                                  {"NEWS & GIFTS", 0x1d4e89, GOODS}, {"HUDSON LEATHER", 0x6b4526, CLOTHES}, {"SOUND & VISION", 0x23262c, GOODS}, {"OYSTER BAR", 0x20506a, CAFE}, {"CANDY RUNWAY", 0xd0508a, GOODS},
+                                  {"SILK & CO", 0x54407a, CLOTHES}, {"THE BAGEL GATE", 0xc07a20, CAFE}, {"PALISADE SOUVENIRS", 0x2a6b8a, GOODS}, {"TIMEPIECE", 0x2c2a26, CASES}, {"SPORTS LOCKER", 0x1f7a4a, CLOTHES},
+                                  {"LAST CALL COFFEE", 0x5a3a22, CAFE}, {"CURRENCY EXCHANGE", 0xc8a020, DESK}, {"BAG WRAP", 0x3a7a50, DESK}, {"HUDSON CAR HIRE", 0x1e7a3c, DESK}, {"BLUE ARROW CARS", 0x1f4f9a, DESK},
+                                  {"SUNLINE RENTALS", 0xd9781e, DESK}, {"PHARMACY", 0x1f8a50, SCENT}, {"POST OFFICE", 0x2a3f78, DESK}, {"MINI MARKET", 0xc03028, GOODS}, {"ARRIVALS CAFE", 0x7a4a24, CAFE},
+                                  {"FLOWERS", 0x4a7a3a, GOODS}, {"BARBER", 0x8a2a2a, DESK}, {"LEFT LUGGAGE", 0x4a4f58, DESK}, {"FIRST AID", 0xb82a2a, DESK}, {"TRAVEL AGENT", 0x2a7a9a, DESK}, {"HOTEL DESK", 0x5a2f5a, DESK},
+                                  {"RER TICKETS", 0xc8102e, DESK}, {"BAKERY", 0xb87830, CAFE}, {"PHONES & FAX", 0x40566a, DESK}, {"RESTROOMS", 0x2b3138, WC},
+                                  {"BURGER ALTITUDE", 0xb83020, CAFE}, {"NOODLE BAR", 0x8a1f2a, CAFE}, {"PIZZA TERMINAL", 0x2f7a3a, CAFE}, {"SALAD DAYS", 0x5a8a2a, CAFE}, {"WAFFLE STAND", 0xc89030, CAFE}, {"TACO TOWER", 0x207a7a, CAFE}};
+    return n[i];
+  }
+  struct Unit {     // a shop: the middle of its back wall, width, depth; dir: 1 opens to the south, -1 to the north
+    float x, z, w, d;
+    int level, dir, name;
+    vec3 at(float u, float v, float y = 0) const { return {x + dir * u, AirHall::level(level) + y, z + dir * v}; }  // u along the front, v out from the back wall
+    float yaw() const { return dir > 0 ? 0 : PI; }
+  };
+  std::vector<Unit> unit;
+  std::vector<Escalator> moving;  // also the walkways, which stay level
+  struct Lift {
+    float x;
+  } lift[2] = {{MID - LIFT_U}, {MID + LIFT_U}};
+  struct LiftPos {
+    float y, open, left;
+    int stop;
+  };  // stop: the level where it stands or -1; left: until the doors are shut
+  static float run(int a, int b) { return fabsf(level(a) - level(b)) / 1.7f + 1.6f; }
+  static float lap() { return 4 * STAY + 2 * (run(0, 1) + run(1, 2)); }
+  LiftPos at(double clock, int i) const {
+    static const int stop[5] = {0, 1, 2, 1, 0};
+    float t = (float)fmod(clock + i * lap() * .5, (double)lap());
+    for (int k = 0; k < 4; k++) {
+      if (t < STAY) return {level(stop[k]), smooth(.2f, 1.3f, t) * smooth(STAY - .2f, STAY - 1.3f, t), STAY - .2f - t, stop[k]};
+      t -= STAY;
+      const float T = run(stop[k], stop[k + 1]);
+      if (t < T) return {lerp(level(stop[k]), level(stop[k + 1]), smooth(0, T, t)), 0, 0, -1};
+      t -= T;
+    }
+    return {F, 0, 0, 0};
+  }
+  struct Table {
+    vec3 p;
+    int seats;
+  };
+  std::vector<Table> table;
+  struct Board {
+    vec3 p;    // the middle of its lower edge
+    float w, dir;  // 1: read from the south
+  };
+  std::vector<Board> board;
+  struct Spot {  // somebody stands or sits here. kind: 0 works here, 1 travels, 2 guards, 3 cooks or serves
+    vec3 p;
+    float yaw;
+    uint8_t kind;
+    bool sits, bag;
+    float share;
+  };
+  std::vector<Spot> spot;
+  static float seatZ(int r) {
+    static const float z[4] = {683.6f, 685.0f, 688.2f, 689.6f};
+    return z[r];
+  }
+
+  void build() {
+    unit.clear(), moving.clear(), table.clear(), board.clear(), spot.clear();
+    for (float s : {-1.f, 1.f}) {
+      auto both = [&](float a, float b, float z, int l, int k, bool upFirst) {  // a pair: a foot, b head, metres from the middle
+        for (int i = 0; i < 2; i++) moving.push_back({{MID + s * a, level(l), z + 1.5f * i}, {MID + s * b, level(k), z + 1.5f * i}, (i == 0) == upFirst ? 1.f : -1.f});
+      };
+      both(85.6f, 75.6f, 641.05f, 0, 1, true);
+      both(61.5f, 52.3f, 641.05f, 1, 2, true);
+      both(110.2f, 101, 670.25f, 1, 2, true);
+      if (s < 0) both(187.6f, 177.6f, 670.25f, 0, 1, false);
+      for (int i = 0; i < 2; i++) moving.push_back({{MID + s * 116, level(1) + .02f, 676.3f + 1.5f * i}, {MID + s * 156, level(1) + .02f, 676.3f + 1.5f * i}, i ? -1.f : 1.f});
+    }
+    auto add = [&](float u, int l, float z, float d, float w, int dir, int n) { unit.push_back({MID + u, z, w, d, l, dir, n}); };
+    static const int air[2][9] = {{0, 2, 4, 9, 5, 10, 8, 13, 39}, {3, 1, 7, 16, 6, 12, 18, 11, 39}};
+    static const float at[9] = {38.5f, 52.5f, 66.5f, 80.5f, 93.5f, 120.5f, 134.5f, 148.5f, 162.5f};
+    for (int e = 0; e < 2; e++)
+      for (int k = 0; k < 9; k++) add((e ? 1 : -1) * at[k], 1, WALL + .15f, 8, k == 4 ? 11.f : 13.f, 1, air[e][k]);
+    add(177, 1, WALL + .15f, 8, 13, 1, 14), add(191, 1, WALL + .15f, 8, 13, 1, 19), add(203, 1, WALL + .15f, 8, 9, 1, 17);
+    add(-204, 1, WALL + .15f, 8, 9, 1, 15);
+    add(-34.5f, 1, WALL - .15f, 6.4f, 12, -1, 10), add(-47, 1, WALL - .15f, 6.4f, 11, -1, 21), add(34.5f, 1, WALL - .15f, 6.4f, 12, -1, 20), add(47, 1, WALL - .15f, 6.4f, 11, -1, 22);
+    static const int low[31] = {39, 32, 38, 37, 30, 31, -1, 21, 34, 35, 28, 27, 29, 10, 33, 20, 39, 23, 24, 25, 26, 21, 37, 22, 17, 28, 34, 36, 35, 9, 39};
+    for (int k = 0; k < 31; k++)
+      if (low[k] >= 0) add((k - 15) * 13.f, 0, WALL - .15f, 6.6f, 12, -1, low[k]);
+    for (int k = 0; k < 6; k++) add(-37.5f + 15 * k, 2, PART + .15f, 5.2f, 13, 1, 40 + k);
+    // tables
+    for (int i = 0; i < 9; i++)
+      for (int j = 0; j < 5; j++)
+        if ((i * 7 + j * 3) % 11) table.push_back({{MID - 38.f + i * 9.5f, level(2), 666.6f + j * 3.4f}, 2 + (i + j) % 3});
+    for (int i = 0; i < 11; i++)
+      for (int j = 0; j < 2; j++)
+        if (fabsf(-46 + i * 9.2f) < 40 || j) table.push_back({{MID - 46 + i * 9.2f, level(2), 648.6f + j * 3.2f}, 2 + (i * 3 + j) % 3});
+    for (float s : {-1.f, 1.f}) {
+      board.push_back({{MID + s * 20, F + 2.5f, 646.2f}, 5.2f, -1});
+      board.push_back({{MID + s * 100, F + 2.5f, 646.2f}, 5.2f, -1});
+      board.push_back({{MID + s * 160, F + 2.5f, 646.2f}, 5.2f, -1});
+      board.push_back({{MID + s * 14, level(1) + 2.45f, 648.6f}, 5.2f, -1});
+      board.push_back({{MID + s * 75, level(1) + 3.0f, 648.2f}, 5.2f, -1});
+      board.push_back({{MID + s * 119, level(1) + 3.0f, 648.2f}, 5.2f, -1});
+      board.push_back({{MID + s * 53, level(1) + 2.45f, 681.5f}, 5.2f, 1});
+      board.push_back({{MID + s * 136, level(1) + 2.6f, 681.5f}, 5.2f, 1});
+      board.push_back({{MID + s * 34, level(2) + 2.3f, 683.4f}, 5.2f, 1});
+    }
+    // who is there
+    auto who = [&](vec3 p, float yaw, int kind, float share, bool sits = false, bool bag = false) { spot.push_back({p, yaw, (uint8_t)kind, sits, bag, share}); };
+    const float N = -PI / 2, S_ = PI / 2;  // looking north, looking south
+    Rng r(4711);
+    for (float s : {-1.f, 1.f})
+      for (int k = 0; k < ISLES; k++)
+        for (float e : {-1.f, 1.f})
+          for (int j = 0; j < DESKS; j++) {
+            const float x = MID + s * isle(k), z = deskZ(j), y = level(1);
+            who({x + e * 1.05f, y, z}, e > 0 ? 0 : PI, 0, .55f);
+            who({x + e * 2.75f, y, z + r.r(-.15f, .15f)}, e > 0 ? PI : 0, 1, .42f, false, true);
+            for (int q = 0; q < 2; q++) who({x + e * (4.6f + 1.3f * q + r.r(-.2f, .2f)), y, z + r.r(-.5f, .5f)}, (e > 0 ? PI : 0) + r.r(-.5f, .5f), 1, .24f, false, r.chance(.7f));
+          }
+    for (int j = 0; j < 9; j++) {  // the machines for boarding passes
+      const float x = MID - 24 + 6 * j;
+      for (float e : {-1.f, 1.f}) who({x + r.r(-.1f, .1f), level(1), 654.4f + e * .75f}, e > 0 ? N : S_, 1, .4f, false, true);
+    }
+    for (int j = 0; j < LANES; j++) {
+      const float x = lane(j);
+      who({x + .95f, level(1), 666.6f}, N, 2, .8f);
+      who({x + 3.9f, level(1), 664.6f}, PI, 2, .7f);
+      who({x, level(1), 661.2f}, S_, 1, .5f);
+      who({x + 1.7f, level(1), 661.4f}, 0, 1, .5f);
+      who({x + r.r(-.1f, .1f), level(1), 659.0f}, S_, 1, .5f, false, true);
+      who({x + 1.6f, level(1), 668.6f}, 0, 1, .4f);
+    }
+    for (auto &u : unit) {
+      const Kind k = name(u.name).kind;
+      const float h = u.w * .5f, yF = u.yaw() + PI / 2, yB = u.yaw() - PI / 2, y = 0;  // yF: looking out of the shop
+      auto P = [&](float a, float v) { return u.at(a, v, y); };
+      if (k == WC) continue;
+      if (k == CAFE) {
+        for (float a : {-.28f, .1f}) who(P(a * u.w, 1.15f), yF, 3, .85f);
+        for (int q = 0; q < 3; q++) who(P(-h + 2.2f + 2.9f * q + r.r(-.3f, .3f), 3.0f + r.r(0, .3f)), yB, 1, .42f, false, r.chance(.3f));
+        continue;
+      }
+      if (k == DESK) {
+        for (float a : {-.25f, .25f}) who(P(a * u.w, u.d - 2.6f), yF, 0, .7f);
+        for (float a : {-.25f, .25f}) who(P(a * u.w + r.r(-.3f, .3f), u.d - .5f), yB, 1, .35f, false, r.chance(.6f));
+        continue;
+      }
+      who(P(h - 1.9f, u.d - 2.1f), yF, 0, .9f);
+      for (int q = 0; q < 4; q++) who(P(-h + 1.6f + q * (u.w - 5) / 3.f + r.r(-.3f, .3f), q & 1 ? 1.45f : u.d * .5f + 1.15f), (q & 1 ? yB : yB) + r.r(-.4f, .4f), 1, .36f);
+    }
+    for (auto &t : table)
+      for (int q = 0; q < t.seats; q++) {
+        const float a = seatAngle(t, q);
+        who(t.p + vec3{cosf(a) * .78f, .47f, sinf(a) * .78f}, a + PI, 1, .34f, true);
+      }
+    for (float e : {-1.f, 1.f}) who({MID + e * 1.2f, F, 651.6f}, e > 0 ? N + .5f : N - .5f, 0, 1);
+    for (int q = 0; q < 14; q++) who({EXIT - 5.5f + (q % 7) * 1.8f + r.r(-.3f, .3f), F, 653.2f - q / 7 * 1.1f}, S_ + r.r(-.3f, .3f), 1, .5f);  // they wait for somebody
+    for (int c = 0; c < 4; c++)
+      for (int q = 0; q < 16; q++) {
+        const float x = carousel(c) - 6 + (q % 8) * 1.7f + r.r(-.3f, .3f), z = q < 8 ? 678.0f : 686.0f;
+        who({x, F, z + r.r(-.3f, .3f)}, q < 8 ? S_ : N, 1, .34f, false, r.chance(.4f));
+      }
+    for (float s : {-1.f, 1.f}) {
+      for (int i = 0; i < 6; i++)  // on the wood round the plants
+        for (int q = 0; q < 6; q++) who({MID + s * tub(i) - 1.8f + (q % 3) * 1.8f + r.r(-.3f, .3f), level(1) + .46f, 676 + (q < 3 ? -.78f : .78f)}, q < 3 ? N : S_, 1, .3f, true);
+      for (int i = 0; i < 6; i++)
+        for (int q = 0; q < 5; q++) {
+          const float a = q * TAU / 5 + i;
+          who({MID + s * tree(i) + cosf(a) * 1.08f, F + .49f, 653 + sinf(a) * 1.08f}, a, 1, .34f, true);
+        }
+    }
+    for (float s : {-1.f, 1.f})  // on the benches below
+      for (int b = 0; b < 8; b++)
+        for (int q = 0; q < 4; q++) who({benchX(s, b) - 1.2f + q * .8f, F + .47f, 648.9f}, N, 1, .3f, true, false);
+    for (int q = 0; q < 8; q++) who({MID - 40 + q * 11.f, level(2), 683.2f}, S_ + r.r(-.3f, .3f), 1, .4f), who({MID + 51.4f + q * 6.4f, level(2), 682.7f}, S_ + r.r(-.3f, .3f), 1, .4f);
+    for (int q = 0; q < 10; q++) who({MID + 72.5f + .35f + q * .64f, level(2) + .50f, 661.9f}, S_, 1, .45f, true);  // parents
+    for (int q = 0; q < CHAIRS; q++) who(chair(q) + vec3{0, .45f, 0}, q & 1 ? PI : 0, 1, .4f, true);
+    who({MID - 56, level(2), 660.6f}, S_, 3, 1);
+  }
+  static float tub(int i) { return i < 4 ? 50.f + 14 * i : 184.f + 14 * i - 48; }  // plants along the street of shops
+  static float tree(int i) { return i < 4 ? 55.f + 13 * i : 144.f + 13 * (i - 4); }  // and in the hall below
+  static float seatAngle(const Table &t, int q) { return t.p.x * .7f + t.p.z + q * TAU / t.seats; }
+  static float carousel(int c) { return MID - 72 - 30.f * c - (c > 2 ? 10 : 0); }
+  static float benchX(float s, int b) { return MID + s * (26 + 21.f * b); }
+  static constexpr int CHAIRS = 40;
+  static vec3 chair(int q) { return {MID - 95 + (q / 2 % 5) * 9.f + (q & 1 ? 2.3f : 0), level(2), 664.5f + (q / 10) * 5.4f}; }  // in the lounge
+  static float bank(int w) { return w == 0 ? -31.f : w == 1 ? -20.f : w == 2 ? 9.f : 20.f; }                                     // the seats at a gate: where the rows begin
+};
+static AirHall gHall;
 struct LiftMap {
   struct Stop {
     const char *name;
@@ -8346,7 +8565,7 @@ struct Emitter {
   vec3 p;
 };  // 0 hydrant, 1 fountain, 2 steam, 3 food cart smoke, 4 plain fountain plume, 5 lantern, 6 street lamp bulb
 struct AirSigns {
-  inline static vec4 status[5], name, flights, security, info, arrivals, departures, airline[4], checkin, bagdrop, shop[6], gate[6], exit_, baggage, hangar[3], cargo, fire, rank, livery[4];
+  inline static vec4 status[5], name, flights, security, info, arrivals, departures, airline[4], checkin, bagdrop, shops[AirHall::NAMES], way[10], middle[2], taxfree, customs, meeting, belts[4], brasserie, lounge, play, menu, ad[6], digit[3], letter[14], wc[2], gate[6], exit_, baggage, hangar[3], cargo, fire, rank, livery[4];
   static void paint() {
     auto &A = gAtlas;
     auto plain = [&](const char *s, int w, int h, unsigned bg, unsigned fg, float size, const char *font = F_HELV) {
@@ -8366,9 +8585,72 @@ struct AirSigns {
     for (int i = 0; i < 4; i++) livery[i] = plain(line[i], 900, 70, i == 3 ? 0xd9781e : 0xf1f2f0, i == 3 ? 0xffffff : col[i], 64);
     checkin = plain("CHECK-IN", 220, 38, 0x20242a, 0xf6f2e6, 28);
     bagdrop = plain("BAG DROP", 220, 38, 0x20242a, 0x7fd0ff, 28);
-    static const char *sh[6] = {"NEWS & GIFTS", "COFFEE", "CLAUDINE'S BOOKS", "DUTY FREE", "THE DINER", "TOYS"};
-    static const unsigned sc[6] = {0x1d4e89, 0x3a2b24, 0x6a2433, 0x2f6b45, 0x8a4b1e, 0x25303a};
-    for (int i = 0; i < 6; i++) shop[i] = plain(sh[i], 640, 44, sc[i], 0xfdf6e3, 36);
+    for (int i = 0; i < AirHall::NAMES; i++) shops[i] = plain(AirHall::name(i).text, 640, 44, AirHall::name(i).col, dot(rgb(AirHall::name(i).col), vec3{.3f, .6f, .1f}) > .28f ? 0x1c1a18 : 0xfdf6e3, 36);
+    auto guide = [&](const char *s, int w, int h, int arrow, unsigned bg = 0x20242a, unsigned fg = 0xffd257) {  // arrow: 0 none, 1 up, 2 down, 3 left, 4 right
+      return A.add(w, h, [&](Paint &p) {
+        p.all(bg);
+        const float a = h * .32f, x = arrow == 4 ? w - h * .7f : h * .7f, y = h * .5f, t = h * .11f;
+        const vec2 d = arrow == 1 ? vec2{0, 1} : arrow == 2 ? vec2{0, -1} : arrow == 3 ? vec2{-1, 0} : vec2{1, 0}, n{-d.y, d.x};
+        if (arrow) {
+          p.line(fg, x - d.x * a, y - d.y * a, x + d.x * a, y + d.y * a, t);
+          for (float e : {-1.f, 1.f}) p.line(fg, x + d.x * a, y + d.y * a, x + n.x * e * a * .8f, y + n.y * e * a * .8f, t);
+        }
+        p.text(s, F_HELV, h * .56f, w * .5f + (arrow == 0 ? 0 : arrow == 4 ? -h * .5f : h * .5f), h * .5f, fg, w - h * 1.9f);
+      });
+    };
+    way[0] = guide("CHECK-IN   DEPARTURES   LEVEL 1", 900, 75, 1), way[1] = guide("RESTAURANTS   TERRACE   LEVEL 2", 900, 75, 1);
+    way[2] = guide("SECURITY   GATES A1 - A6", 900, 75, 3), way[3] = guide("SECURITY   GATES A1 - A6", 900, 75, 4);
+    way[4] = guide("GATES  A1  A2", 720, 60, 1), way[5] = guide("GATES  A5  A6", 720, 60, 1), way[6] = guide("GATES  A3 - A6", 720, 60, 1), way[7] = guide("GATES  A1 - A4", 720, 60, 1);
+    way[8] = guide("FOOD COURT   LOUNGE   LEVEL 2", 900, 75, 1), way[9] = guide("BAGGAGE CLAIM   EXIT", 720, 60, 2);
+    middle[0] = A.add(1080, 60, [&](Paint &p) {
+      p.all(0x20242a);
+      for (int e = 0; e < 2; e++) {
+        const float x = e ? 1040 : 40, d = e ? 1 : -1;
+        p.line(0xffd257, x - d * 20, 30, x + d * 20, 30, 7), p.line(0xffd257, x + d * 20, 30, x, 46, 7), p.line(0xffd257, x + d * 20, 30, x, 14, 7);
+      }
+      p.text("A4  A5  A6", F_HELV, 36, 210, 30, 0xffd257, 260), p.text("ALL GATES", F_HELV, 36, 540, 30, 0xf6f2e6, 300), p.text("A1  A2  A3", F_HELV, 36, 870, 30, 0xffd257, 260);
+    });
+    middle[1] = plain("TAX FREE SHOPPING", 1080, 60, 0x15161a, 0xf0d8a0, 40);
+    taxfree = plain("TAX  FREE", 700, 64, 0x15161a, 0xf0d8a0, 48);
+    customs = plain("NOTHING TO DECLARE", 850, 80, 0x1f7a45, 0xffffff, 54);
+    meeting = plain("MEETING POINT", 286, 100, 0xffc61e, 0x20242a, 34);
+    static const char *bl[4] = {"1   CHICAGO", "2   PARIS", "3   MIAMI", "4   LONDON"};
+    for (int i = 0; i < 4; i++) belts[i] = plain(bl[i], 290, 80, 0x20242a, 0xffd257, 38);
+    brasserie = plain("SKYLINE  BRASSERIE", 840, 70, 0x2a1c18, 0xf0d0a0, 50, F_COPPER);
+    lounge = plain("TRANSHUDSON CLUB LOUNGE", 800, 60, 0x1d2f45, 0xf0d8a0, 38);
+    play = plain("LITTLE PILOTS", 700, 60, 0x2a7ab0, 0xffe070, 44);
+    menu = A.add(640, 100, [&](Paint &p) {
+      p.all(0x1c1e20);
+      static const char *it[2][4] = {{"COFFEE", "TEA", "ORANGE JUICE", "BAGEL"}, {"SANDWICH", "SOUP OF THE DAY", "CAKE", "SODA"}}, *pr[2][4] = {{"2.50", "2.00", "3.25", "2.75"}, {"6.50", "5.00", "3.95", "1.95"}};
+      for (int c = 0; c < 2; c++)
+        for (int k = 0; k < 4; k++) p.text(it[c][k], F_HELV, 17, 120 + c * 320, 84 - k * 23, 0xf6ead2, 180), p.text(pr[c][k], F_HELV, 17, 270 + c * 320, 84 - k * 23, 0xffc860, 70);
+    });
+    static const char *big[6] = {"PARIS  FROM  $299", "SEE YOU IN MIAMI", "MANHATTAN IN 20 MINUTES", "BANK OF THE PALISADES", "SLEEP ABOVE THE CLOUDS", "THE CITY NEVER SLEEPS"},
+                      *sub[6] = {"AERO GOTHAM", "KEYSTONE AIR   DAILY", "TAKE THE CABLE LINE C1", "MONEY THAT TRAVELS WITH YOU", "TRANSHUDSON FIRST CLASS", "BUT YOU CAN: HOTEL DESK, LEVEL 0"};
+    static const unsigned sky[6] = {0xe8a070, 0x3ab0c0, 0x6a4aa0, 0x1f4a3a, 0x24406a, 0x2a2034}, land[6] = {0x7a4a50, 0xf0d890, 0x2c2450, 0x2f6a50, 0xe8ecf0, 0x14101c};
+    for (int i = 0; i < 6; i++)
+      ad[i] = A.add(480, 200, [&](Paint &p) {
+        p.all(sky[i]);
+        Rng r(60 + i);
+        if (i == 0) p.disc(0xfbe6b0, 370, 120, 38), p.fill(land[i], 0, 0, 480, 46), p.poly(0x4a3038, {{92, 40}, {118, 40}, {108, 120}, {105, 186}, {102, 120}}), p.poly(0x4a3038, {{76, 40}, {92, 40}, {103, 100}, {100, 100}}), p.poly(0x4a3038, {{134, 40}, {118, 40}, {107, 100}, {110, 100}});
+        else if (i == 1) p.fill(land[i], 0, 0, 480, 60), p.disc(0xfff2c0, 80, 150, 26), p.line(0x6a4a28, 400, 50, 412, 140, 9), p.disc(0x2f7a3a, 412, 142, 44, 14), p.disc(0x2f7a3a, 396, 150, 26, 12), p.disc(0x2f7a3a, 432, 152, 26, 12);
+        else if (i == 4) p.disc(land[i], 90, 20, 130, 50), p.disc(land[i], 260, 10, 150, 56), p.disc(land[i], 420, 24, 110, 46), p.disc(0xf8f0d0, 400, 150, 22);
+        else
+          for (int k = 0; k < 24; k++) p.fill(land[i], k * 20.f, 0, 18, r.r(30, 110));
+        p.text(big[i], F_FUTURA, 44, 240, 128, 0xffffff, 450), p.text(sub[i], F_HELV, 20, 240, 86, i == 4 ? 0xe8ecf0 : 0xffe9b0, 440);
+      });
+    for (int i = 0; i < 3; i++) digit[i] = plain(i == 0 ? "0" : i == 1 ? "1" : "2", 64, 64, 0xffc61e, 0x20242a, 50);
+    for (int i = 0; i < 14; i++) {
+      const char l[] = {(char)('A' + i), 0};
+      letter[i] = plain(l, 96, 96, 0xffc61e, 0x20242a, 76);
+    }
+    for (int i = 0; i < 2; i++)
+      wc[i] = A.add(96, 96, [&](Paint &p) {
+        p.all(0x2b3138);
+        p.disc(0xffffff, 48, 78, 9);
+        if (i) p.poly(0xffffff, {{48, 66}, {66, 30}, {30, 30}}), p.fill(0xffffff, 40, 10, 6, 22), p.fill(0xffffff, 51, 10, 6, 22);
+        else p.fill(0xffffff, 36, 36, 25, 30), p.fill(0xffffff, 38, 10, 9, 28), p.fill(0xffffff, 50, 10, 9, 28);
+      });
     for (int i = 0; i < 6; i++) {
       const char s[] = {'A', (char)('1' + i), 0};
       gate[i] = plain(s, 190, 80, 0xffd257, 0x20242a, 66);
@@ -31282,28 +31564,400 @@ struct Kit {
     const vec3 mill{-2246, h.y(-2246, -92), -92};
     if (t.has(mill.x, mill.z)) hillMill(mill, fine);
   }
-  static float airRoof(float z) { return NJ_Y + 8.5f + 6 * sinf(PI * (.15f + .75f * (z - 628) / 74)); }  // the curved roof of the terminal, from z 628 to 702
-  static float gateX(int i) { return -2720 + i * 64.f; }
-  static float doorX(int i) { return -2680 + i * 80.f; }
+  static float airRoof(float z) { return NJ_Y + 12 + 6 * sinf(PI * (.15f + .75f * (z - 628) / 74)); }  // the curved roof of the terminal, from z 628 to 702
+  static float gateX(int i) { return AirHall::gate(i); }
+  static float doorX(int i) { return AirHall::door(i); }
+  static Finish glaze(int look, unsigned col, float rough) { return S(col, M_TILE, rough, 0, look / 8.f); }  // tiles, see TileLook: 1 flat, 2 on a floor
+  // What the rooms of the terminal are made of. at() moves to a place of its own: x along, z out, y up from its floor.
+  struct Hall {
+    typedef Airport A;
+    typedef AirHall H;
+    typedef AirSigns N;
+    Kit &k;
+    const Rect &t;
+    MB m, g;
+    vec3 o{0, 0, 0};
+    float yaw = 0;
+    const Finish white = S(0xe9ebec, M_PLAIN, .35f), frame = S(0xc4c9cc, M_PLAIN, .3f), wall = S(0xe4e1d8, M_PLAIN, .6f), dark = S(0x2b3138, M_PLAIN, .4f), steel = S(0xb9bec2, M_PLAIN, .28f), pane = S(0xa9c4cc, M_PANE, .05f),
+                 wood = S(0x9a5f34, M_WOOD, .4f), oak = S(0xc09a68, M_WOOD, .5f), belt = S(0x1d1e20, M_RUBBER, .8f), glow = S(0xfff1dc, M_GLOW, .5f, .5f), leather = S(0x3a2c26, M_CLOTH, .6f);
+    Hall(Kit &k_, const Rect &t_) : k(k_), t(t_), m(k_.mb()), g(&k_.glass) {}
+    void at(vec3 p, float a = 0) { o = p, yaw = a, m.X = g.X = mAt(p, a); }
+    void home() { at({0, 0, 0}); }
+    vec3 to(vec3 p) const { return xform(mAt(o, yaw), p); }
+    void hard(vec3 lo, vec3 hi, int surf = SF_CONCRETE, bool thin = false) {
+      const vec3 c = to((lo + hi) * .5f), h = (hi - lo) * .5f;
+      k.solid(SOL_BOX, c, h, yaw, o.y + lo.y, o.y + hi.y, o.y + hi.y, surf, thin);
+    }
+    void box(vec3 lo, vec3 hi, Finish f, bool solid_ = true, int surf = SF_CONCRETE, int skip = 0) {
+      m.st = f;
+      m.bbox(lo, hi, skip);
+      if (solid_) hard(lo, hi, surf);
+    }
+    void rod(vec3 a, vec3 b, float r, Finish f, int seg = 8) {
+      m.st = f;
+      m.cyl(a, b, r, r, seg);
+    }
+    void pic(vec3 c, float w, float h, vec3 face, vec4 uv, float e = .6f) {  // c: its middle; face: the side it is read from
+      const vec3 r = norm(cross({0, 1, 0}, face)) * w, u{0, h, 0};
+      m.st = S(0xffffff, M_SIGN, .55f, e);
+      m.quadUV(c - r * .5f - u * .5f, c + r * .5f - u * .5f, c + r * .5f + u * .5f, c - r * .5f + u * .5f, uv);
+    }
+    void both(vec3 c, float w, float h, float deep, vec4 uv, float e = .6f, const vec4 *back = nullptr) {  // a sign that hangs in the room, read from the south and, as back, from the north
+      box({c.x - w * .5f - .06f, c.y - h * .5f - .06f, c.z - deep}, {c.x + w * .5f + .06f, c.y + h * .5f + .06f, c.z + deep}, dark, false);
+      pic(c + vec3{0, 0, deep + .01f}, w, h, {0, 0, 1}, uv, e), pic(c - vec3{0, 0, deep + .01f}, w, h, {0, 0, -1}, back ? *back : uv, e);
+    }
+    void sheet(vec3 a, vec3 b, float y0, float y1) {  // glass upright from a to b
+      g.st = pane;
+      const vec3 u{0, 1, 0}, n = norm(cross(b - a, u)) * .012f, A_ = a + u * y0, B = b + u * y0, C = b + u * y1, D = a + u * y1;
+      g.quad(A_ + n, B + n, C + n, D + n), g.quad(B - n, A_ - n, D - n, C - n);
+    }
+    void rail(float x0, float z0, float x1, float z1, float y) {  // glass with a handrail along the edge of a floor
+      const bool ew = fabsf(x1 - x0) > fabsf(z1 - z0);
+      if (x1 < x0) std::swap(x0, x1);
+      if (z1 < z0) std::swap(z0, z1);
+      const float L = ew ? x1 - x0 : z1 - z0;
+      const int n = std::max(1, (int)ceilf(L / 3.5f));
+      for (int i = 0; i < n; i++) {
+        const float a = L * i / n, b = L * (i + 1) / n;
+        const vec3 p = ew ? vec3{x0 + a, y, z0} : vec3{x0, y, z0 + a}, q = ew ? vec3{x0 + b, y, z0} : vec3{x0, y, z0 + b}, c = (p + q) * .5f, w = ew ? vec3{0, 0, .035f} : vec3{.035f, 0, 0};
+        if (!t.has(c.x, c.z)) continue;
+        sheet(p, q, .1f, 1.02f);
+        m.st = steel;
+        m.bbox(p - w, q + w + vec3{0, .1f, 0});
+        m.bbox(p - w + vec3{0, 1.02f, 0}, q + w + vec3{0, 1.08f, 0});
+        k.solidBox(p - w, q + w + vec3{0, 1.08f, 0}, SF_METAL, true);
+      }
+    }
+    void floors(float x0, float x1, float z0, float z1, float y, Finish top, bool lid) {  // a piece of an upper floor; lid: the ceiling under it is seen
+      if (!t.has((x0 + x1) * .5f, (z0 + z1) * .5f) || x1 - x0 < .02f || z1 - z0 < .02f) return;
+      m.st = top;
+      m.bbox({x0, y - H::SLAB, z0}, {x1, y, z1}, 1 | 2 | 4 | 16 | 32);
+      m.st = S(0xe8e6e0, M_PLAIN, .7f);
+      m.bbox({x0, y - H::SLAB, z0}, {x1, y, z1}, 8 | (lid ? 0 : 4));
+      k.solidBox({x0, y - H::SLAB, z0}, {x1, y, z1}, SF_CONCRETE);
+    }
+    void stairs(const Escalator &e, bool solidBelow) {  // an escalator without its steps, those move
+      const float L = e.run(), h = e.b.y - e.a.y, W = Escalator::HALF;
+      const vec3 mid = (e.a + e.b) * .5f;
+      if (!t.has(mid.x, mid.z)) return;
+      at(e.a, e.yaw());
+      const int n = std::max(1, (int)roundf(L / 4));
+      if (h > .1f) k.solid(SOL_WEDGE, mid, {L * .5f, 0, W + .13f}, yaw, e.a.y - .4f, e.a.y, e.b.y, SF_METAL);
+      else box({0, -.02f, -W}, {L, -.012f, W}, S(0x3a3e42, M_METAL, .5f, 0, .6f), false);
+      for (float s : {-1.f, 1.f}) {
+        const float a = s * (W + .02f), b = s * (W + .12f);
+        k.solid(SOL_WEDGE, to({L * .5f, 0, (a + b) * .5f}), {L * .5f, 0, .05f}, yaw, e.a.y - .3f, e.a.y + .95f, e.b.y + .95f, SF_METAL, true);
+        m.st = steel;
+        for (float v : {a, b}) {
+          const vec3 n_{0, 0, v == a ? -s : s};
+          Kit::sheet(m, {0, -.35f, v}, {L, h - .35f, v}, {L, h + .18f, v}, {0, .18f, v}, n_, steel);
+        }
+        Kit::sheet(m, {0, .18f, a}, {L, h + .18f, a}, {L, h + .18f, b}, {0, .18f, b}, {0, 1, 0}, steel);
+        const float c = (a + b) * .5f;
+        for (int i = 0; i < n; i++) sheet({L * i / n, h * i / n, c}, {L * (i + 1) / n, h * (i + 1) / n, c}, 0, 0), slant(L * i / n, L * (i + 1) / n, h / L, c);
+        m.st = S(0x0e0e10, M_RUBBER, .6f);
+        m.tube({{-.18f, .55f, c}, {-.16f, .82f, c}, {0, .94f, c}, {L, h + .94f, c}, {L + .3f, h + .94f, c}, {L + .42f, h + .82f, c}, {L + .42f, h + .5f, c}}, .035f, 6);
+        box({L, h - .02f, std::min(a, b)}, {L + .36f, h + .2f, std::max(a, b)}, steel, false);
+        sheet({L, h, c}, {L + .36f, h, c}, .2f, .9f);
+        if (solidBelow) {
+          m.st = S(0xdfe2e2, M_PLAIN, .35f);
+          const uint32_t i = m.vert({.62f, 0, b}, {0, 0, s}, {0, 0});
+          m.vert({L, 0, b}, {0, 0, s}, {L, 0}), m.vert({L, h - .35f, b}, {0, 0, s}, {L, h});
+          s > 0 ? m.tri(i, i + 1, i + 2) : m.tri(i, i + 2, i + 1);
+        }
+      }
+      if (h > .1f) {
+        Kit::sheet(m, {0, -.36f, -W - .12f}, {L, h - .36f, -W - .12f}, {L, h - .36f, W + .12f}, {0, -.36f, W + .12f}, {0, -1, 0}, S(0xd2d6d7, M_PLAIN, .4f));
+        if (solidBelow) m.st = S(0xdfe2e2, M_PLAIN, .35f), m.bbox({L - .02f, 0, -W - .12f}, {L, h - .35f, W + .12f}), hard({L - .1f, 0, -W - .12f}, {L, h - .5f, W + .12f}, SF_METAL);
+      }
+      const Finish comb = S(0xe8c020, M_PLAIN, .5f);
+      box({-.5f, 0, -W}, {0, .006f, W}, steel, false), box({-.06f, 0, -W}, {0, .009f, W}, comb, false);
+      box({L - .42f, h - .06f, -W}, {L + .5f, h + .006f, W}, steel, false), box({L - .42f, h, -W}, {L - .36f, h + .009f, W}, comb, false);
+      home();
+    }
+    void slant(float u0, float u1, float up, float c) {
+      g.st = pane;
+      for (float n : {-.012f, .012f}) {
+        const vec3 a{u0, u0 * up + .18f, c + n}, b{u1, u1 * up + .18f, c + n}, q{0, .74f, 0};
+        n > 0 ? g.quad(a, b, b + q, a + q) : g.quad(b, a, a + q, b + q);
+      }
+    }
+    void lamp(vec3 p, float power, float r, vec3 c = {1, .95f, .86f}) { k.lights.push_back({to(p), c * power, r, {0, 0, 0}, 0}); }
+    void tableSet(const AirHall::Table &q, unsigned seat) {
+      if (!t.has(q.p.x, q.p.z)) return;
+      at(q.p);
+      rod({0, 0, 0}, {0, .03f, 0}, .24f, dark, 12), rod({0, 0, 0}, {0, .72f, 0}, .035f, steel, 6), rod({0, .72f, 0}, {0, .75f, 0}, .42f, S(0xf0eee8, M_PLAIN, .25f), 18);
+      k.solid(SOL_CYL, q.p, {.42f, 0, .42f}, 0, q.p.y, q.p.y + .75f, q.p.y + .75f, SF_WOOD, true);
+      Rng r((int)(q.p.x * 3 + q.p.z));
+      for (int i = 0; i < 2; i++)
+        if (r.chance(.6f)) {
+          const float a = r.r(0, 6), c = cosf(a) * .22f, s = sinf(a) * .22f;
+          rod({c, .75f, s}, {c, .83f, s}, .035f, white, 8);
+          box({-c - .13f, .75f, -s - .10f}, {-c + .13f, .765f, -s + .10f}, S(0x8a5a30, M_PLAIN, .6f), false);
+        }
+      for (int i = 0; i < q.seats; i++) {
+        const float a = AirHall::seatAngle(q, i);
+        at(q.p + vec3{cosf(a) * .80f, 0, sinf(a) * .80f}, a);
+        box({-.20f, .42f, -.20f}, {.20f, .46f, .20f}, S(seat, M_PLAIN, .4f), false);
+        box({.17f, .5f, -.19f}, {.20f, .84f, .19f}, S(seat, M_PLAIN, .4f), false);
+        m.st = steel;
+        for (float u : {-.17f, .17f})
+          for (float v : {-.17f, .17f}) m.bbox({u - .012f, 0, v - .012f}, {u + .012f, u > 0 ? .84f : .42f, v + .012f}, 4);
+        k.solid(SOL_BOX, to({0, 0, 0}), {.2f, 0, .2f}, yaw, q.p.y, q.p.y + .46f, q.p.y + .46f, SF_WOOD, true);
+      }
+      home();
+    }
+    void palm(vec3 p, float h, unsigned leaf) {  // a green tree in a tub
+      if (!t.has(p.x, p.z)) return;
+      at(p);
+      rod({0, 0, 0}, {0, .62f, 0}, .62f, white, 20), rod({0, .56f, 0}, {0, .63f, 0}, .56f, S(0x3b2c20, M_ROOF), 16);
+      k.solid(SOL_CYL, p, {.62f, 0, .62f}, 0, p.y, p.y + .62f, p.y + .62f, SF_CONCRETE);
+      rod({0, .6f, 0}, {.05f, h * .62f, .04f}, .055f, S(0x5a4632, M_WOOD, .9f, 0, 1), 7);
+      Rng r((int)(p.x * 7 + p.z));
+      m.st = S(leaf, M_LEAF, .9f);
+      home();
+      for (int i = 0; i < 4; i++) k.foliage(m, p + vec3{r.r(-.4f, .4f), h * (.58f + .11f * i), r.r(-.4f, .4f)}, {h * .24f, h * .13f, h * .24f}, 90, r, .15f);
+    }
+    void seats(float x0, int n, float y, float z, float back, unsigned col) {  // a row on a beam; back: where their backs are
+      const float x1 = x0 + .06f + n * .64f;
+      m.st = steel;
+      m.bbox({x0, y + .32f, z - .04f}, {x1, y + .38f, z + .04f});
+      for (float u : {x0 + .8f, x1 - .8f}) m.bbox({u - .04f, y, z - .25f}, {u + .04f, y + .34f, z + .25f}, 4);
+      for (int k = 0; k < n; k++) {
+        const float u = x0 + .35f + k * .64f;
+        m.st = S(col, M_PLAIN, .45f);
+        m.bbox({u - .27f, y + .38f, z - .25f}, {u + .27f, y + .48f, z + .25f}, 4);
+        m.roundBox({u, y + .74f, z + back * .24f}, {.27f, .26f, .045f}, .04f);
+      }
+      hard({x0, y, z - .3f}, {x1, y + .46f, z + .3f}, SF_METAL);
+      hard({x0, y + .46f, z + back * .2f - .06f}, {x1, y + 1.0f, z + back * .2f + .06f}, SF_METAL, true);
+    }
+    void island(vec3 p, float len_, unsigned leaf) {  // plants in a long tub of wood, with a seat on both sides
+      if (!t.has(p.x, p.z)) return;
+      at(p);
+      const float w = len_ * .5f;
+      box({-w, 0, -.45f}, {w, .72f, .45f}, oak, true, SF_WOOD), box({-w + .08f, .70f, -.37f}, {w - .08f, .725f, .37f}, S(0x3b2c20, M_ROOF), false);
+      for (float s : {-1.f, 1.f}) box({-w, .36f, s < 0 ? -1.0f : .45f}, {w, .44f, s < 0 ? -.45f : 1.0f}, S(0xe6e2d8, M_PLAIN, .35f)), box({-w + .2f, 0, s < 0 ? -.85f : .45f}, {w - .2f, .36f, s < 0 ? -.45f : .85f}, dark, true);
+      home();
+      Rng r((int)fabsf(p.x * 5 + p.z));
+      m.st = S(leaf, M_LEAF, .9f);
+      k.foliage(m, p + vec3{0, .98f, 0}, {w - .1f, .30f, .36f}, (int)(len_ * 55), r, .15f, .04f);
+      for (int i = 0; i < 2; i++) {
+        const float x = p.x + (i ? .27f : -.27f) * len_, h = r.r(2.5f, 3.2f);
+        rod({x, p.y + .7f, p.z}, {x + .05f, p.y + h * .75f, p.z}, .04f, S(0x5a4632, M_WOOD, .9f, 0, 1), 6);
+        m.st = S(leaf, M_LEAF, .9f);
+        for (int e = 0; e < 3; e++) k.foliage(m, {x + r.r(-.2f, .2f), p.y + h * (.68f + .13f * e), p.z + r.r(-.15f, .15f)}, {.62f, .34f, .55f}, 60, r, .14f);
+      }
+    }
+    void ring(vec3 p, unsigned leaf) {  // a tree with a round bench
+      if (!t.has(p.x, p.z)) return;
+      rod(p, p + vec3{0, .40f, 0}, 1.25f, dark, 28), rod(p + vec3{0, .40f, 0}, p + vec3{0, .47f, 0}, 1.4f, oak, 28), rod(p, p + vec3{0, .80f, 0}, .72f, white, 24), rod(p + vec3{0, .74f, 0}, p + vec3{0, .81f, 0}, .64f, S(0x3b2c20, M_ROOF), 20);
+      k.solid(SOL_CYL, p, {1.4f, 0, 1.4f}, 0, p.y, p.y + .47f, p.y + .47f, SF_WOOD), k.solid(SOL_CYL, p, {.72f, 0, .72f}, 0, p.y, p.y + .8f, p.y + .8f, SF_WOOD);
+      Rng r((int)fabsf(p.x * 5 + p.z));
+      rod(p + vec3{0, .8f, 0}, p + vec3{.05f, 2.9f, 0}, .06f, S(0x5a4632, M_WOOD, .9f, 0, 1), 7);
+      m.st = S(leaf, M_LEAF, .9f);
+      for (int e = 0; e < 4; e++) k.foliage(m, p + vec3{r.r(-.4f, .4f), 2.5f + .42f * e, r.r(-.4f, .4f)}, {1.05f, .45f, 1.05f}, 90, r, .16f);
+    }
+    void vending(vec3 p, float a, unsigned col) {
+      if (!t.has(p.x, p.z)) return;
+      at(p, a);  // its front is at +z
+      box({-.5f, 0, -.4f}, {.5f, 1.95f, .4f}, S(col, M_PLAIN, .35f)), box({-.42f, .75f, .4f}, {.22f, 1.8f, .41f}, S(0xdff0ff, M_GLOW, .4f, .12f), false), box({.28f, 1.0f, .4f}, {.42f, 1.5f, .42f}, dark, false);
+      Rng r((int)fabsf(p.x * 3));
+      for (int i = 0; i < 4; i++) goods(-.40f, .20f, .78f + i * .26f, .405f, .43f, r, .19f, 0);
+      home();
+    }
+    // ---- the shops ----
+    void goods(float x0, float x1, float y, float z0, float z1, Rng &r, float hMax, int tone) {  // things in a row on a shelf
+      static const unsigned c0[] = {0xd8402a, 0xf0c030, 0x2a7ab0, 0xf4efe2, 0x3a8a4a, 0xc85a9a, 0x20242a, 0xe88a30}, c1[] = {0x24402a, 0x4a1c22, 0x5a3a18, 0x1c2c1e, 0x6a5a28, 0x2a1418, 0xa08030, 0x30281c},
+                            c2[] = {0xe8c8d0, 0xd8b060, 0xb0d0e0, 0xf4f0f0, 0xc0a0d0, 0x202028, 0xe0e4e8, 0xc07890}, c3[] = {0x6b3f22, 0x8a5a30, 0xe8dcc0, 0xc04030, 0xd0a040, 0x4a2a18, 0xf0e8d8, 0x3a6a4a};
+      const unsigned *c = tone == 1 ? c1 : tone == 2 ? c2 : tone == 3 ? c3 : c0;
+      for (float u = x0 + .06f; u < x1 - .1f;) {
+        const float w = tone == 1 ? .085f : tone == 2 ? r.r(.05f, .11f) : r.r(.09f, .30f), h = tone == 1 ? r.r(.29f, .33f) : r.r(.35f, 1) * hMax;
+        m.st = S(c[r.i(8)], M_PLAIN, tone == 1 ? .12f : .4f);
+        m.bbox({u, y, z0}, {std::min(u + w, x1), y + h, z1}, 4);
+        if (tone == 1) m.bbox({u + .027f, y + h, (z0 + z1) * .5f - .015f}, {u + .057f, y + h + .08f, (z0 + z1) * .5f + .015f}, 4);
+        u += w + (tone ? r.r(.02f, .06f) : r.r(.01f, .05f));
+      }
+    }
+    void till(float x, float z, Finish f) {
+      box({x - .85f, 0, z - .32f}, {x + .85f, 1.0f, z + .32f}, f, true, SF_WOOD);
+      box({x - .90f, 1.0f, z - .37f}, {x + .90f, 1.04f, z + .37f}, S(0xe6e2d8, M_STONE, .3f, 0, .4f), false);
+      box({x - .1f, 1.04f, z - .15f}, {x + .28f, 1.32f, z - .08f}, dark, false), box({x - .1f, 1.04f, z - .1f}, {x + .28f, 1.12f, z + .2f}, dark, false);
+    }
+    void shop(const AirHall::Unit &q) {
+      if (!t.has(q.x, q.z + q.dir * q.d * .5f)) return;
+      const AirHall::Name &nm = AirHall::name(q.name);
+      const float W = q.w * .5f, D = q.d, T = q.level == 1 && q.dir > 0 && fabsf(q.x - H::MID) > H::W2 ? 4.0f : q.level == 2 ? 4.0f : 4.6f;
+      const Finish c = S(nm.col, M_PLAIN, .4f);
+      const int kind = nm.kind, seed = (int)fabsf(q.x * 3) + q.level * 97 + q.name;
+      Rng r(seed);
+      at({q.x, AirHall::level(q.level), q.z}, q.yaw());
+      if (kind == H::WC) {  // two ways in round a corner
+        box({-W, 0, D - .5f}, {-W + 1.4f, T, D}, wall), box({-1.3f, 0, D - .5f}, {1.3f, T, D}, wall), box({W - 1.4f, 0, D - .5f}, {W, T, D}, wall);
+        box({-W, 2.4f, D - .5f}, {W, T, D}, wall);
+        box({-W, 0, 0}, {-W + .15f, T, D - .5f}, wall), box({W - .15f, 0, 0}, {W, T, D - .5f}, wall), box({-.1f, 0, 0}, {.1f, T, D - .5f}, wall);
+        const Finish tile = glaze(1, 0xdfe8ea, .12f);
+        box({-W, 0, D - 2.6f}, {W, T, D - 2.4f}, tile);
+        box({-W, 2.6f, D - 2.4f}, {W, 2.65f, D - .5f}, glow, false);
+        for (float s : {-1.f, 1.f}) pic({s * (W * .5f + .7f), 2.75f, D + .01f}, .62f, .62f, {0, 0, 1}, s < 0 ? N::wc[0] : N::wc[1], .7f);
+        pic({0, 3.45f, D + .01f}, 4.6f, .32f, {0, 0, 1}, N::shops[q.name], .7f);
+        home();
+        return;
+      }
+      const bool bright = kind == H::SCENT, open_ = kind == H::DESK || (kind == H::CAFE && q.level == 2), low = kind == H::CASES || kind == H::BOTTLES;
+      const Finish side = bright ? S(0xf6f4f2, M_PLAIN, .3f) : low ? S(nm.col, M_PLAIN, .5f) : kind == H::CLOTHES ? S(0xd9cfc2, M_PLAIN, .6f) : S(0xe6dfd0, M_PLAIN, .6f),
+                   ground = kind == H::CAFE ? glaze(2, 0x8a6a4c, .35f) : low ? S(0x4a3426, M_WOOD, .35f) : kind == H::GOODS ? S(0xb89a70, M_WOOD, .4f) : S(0xd8d4cc, M_STONE, .25f, 0, .3f);
+      box({-W, 0, .0f}, {W, .012f, D}, ground, false);
+      box({-W, 0, 0}, {W, T, .12f}, side);
+      if (!open_)
+        for (float s : {-1.f, 1.f}) box({s < 0 ? -W : W - .16f, 0, .12f}, {s < 0 ? -W + .16f : W, T, D}, side);
+      const float zf = open_ ? D - 2.2f : D - .35f;
+      box({-W, 2.95f, zf - .2f}, {W, 3.75f, zf + .2f}, c);
+      if (T > 3.76f && !open_) box({-W, 3.75f, zf - .1f}, {W, T, zf + .1f}, side, false);
+      pic({0, 3.35f, zf + .212f}, std::min(q.w - 1, 8.4f), .578f, {0, 0, 1}, N::shops[q.name], .45f);
+      if (!open_) {
+        box({-W, 3.0f, .1f}, {W, 3.05f, zf}, S(0xf2f0ea, M_PLAIN, .7f), false);
+        m.st = glow;
+        for (float z : {1.8f, 4.0f, 6.0f})
+          if (z < zf - .5f) m.bbox({-W + .8f, 2.97f, z - .09f}, {W - .8f, 2.995f, z + .09f});
+      }
+      lamp({0, 2.7f, D * .5f}, bright ? 3.2f : 2.4f, 8.5f, low ? vec3{1, .84f, .62f} : vec3{1, .93f, .82f});
+      const int tone = kind == H::BOTTLES ? 1 : bright || kind == H::CASES ? 2 : nm.kind == H::GOODS && (q.name == 4 || q.name == 7 || q.name == 5) ? 3 : 0;
+      if (kind == H::GOODS || kind == H::BOTTLES || kind == H::SCENT) {
+        const int rows = bright ? 5 : 4;
+        for (int i = 0; i < rows; i++) {  // along the back and the left side
+          const float y = .3f + i * (2.3f / rows);
+          box({-W + .2f, y - .035f, .12f}, {W - .2f, y, .62f}, bright ? white : oak, false);
+          goods(-W + .25f, W - .25f, y, .2f, .5f, r, 2.3f / rows - .12f, tone);
+          if (bright) m.st = glow, m.bbox({-W + .2f, y + .40f, .121f}, {W - .2f, y + .425f, .135f});
+        }
+        hard({-W, 0, .1f}, {W, 2.7f, .66f}, SF_WOOD);
+        const int isl = q.w > 10 ? 2 : 1;
+        for (int i = 0; i < isl; i++) {  // tables to walk round
+          const float x = -W + 2.7f + i * 3.7f, z = D * .5f + .1f;
+          box({x - 1.25f, 0, z - .55f}, {x + 1.25f, .82f, z + .55f}, bright ? white : tone == 1 ? S(0x6b4526, M_WOOD, .5f) : oak, true, SF_WOOD);
+          for (int e = 0; e < 2; e++) goods(x - 1.2f, x + 1.2f, .82f, z - .48f + e * .52f, z - .1f + e * .52f, r, .32f, tone);
+          box({x - 1.0f, 1.2f, z - .14f}, {x + 1.0f, 1.23f, z + .14f}, bright ? white : oak, false);
+          for (float s : {-.95f, .95f}) m.st = steel, m.bbox({x + s - .02f, .82f, z - .02f}, {x + s + .02f, 1.2f, z + .02f});
+          goods(x - .95f, x + .95f, 1.23f, z - .1f, z + .1f, r, .24f, tone);
+        }
+        till(W - 1.9f, D - 1.5f, c);
+        if (q.name != 6) {  // what is new, right at the front
+          box({-W + .9f, 0, D - 1.9f}, {-W + 2.7f, .7f, D - 1.0f}, bright ? white : c, true, SF_WOOD);
+          for (int e = 0; e < 3; e++) goods(-W + 1.0f + e * .2f, -W + 2.6f - e * .2f, .7f + e * .24f, D - 1.8f + e * .12f, D - 1.1f - e * .12f, r, .24f, tone);
+        }
+        if (q.name == 6) {  // the toys: a big aeroplane of wood hangs over them, and a bear sits in front
+          box({-1.4f, 2.4f, 3.6f}, {1.4f, 2.62f, 3.82f}, S(0xf0c030, M_PLAIN, .4f), false), box({-.4f, 2.5f, 2.6f}, {.3f, 2.55f, 4.8f}, S(0xd8402a, M_PLAIN, .4f), false), box({-1.4f, 2.6f, 3.68f}, {-1.05f, 2.95f, 3.74f}, S(0x2a7ab0, M_PLAIN, .4f), false);
+          m.st = S(0xa8703c, M_CLOTH, .95f);
+          m.ball({-W + 1.1f, .45f, D - 1.2f}, {.42f, .45f, .38f}), m.ball({-W + 1.1f, 1.08f, D - 1.2f}, {.3f, .28f, .28f});
+          for (float s : {-1.f, 1.f}) m.ball({-W + 1.1f + s * .22f, 1.33f, D - 1.2f}, {.1f, .1f, .07f}, 10, 6), m.ball({-W + 1.1f + s * .30f, .18f, D - .85f}, {.15f, .15f, .3f}, 10, 6);
+          hard({-W + .65f, 0, D - 1.6f}, {-W + 1.55f, 1.3f, D - .8f}, SF_WOOD);
+        }
+      } else if (kind == H::CLOTHES) {
+        for (float s : {-1.f, 1.f})
+          for (int i = 0; i < 2; i++) {  // rails with coats, along the back and in the room
+            const float x0 = s < 0 ? -W + .6f : .5f, x1 = s < 0 ? -.5f : W - .6f, z = i ? D * .5f : .5f;
+            if (i && s > 0) continue;
+            rod({x0, 1.75f, z}, {x1, 1.75f, z}, .02f, steel, 6);
+            for (float x : {x0, x1}) rod({x, 0, z}, {x, 1.75f, z}, .02f, steel, 6);
+            static const unsigned cloth[] = {0x2a3040, 0x7a3028, 0xb8a080, 0x506048, 0xd8d0c0, 0x181a1e, 0x8a6a9a, 0x3a5a80};
+            for (float x = x0 + .12f; x < x1 - .1f; x += r.r(.07f, .13f)) {
+              m.st = S(cloth[r.i(8)], M_CLOTH, .9f);
+              const float h = r.r(.7f, 1.05f);
+              m.bbox({x - .022f, 1.68f - h, z - .22f}, {x + .022f, 1.68f, z + .22f});
+            }
+            hard({x0, 0, z - .2f}, {x1, 1.7f, z + .2f}, SF_WOOD, true);
+          }
+        box({.6f, 0, D * .5f - .5f}, {2.6f, .75f, D * .5f + .5f}, oak, true, SF_WOOD), goods(.65f, 2.55f, .75f, D * .5f - .4f, D * .5f + .4f, r, .2f, 3);
+        for (float s : {-1.f, 0.f}) {  // figures in the window
+          const float x = s * 1.5f - W + 2.6f, z = D - 1.1f;
+          rod({x, 0, z}, {x, .04f, z}, .26f, steel, 14), rod({x, 0, z}, {x, .8f, z}, .02f, steel, 6);
+          m.st = S(s ? 0x7a2a34 : 0x2a3a5a, M_CLOTH, .9f);
+          m.cyl({x, .55f, z}, {x, 1.12f, z}, .26f, .16f, 14), m.cyl({x, 1.12f, z}, {x, 1.46f, z}, .16f, .20f, 14);
+          m.st = S(0xe8ddd0, M_PLAIN, .35f);
+          m.cyl({x, 1.46f, z}, {x, 1.56f, z}, .05f, .05f, 8), m.ball({x, 1.68f, z}, {.09f, .13f, .11f}, 12, 8);
+          hard({x - .24f, 0, z - .24f}, {x + .24f, 1.7f, z + .24f}, SF_WOOD, true);
+        }
+        till(W - 1.9f, D - 1.5f, c);
+      } else if (kind == H::CASES) {
+        const Finish gold = S(0xd8b050, M_METAL, .25f, 0, .8f);
+        auto case_ = [&](float x0, float x1, float z0, float z1) {
+          box({x0, 0, z0}, {x1, .85f, z1}, S(0x3a2a1e, M_WOOD, .3f), false), box({x0 + .03f, .85f, z0 + .03f}, {x1 - .03f, .87f, z1 - .03f}, S(0x20302a, M_CLOTH, .95f), false);
+          sheet({x0, 0, z0}, {x1, 0, z0}, .85f, 1.12f), sheet({x0, 0, z1}, {x1, 0, z1}, .85f, 1.12f), sheet({x0, 0, z0}, {x0, 0, z1}, .85f, 1.12f), sheet({x1, 0, z0}, {x1, 0, z1}, .85f, 1.12f);
+          g.st = pane, g.quad({x0, 1.12f, z1}, {x1, 1.12f, z1}, {x1, 1.12f, z0}, {x0, 1.12f, z0});
+          for (float x = x0 + .2f; x < x1 - .1f; x += .27f)
+            for (float z : {lerp(z0, z1, .3f), lerp(z0, z1, .7f)}) rod({x, .87f, z}, {x, .95f, z}, .045f, r.chance(.5f) ? gold : S(0xd4dadc, M_METAL, .2f, 0, .8f), 9), rod({x, .95f, z}, {x, .957f, z}, .034f, S(0x101418, M_PLAIN, .1f), 9);
+          hard({x0, 0, z0}, {x1, 1.13f, z1}, SF_WOOD);
+        };
+        case_(-W + 1, W - 3.6f, 1.6f, 2.2f), case_(-W + 1.2f, -W + 3.4f, 4.0f, 4.7f), case_(-W + 5.0f, -W + 7.2f, 4.0f, 4.7f);
+        for (int i = 0; i < 5; i++) {  // niches with light in the back
+          const float x = -W + 1.2f + i * (q.w - 2.4f) / 4.f;
+          box({x - .5f, 1.2f, .12f}, {x + .5f, 2.2f, .16f}, glow, false), box({x - .5f, 1.52f, .12f}, {x + .5f, 1.55f, .40f}, S(0xe8e0d0, M_PLAIN, .3f), false);
+          for (int e = 0; e < 3; e++) rod({x - .3f + e * .3f, 1.55f, .28f}, {x - .3f + e * .3f, 1.68f, .28f}, .05f, gold, 10);
+        }
+        till(W - 1.9f, D - 1.5f, c);
+      } else if (kind == H::CAFE) {
+        box({-W + .3f, 0, 1.75f}, {W - 1.6f, 1.05f, 2.45f}, c, true, SF_WOOD), box({-W + .25f, 1.05f, 1.7f}, {W - 1.55f, 1.10f, 2.55f}, S(0x4a3628, M_WOOD, .3f), false);
+        for (int i = 0; i < 2; i++) {  // the case with what there is to eat
+          const float x = -W + 1.5f + i * 2.5f;
+          box({x - 1, 1.1f, 1.85f}, {x + 1, 1.14f, 2.4f}, white, false), box({x - 1, 1.5f, 1.85f}, {x + 1, 1.53f, 2.4f}, white, false);
+          sheet({x - 1, 0, 2.41f}, {x + 1, 0, 2.41f}, 1.1f, 1.55f);
+          for (int e = 0; e < 7; e++) {
+            m.st = S(e % 3 ? 0xc8883c : 0x8a4a28, M_PLAIN, .6f);
+            m.ball({x - .85f + e * .28f, 1.18f, 2.1f}, {.10f, .06f, .12f}, 8, 5);
+          }
+        }
+        box({W - 3.6f, 1.1f, 1.8f}, {W - 2.6f, 1.55f, 2.3f}, S(0xc8ccd0, M_METAL, .25f, 0, .8f), false), box({W - 3.5f, 1.55f, 1.9f}, {W - 2.7f, 1.62f, 2.2f}, dark, false);  // the coffee machine
+        box({-W + .3f, 0, .12f}, {W - .3f, .95f, .66f}, steel, true, SF_METAL);
+        box({-W + .4f, 1.5f, .12f}, {W * .1f, 2.6f, .2f}, dark, false), box({W * .1f + .4f, 1.5f, .12f}, {W - .4f, 2.6f, .2f}, dark, false);
+        pic({(-W + .4f + W * .1f) * .5f, 2.05f, .215f}, W * 1.0f, 1.0f, {0, 0, 1}, N::menu, .8f), pic({(W * .1f + W) * .5f, 2.05f, .215f}, W * .8f, 1.0f, {0, 0, 1}, N::menu, .8f);
+        for (int i = 0; i < 5; i++) rod({W * .1f + .5f + i * .12f, .95f, .4f}, {W * .1f + .5f + i * .12f, 1.1f, .4f}, .045f, white, 8);
+        if (q.level < 2)
+          for (int i = 0; i < 3; i++) {  // high tables
+            const float x = -W + 1.7f + i * (q.w - 3.4f) / 2.f, z = D - 1.5f;
+            rod({x, 0, z}, {x, 1.05f, z}, .03f, steel, 6), rod({x, 1.05f, z}, {x, 1.08f, z}, .34f, wood, 16), rod({x, 0, z}, {x, .03f, z}, .22f, dark, 12);
+            hard({x - .2f, 0, z - .2f}, {x + .2f, 1.08f, z + .2f}, SF_WOOD, true);
+            for (float s : {-.62f, .62f}) rod({x + s, .70f, z}, {x + s, .75f, z}, .17f, leather, 12), rod({x + s, 0, z}, {x + s, .7f, z}, .025f, steel, 6);
+          }
+      } else {  // a counter with somebody behind it
+        const float z = D - 1.8f;
+        box({-W + .4f, 0, z - .35f}, {W - .4f, 1.05f, z + .3f}, c, true, SF_WOOD), box({-W + .35f, 1.05f, z - .4f}, {W - .35f, 1.09f, z + .36f}, S(0xe6e2d8, M_STONE, .3f, 0, .4f), false);
+        for (float s : {-.25f, .25f}) box({s * q.w - .5f, 1.09f, z - .2f}, {s * q.w - .05f, 1.42f, z - .14f}, dark, false);
+        if (q.name == 32 || q.name == 22) {  // luggage on shelves
+          static const unsigned bag[] = {0x22262c, 0x7a2320, 0x2a4a6a, 0x3c5a34, 0x8a6a3a, 0x55585c};
+          for (int i = 0; i < 3; i++) {
+            box({-W + .3f, .2f + i * .85f, .12f}, {W - .3f, .24f + i * .85f, .9f}, steel, false);
+            for (float x = -W + .7f; x < W - .7f; x += r.r(.55f, .9f)) m.st = S(bag[r.i(6)], M_CLOTH, .7f), m.roundBox({x, .24f + i * .85f + .28f, .5f}, {r.r(.16f, .26f), .28f, .3f}, .05f);
+          }
+        } else {
+          for (int i = 0; i < 3; i++) box({-W + 1 + i * (q.w - 4.4f) / 2.f, 1.3f, .12f}, {-W + 3.4f + i * (q.w - 4.4f) / 2.f, 2.75f, .16f}, i == 1 ? S(0xf4f1e8, M_PLAIN, .4f) : S(i ? 0x7fb0c8 : 0xd0a860, M_PLAIN, .4f), false), pic({-W + 2.2f + i * (q.w - 4.4f) / 2.f, 2.03f, .17f}, 2.3f, .96f, {0, 0, 1}, N::ad[(seed + i) % 6], .5f);
+          box({-W + .4f, 0, .12f}, {-W + 2.4f, 1.1f, .6f}, steel, true, SF_METAL);
+        }
+      }
+      home();
+    }
+  };
   void airTerminal(const Rect &t, bool fine) {
     typedef Airport A;
+    typedef AirHall H;
+    typedef AirSigns N;
     if (!t.meets(-3080, -1962, 600, 890)) return;
-    const float Y = NJ_Y, F = Y + CURB, ZW = 662;  // ZW: the wall between the public hall and the gates
-    MB m = mb(), g(&glass);
-    const Finish white = S(0xe9ebec, M_PLAIN, .35f), frame = S(0xc4c9cc, M_PLAIN, .3f), wall = S(0xe4e1d8, M_PLAIN, .6f), dark = S(0x2b3138, M_PLAIN, .4f), tile = S(0xc9c4b8, M_PLAIN, .12f),
-                 carpet = S(0x4d545c, M_CLOTH, .9f), steel = S(0xb9bec2, M_PLAIN, .28f), pane = S(0xa9c4cc, M_PANE, .05f), farPane = S(0x4e6a78, M_PLAIN, .12f, 0, .4f);
+    const float Y = NJ_Y, F = H::F, F1 = H::level(1), F2 = H::level(2);
+    Hall h(*this, t);
+    MB &m = h.m, &g = h.g;
+    const Finish white = h.white, frame = h.frame, wall = h.wall, dark = h.dark, steel = h.steel, pane = h.pane, farPane = S(0x4e6a78, M_PLAIN, .12f, 0, .4f), carpet = S(0x4d545c, M_CLOTH, .9f),
+                 terrazzo = glaze(2, 0xd2cec4, .16f), pale = glaze(2, 0xe2e0da, .14f), oak = S(0xb08a58, M_WOOD, .4f);
     auto box = [&](vec3 lo, vec3 hi, Finish f, bool hard = true, int surf = SF_CONCRETE, int skip = 0) {
       m.st = f;
       m.bbox(lo, hi, skip);
       if (hard && fine) solidBox(lo, hi, surf);
     };
-    auto north = [&](float x, float y, float z, float w, float h, vec4 uv, float e = .5f) { sign({x + w * .5f, y, z}, {-w, 0, 0}, {0, h, 0}, uv, e); };  // read from the street side
-    auto south = [&](float x, float y, float z, float w, float h, vec4 uv, float e = .5f) { sign({x - w * .5f, y, z}, {w, 0, 0}, {0, h, 0}, uv, e); };
+    auto north = [&](float x, float y, float z, float w, float hh, vec4 uv, float e = .5f) { sign({x + w * .5f, y, z}, {-w, 0, 0}, {0, hh, 0}, uv, e); };  // read from the street side
     auto light = [&](vec3 p, vec3 c, float r) { lights.push_back({p, c, r, {0, 0, 0}, 0}); };
-    typedef AirSigns N;
+    const vec3 day{1, .96f, .88f};
     const float BAY = 14;
     for (int i = 0; i < 30; i++) {
-      const float a = A::TX0 + i * BAY, b = a + BAY, c = (a + b) * .5f;
+      const float a = A::TX0 + i * BAY, b = a + BAY, c = (a + b) * .5f, u = fabsf(c - H::MID);
       if (c < t.x0 || c >= t.x1) continue;
       const bool nn = t.has(c, 645), ss = t.has(c, 680);
       // the roof, a white wave with a strip of glass along its ridge
@@ -31311,7 +31965,7 @@ struct Kit {
       for (int k = 0; k < k0; k++) {
         const float z0 = 628 + 74.f * k / k0, z1 = 628 + 74.f * (k + 1) / k0, zm = (z0 + z1) * .5f, y0 = airRoof(z0), y1 = airRoof(z1);
         if (!(zm < 660 ? nn : ss)) continue;
-        const bool sky = fine && (k == 7 || k == 8);
+        const bool sky = fine && (k == 4 || k == 5 || k == 11);
         MB &q = sky ? g : m;
         q.st = sky ? pane : white;
         q.quad({a, y1 + .35f, z1}, {a, y0 + .35f, z0}, {b, y0 + .35f, z0}, {b, y1 + .35f, z1});
@@ -31319,62 +31973,118 @@ struct Kit {
           q.st = sky ? pane : S(0xf2f0ea, M_PLAIN, .7f);
           q.quad({a, y0, z0}, {a, y1, z1}, {b, y1, z1}, {b, y0, z0});
           solidBox({a, std::min(y0, y1), z0}, {b, std::max(y0, y1) + .35f, z1}, SF_METAL);
+          m.st = frame;
+          if (!sky)
+            for (int e = 1; e < 4; e++) {  // ribs of the ceiling
+              const float x = a + e * 3.5f;
+              m.quad({x - .05f, y0 - .10f, z0}, {x - .05f, y1 - .10f, z1}, {x + .05f, y1 - .10f, z1}, {x + .05f, y0 - .10f, z0});
+              m.quad({x - .05f, y0, z0}, {x - .05f, y1, z1}, {x - .05f, y1 - .10f, z1}, {x - .05f, y0 - .10f, z0});
+              m.quad({x + .05f, y0 - .10f, z0}, {x + .05f, y1 - .10f, z1}, {x + .05f, y1, z1}, {x + .05f, y0, z0});
+            }
         }
       }
       for (float z : {628.f, 702.f})
         if (z < 660 ? nn : ss) box({a, airRoof(z) - .1f, z - .1f}, {b, airRoof(z) + .45f, z + .1f}, frame, false);
-      // floors
-      if (nn) box({a, Y - .3f, A::TZ0}, {b, F, 660}, tile, true, SF_CONCRETE, 4);
-      if (ss) {
-        box({a, Y - .3f, 660}, {b, F, 676}, tile, true, SF_CONCRETE, 4);
-        box({a, Y - .3f, 676}, {b, F, A::TZ1}, carpet, true, SF_CONCRETE, 4);
-      }
-      // glass fronts between slim posts, open where the doors are
+      if (nn) box({a, Y - .3f, A::TZ0}, {b, F, 660}, terrazzo, true, SF_CONCRETE, 4);
+      if (ss) box({a, Y - .3f, 660}, {b, F, A::TZ1}, terrazzo, true, SF_CONCRETE, 4);
+      // the front: glass between slim posts, open where the doors are. Towards the field the lowest floor is closed, there the bags are sorted
       for (int s = 0; s < 2; s++) {
         if (!(s ? ss : nn)) continue;
-        const float z = s ? A::TZ1 : A::TZ0, top = airRoof(z);
+        const float z = s ? A::TZ1 : A::TZ0, top = airRoof(z), low = s ? F1 : F;
+        if (s) {
+          box({a, Y, z - .15f}, {b, F1, z + .15f}, S(0xd4d2ca, M_PLAIN, .6f));
+          for (int e = 0; e < 4; e++) box({a + e * 3.5f - .04f, Y, z + .14f}, {a + e * 3.5f + .04f, F1, z + .19f}, frame, false);
+          if (i % 3 == 0) box({c - 1.7f, F, z + .15f}, {c + 1.7f, F + 3.1f, z + .2f}, S(0x7c868c, M_CORRUGATE, .5f), false);
+        }
         if (!fine) {
           m.st = farPane;
-          s ? m.quad({a, F, z}, {b, F, z}, {b, top, z}, {a, top, z}) : m.quad({b, F, z}, {a, F, z}, {a, top, z}, {b, top, z});
+          s ? m.quad({a, low, z}, {b, low, z}, {b, top, z}, {a, top, z}) : m.quad({b, low, z}, {a, low, z}, {a, top, z}, {b, top, z});
           continue;
         }
         for (int j = 0; j < 4; j++) {
-          const float u = a + j * 3.5f, v = u + 3.5f, w = (u + v) * .5f;
+          const float x0 = a + j * 3.5f, x1 = x0 + 3.5f, w = (x0 + x1) * .5f;
           bool open = false;
           for (int d = 0; d < 6; d++) open |= s ? fabsf(w - gateX(d)) < 1.8f : d < 4 && fabsf(w - doorX(d)) < 3.6f;
-          box({u - .07f, F, z - .12f}, {u + .07f, top, z + .12f}, frame);
+          box({x0 - .07f, low, z - .12f}, {x0 + .07f, top, z + .12f}, frame);
           const float sill = open ? 3.0f : 0;
-          if (!open) box({u, F, z - .1f}, {v, F + .35f, z + .1f}, frame);
-          box({u, F + 3.0f, z - .09f}, {v, F + 3.14f, z + .09f}, frame);
+          if (!open) box({x0, low, z - .1f}, {x1, low + .35f, z + .1f}, frame);
+          for (float y : {low + 3.0f, F1 + 5.2f, F1})
+            if (y > low + .5f) box({x0, y, z - .09f}, {x1, y + .14f, z + .09f}, frame, false);
           g.st = pane;
           for (float o : {-.02f, .02f}) {
-            const float y = F + sill;
-            o > 0 ? g.quad({u, y, z + o}, {v, y, z + o}, {v, top, z + o}, {u, top, z + o}) : g.quad({v, y, z + o}, {u, y, z + o}, {u, top, z + o}, {v, top, z + o});
+            const float y = low + sill;
+            o > 0 ? g.quad({x0, y, z + o}, {x1, y, z + o}, {x1, top, z + o}, {x0, top, z + o}) : g.quad({x1, y, z + o}, {x0, y, z + o}, {x0, top, z + o}, {x1, top, z + o});
           }
-          solidBox({u, F + sill, z - .06f}, {v, top, z + .06f}, SF_METAL);
+          solidBox({x0, low + sill, z - .06f}, {x1, top, z + .06f}, SF_METAL);
         }
       }
       if (!fine) continue;
-      // white columns that fork below the roof
+      // white columns through all floors, forked below the roof
       if (i & 1)
-        for (float z : {646.f, 687.f})
+        for (float z : {647.2f, 681.f})
           if (z < 660 ? nn : ss) {
+            const float r = airRoof(z);
             m.st = white;
-            const float h = airRoof(z);
-            m.cyl({a, F, z}, {a, h - 4, z}, .34f, .28f, 16, false);
+            const float w = fabsf(a - H::MID) < (z < 660 ? H::G2 : H::W2) + 1 ? 2.3f : 4.f;  // lower where one walks below
+            m.cyl({a, F, z}, {a, r - w, z}, .34f, .30f, 18, false);
             for (float e : {-1.f, 1.f})
-              for (float f : {-1.f, 1.f}) m.cyl({a, h - 4.1f, z}, {a + e * 4, airRoof(z + f * 4), z + f * 4}, .16f, .11f, 8, false);
-            solid(SOL_CYL, {a, 0, z}, {.36f, 0, .36f}, 0, F, h, h, SF_METAL);
+              for (float f : {-1.f, 1.f}) m.cyl({a, r - w - .1f, z}, {a + e * w, airRoof(z + f * w), z + f * w}, .16f, .11f, 8, false);
+            for (float y : {F, F1}) h.rod({a, y, z}, {a, y + .14f, z}, .38f, steel, 18);
+            solid(SOL_CYL, {a, 0, z}, {.36f, 0, .36f}, 0, F, r, r, SF_METAL);
           }
-      // the wall between hall and gates: open at security, and on the far left for those who arrive
-      if (nn || ss) {
-        for (int j = 0; j < 4; j++) {
-          const float u = a + j * 3.5f, v = u + 3.5f, w = (u + v) * .5f;
-          if (fabsf(w + 2560) < 12 || fabsf(w + 2752) < 3.6f) continue;
-          if (ss) box({u, F, ZW - .15f}, {v, F + 4.2f, ZW + .15f}, wall);
-        }
-        if (nn && i % 3 == 1) light({c, F + 7.5f, 648}, vec3{1, .96f, .88f} * 7.f, 19);
-        if (ss && i % 3 == 1) light({c, F + 6.5f, 680}, vec3{1, .96f, .88f} * 7.f, 19);
+      // the floors above
+      const bool hole = c > H::HOLE0 - BAY && c < H::HOLE1 + BAY;
+      h.floors(a, b, H::EDGE, 660, F1, pale, true);
+      h.floors(a, b, 660, H::HZ0, F1, pale, true), h.floors(a, b, H::HZ1, 682, F1, pale, true), h.floors(a, b, 682, A::TZ1, F1, carpet, true);
+      if (hole) h.floors(a, std::min(b, H::HOLE0), H::HZ0, H::HZ1, F1, pale, true), h.floors(std::max(a, H::HOLE1), b, H::HZ0, H::HZ1, F1, pale, true);
+      else h.floors(a, b, H::HZ0, H::HZ1, F1, pale, true);
+      auto cut = [&](float half, float z0, float z1, Finish f) { h.floors(std::max(a, H::MID - half), std::min(b, H::MID + half), z0, z1, F2, f, true); };
+      if (a < H::MID + H::G2 && b > H::MID - H::G2) cut(H::G2, H::EDGE, H::PART, oak);
+      if (a < H::MID + H::W2 && b > H::MID - H::W2) cut(H::W2, H::PART, 660, terrazzo), cut(H::W2, 660, H::END2, terrazzo);
+      // lines of light below them
+      m.st = h.glow;
+      for (float x : {a + 3.5f, b - 3.5f}) {
+        const float q = F1 - H::SLAB - .012f, w = F2 - H::SLAB - .012f;
+        if (nn) m.bbox({x - .10f, q, 647}, {x + .10f, q + .01f, 656.5f});
+        if (ss && c < H::BAGS) m.bbox({x - .10f, q, 673.5f}, {x + .10f, q + .01f, 692});
+        if (nn && u < H::G2 - 6) m.bbox({x - .10f, w, 647}, {x + .10f, w + .01f, 656.8f});
+        if (ss && u < H::W2 - 6) m.bbox({x - .10f, w, 672.8f}, {x + .10f, w + .01f, 683});
+      }
+      // slats of wood under the ceilings, a darker way along the floors
+      const Finish slat = S(0xa9804e, M_WOOD, .5f), band = glaze(2, 0x8d8a84, .16f);
+      for (int j = 0; j < 14; j++) {
+        const float x = a + .5f + j, q = F1 - H::SLAB, w = F2 - H::SLAB;
+        m.st = slat;
+        if (nn) m.bbox({x - .03f, q - .20f, 647.6f}, {x + .03f, q, 656.6f}, 8);
+        if (nn && u < H::G2 - 6) m.bbox({x - .03f, w - .20f, 647.6f}, {x + .03f, w, 656.4f}, 8);
+        if (ss && u < H::W2 - 6 && u > 27) m.bbox({x - .03f, w - .20f, 673.2f}, {x + .03f, w, 683.2f}, 8);
+        if (ss && c < H::BAGS) m.bbox({x - .03f, q - .20f, 674}, {x + .03f, q, 678}, 8), m.bbox({x - .03f, q - .20f, 686}, {x + .03f, q, 690}, 8);
+      }
+      auto strip = [&](float z0, float z1, float y) {
+        m.st = band;
+        m.quad({a, y + .010f, z1}, {b, y + .010f, z1}, {b, y + .010f, z0}, {a, y + .010f, z0});
+      };
+      if (nn) strip(649.9f, 651.6f, F), strip(646.9f, 648.0f, F1);
+      if (ss) {
+        if (u > 27) strip(678.5f, 680.6f, F1);
+        if (c < H::BAGS) strip(674.9f, 676.8f, F);
+        if (u < H::W2 - 6) strip(677.8f, 679.6f, F2);
+        m.st = S(0x6a7a8a, M_CLOTH, .9f);
+        for (float x : {a + 3.5f, a + 10.5f}) m.quad({x - .5f, F1 + .008f, 692.6f}, {x + .5f, F1 + .008f, 692.6f}, {x + .5f, F1 + .008f, 682.6f}, {x - .5f, F1 + .008f, 682.6f});
+      }
+      // the wall between the hall and the gates, on both floors
+      for (int j = 0; j < 4; j++) {
+        const float x0 = a + j * 3.5f, x1 = x0 + 3.5f, w = (x0 + x1) * .5f;
+        if (!ss) break;
+        const bool out = fabsf(w - H::EXIT) < 3.4f;
+        box({x0, F + (out ? 3.f : 0.f), H::WALL - .15f}, {x1, F1 - H::SLAB, H::WALL + .15f}, wall);
+        if (fabsf(w - H::MID) > 26) box({x0, F1, H::WALL - .15f}, {x1, fabsf(w - H::MID) < H::W2 ? F2 - H::SLAB : F1 + 5, H::WALL + .15f}, wall);
+      }
+      if (i % 2 == 0) {
+        if (nn) light({b, F + 4.3f, 651}, day * 5.f, 17), light({b, F1 + (u < H::G2 ? 4.2f : 6.5f), 653}, day * 6.f, 19);
+        if (ss && c < H::BAGS) light({b, F + 4.3f, 680}, day * 5.f, 17);
+        if (ss) light({b, F1 + 4.3f, 677}, day * 5.5f, 18);
+        if (ss && u < H::W2) light({b, F2 + 4.2f, 672}, day * 4.5f, 16);
       }
     }
     // the ends
@@ -31385,152 +32095,487 @@ struct Kit {
         if (t.has(x + (s ? -1 : 1), (z0 + z1) * .5f)) box({x - .2f, Y, z0}, {x + .2f, std::min(airRoof(z0), airRoof(z1)) + .3f, z1}, wall);
       }
     }
-    // its name over the doors
-    if (t.has(-2560, 645)) {
-      north(-2560, airRoof(628) + .55f, 627.9f, 46, 3.6f, N::name, .9f);
-      if (!fine) return airField(t, fine);
-      north(-2560, F + 4.4f, ZW - .32f, 15, 5.6f, N::flights, .8f);  // the big board over security
-      box({-2567.7f, F + 4.2f, ZW - .3f}, {-2552.3f, F + 10.2f, ZW - .02f}, dark);
-      north(-2560, F + 3.4f, ZW - .25f, 9, .8f, N::security, .7f);
-      // a round desk for questions
-      m.st = S(0x9a5f34, M_WOOD, .4f);
-      m.cyl({-2560, F, 646}, {-2560, F + 1.05f, 646}, 2.3f, 2.3f, 28, false);
-      m.st = steel;
-      m.cyl({-2560, F + 1.05f, 646}, {-2560, F + 1.12f, 646}, 2.45f, 2.45f, 28);
-      m.cyl({-2560, F + 1.1f, 646}, {-2560, F + 3.4f, 646}, .06f, .06f, 8, false);
-      north(-2560, F + 3.0f, 645.9f, 2.2f, .7f, N::info, .7f), south(-2560, F + 3.0f, 646.1f, 2.2f, .7f, N::info, .7f);
-      solid(SOL_CYL, {-2560, 0, 646}, {2.45f, 0, 2.45f}, 0, F, F + 1.12f, F + 1.12f, SF_WOOD);
+    if (t.has(-2560, 645)) north(-2560, airRoof(628) + .55f, 627.9f, 46, 3.6f, N::name, .9f);  // its name over the doors
+    if (fine) {
+      hallMoves(h);
+      hallArrivals(h);
+      hallCheckIn(h);
+      hallGates(h);
+      hallTerrace(h);
+      for (auto &q : gHall.unit) h.shop(q);
+      for (auto &q : gHall.table) h.tableSet(q, q.p.z < H::PART ? 0x5a2f2a : (int)(q.p.x) & 1 ? 0xd9781e : 0x2a6b7a);
+      for (auto &q : gHall.board)
+        if (t.has(q.p.x, q.p.z)) {  // the boards with the flights; how things stand is drawn over them
+          const float w = q.w, hh = w * 336 / 900, e = q.dir;
+          box({q.p.x - w * .5f - .08f, q.p.y - .08f, q.p.z - .1f}, {q.p.x + w * .5f + .08f, q.p.y + hh + .08f, q.p.z + .1f}, dark, false);
+          h.pic({q.p.x, q.p.y + hh * .5f, q.p.z + e * .11f}, w, hh, {0, 0, e}, N::flights, .8f), h.pic({q.p.x, q.p.y + hh * .5f, q.p.z - e * .11f}, w * .9f, hh * .98f, {0, 0, -e}, N::ad[(int)fabsf(q.p.x) % 6], .5f);
+          const float f = q.p.y > F2 ? F2 : q.p.y > F1 ? F1 : F;
+          for (float x : {-w * .42f, w * .42f}) box({q.p.x + x - .05f, f, q.p.z - .05f}, {q.p.x + x + .05f, q.p.y, q.p.z + .05f}, steel, true, SF_METAL);
+        }
     }
-    if (!fine) return airField(t, fine);
+    airSide(t, fine);
+  }
+  // What carries people from floor to floor.
+  void hallMoves(Hall &h) {
+    typedef AirHall H;
+    typedef AirSigns N;
+    const Rect &t = h.t;
+    const float F1 = H::level(1), F2 = H::level(2), M = H::MID, E = H::EDGE, z0 = 639.6f, za = 640.3f, zb = 643.3f;
+    const Finish pale = glaze(2, 0xe2e0da, .14f);
+    for (auto &e : gHall.moving) h.stairs(e, e.a.y < H::F + .1f || e.a.z > 660);
+    for (float s : {-1.f, 1.f}) {
+      auto fl = [&](float a, float b, float y) { h.floors(std::min(M + s * a, M + s * b), std::max(M + s * a, M + s * b), z0, E, y, pale, true); };
+      auto rl = [&](float a, float p, float b, float q, float y) { h.rail(M + s * a, p, M + s * b, q, y); };
+      fl(61.5f, 75.6f, F1), fl(47.5f, 52.3f, F2);
+      const float l0 = H::LIFT_U - H::LH - .05f, l1 = H::LIFT_U + H::LH + .05f;
+      rl(0, E, l0, E, F1), rl(l1, E, 61.5f, E, F1), rl(75.6f, E, 210, E, F1);
+      rl(61.5f, z0, 75.6f, z0, F1);
+      for (float a : {61.5f, 75.6f}) rl(a, z0, a, za, F1), rl(a, zb, a, E, F1);
+      rl(0, E, l0, E, F2), rl(l1, E, 47.5f, E, F2), rl(52.3f, E, H::G2, E, F2);
+      rl(47.5f, z0, 52.3f, z0, F2), rl(47.5f, z0, 47.5f, E, F2), rl(52.3f, z0, 52.3f, za, F2), rl(52.3f, zb, 52.3f, E, F2);
+      rl(H::G2, E, H::G2, H::PART, F2);
+      rl(0, H::END2, H::W2, H::END2, F2), rl(H::W2, H::PART, H::W2, 669.5f, F2), rl(H::W2, 672.5f, H::W2, H::END2, F2);
+      // the shaft of a lift, all of glass
+      const float x = M + s * H::LIFT_U, z = H::LIFT_Z, L = H::LH, top = F2 + 2.9f;
+      if (!t.has(x, z)) continue;
+      for (float a : {-L, L})
+        for (float b : {-L, L}) h.box({x + a - .06f, H::F, z + b - .06f}, {x + a + .06f, top, z + b + .06f}, h.steel, true, SF_METAL);
+      for (float y0 : {H::F, F1, F2}) {
+        const float y1 = y0 == H::F ? F1 : y0 == F1 ? F2 : top;
+        h.sheet({x - L, 0, z - L}, {x + L, 0, z - L}, y0, y1), h.sheet({x - L, 0, z - L}, {x - L, 0, z + L}, y0, y1), h.sheet({x + L, 0, z - L}, {x + L, 0, z + L}, y0, y1);
+        h.sheet({x - L, 0, z + L}, {x - .64f, 0, z + L}, y0, y1), h.sheet({x + .64f, 0, z + L}, {x + L, 0, z + L}, y0, y1), h.sheet({x - .64f, 0, z + L}, {x + .64f, 0, z + L}, y0 + 2.2f, y1);
+        for (float a : {-L, L}) h.box({x + a - .05f, y1 - .1f, z - L}, {x + a + .05f, y1, z + L}, h.steel, false);
+        h.box({x - L, y1 - .1f, z - L - .05f}, {x + L, y1, z - L + .05f}, h.steel, false), h.box({x - L, y0 + 2.15f, z + L - .05f}, {x + L, y0 + 2.25f, z + L + .05f}, h.steel, false);
+        h.pic({x, y0 + 2.62f, z + L + .06f}, .62f, .62f, {0, 0, 1}, N::digit[y0 == H::F ? 0 : y0 == F1 ? 1 : 2], .8f);
+      }
+      for (float a : {-L, L}) h.hard({x + a - .05f, H::F, z - L}, {x + a + .05f, top, z + L}, SF_METAL, true);
+      h.hard({x - L, H::F, z - L - .05f}, {x + L, top, z - L + .05f}, SF_METAL, true);
+      for (float a : {-1.f, 1.f}) h.hard({x + a * .97f - .33f, H::F, z + L - .05f}, {x + a * .97f + .33f, top, z + L + .05f}, SF_METAL, true);
+      h.hard({x - .64f, F2 + 2.2f, z + L - .05f}, {x + .64f, top, z + L + .05f}, SF_METAL, true);
+      h.box({x - L, top, z - L}, {x + L, top + .4f, z + L}, h.white, true, SF_METAL);
+    }
+    h.rail(H::HOLE0, H::HZ0, H::HOLE1, H::HZ0, F1), h.rail(H::HOLE0, H::HZ1, H::HOLE1, H::HZ1, F1), h.rail(H::HOLE0, H::HZ0, H::HOLE0, H::HZ1, F1);
+  }
+  // Level 0: the hall for those who arrive, and the bags behind it.
+  void hallArrivals(Hall &h) {
+    typedef Airport A;
+    typedef AirHall H;
+    typedef AirSigns N;
+    const Rect &t = h.t;
+    MB &m = h.m;
+    const float F = H::F, F1 = H::level(1), M = H::MID;
+    const vec3 NN{0, 0, -1}, SS{0, 0, 1};
     if (t.has(-2650, 614)) {  // where the cabs wait
-      m.st = dark;
-      m.cyl({-2650, F, 613.6f}, {-2650, F + 3.0f, 613.6f}, .06f, .06f, 8, false);
-      box({-2651.1f, F + 2.3f, 613.5f}, {-2648.9f, F + 3.12f, 613.7f}, dark, false);
-      north(-2650, F + 2.35f, 613.48f, 2.0f, .72f, N::rank, .8f), south(-2650, F + 2.35f, 613.72f, 2.0f, .72f, N::rank, .8f);
+      h.at({-2650, F, 613.6f});
+      h.rod({0, 0, 0}, {0, 3, 0}, .06f, h.dark), h.both({0, 2.7f, 0}, 2, .72f, .1f, N::rank, .8f);
+      h.home();
       solid(SOL_CYL, {-2650, 0, 613.6f}, {.08f, 0, .08f}, 0, F, F + 3, F + 3, SF_METAL);
     }
     for (int d = 0; d < 4; d++)
       if (const float x = doorX(d); t.has(x, 640)) {
-        box({x - 5, F + 3.3f, 630}, {x + 5, F + 3.5f, A::TZ0}, white, true, SF_METAL);  // a canopy over the way in
-        north(x, F + 3.52f, 629.95f, 7, .75f, d < 2 ? N::arrivals : N::departures, .7f);
-        box({x - 3.4f, F, 638}, {x + 3.4f, F + .015f, 641}, S(0x3a3c3e, M_CLOTH, .95f), false);
+        h.box({x - 5, F + 3.3f, 630}, {x + 5, F + 3.5f, A::TZ0}, h.white, true, SF_METAL);  // a canopy over the way in
+        h.pic({x, F + 3.9f, 629.95f}, 7, .75f, NN, d & 1 ? N::departures : N::arrivals, .7f);
+        h.box({x - 3.4f, F, 638}, {x + 3.4f, F + .015f, 641}, S(0x3a3c3e, M_CLOTH, .95f), false);
         for (float s : {-1.f, 1.f}) prop(PR_TRASH, {x + s * 6.4f, F, 634.6f}, 0);
+        h.both({x, F + 4.2f, 645.7f}, 9.6f, .8f, .08f, N::way[0], .8f);  // up to the check-in
+        // trolleys, one pushed into the other
+        for (int k = 0; k < 7; k++) {
+          const float u = x + 8.4f + k * .34f, z = 638.4f;
+          h.box({u - .02f, F + .16f, z - .32f}, {u + .72f, F + .20f, z + .32f}, h.steel, false), h.box({u - .02f, F + .2f, z - .30f}, {u + .01f, F + 1.0f, z + .30f}, h.steel, false);
+          h.box({u - .06f, F + .98f, z - .32f}, {u - .02f, F + 1.03f, z + .32f}, S(0xd9781e, M_PLAIN, .4f), false);
+          for (float w : {-.27f, .27f}) h.rod({u + .06f, F + .07f, z + w - .02f}, {u + .06f, F + .07f, z + w + .02f}, .07f, h.belt, 10);
+        }
+        h.hard({x + 8.3f, F, 638.0f}, {x + 11.3f, F + 1.0f, 638.8f}, SF_METAL, true);
       }
-    // check-in: four airlines, eight desks each, the belt behind them
-    static const float airX[4] = {-2725, -2640, -2480, -2395};
+    for (float s : {-1.f, 1.f}) {
+      for (float u : {14.f, 27.f, 100.f, 146.f, 168.f, 190.f}) h.palm({M + s * u, F, 637.8f}, u < 20 ? 6.5f : 5.4f, u < 60 ? 0x4c7a34 : 0x5f8a3c);
+      for (int i = 0; i < 6; i++) h.ring({M + s * H::tree(i), F, 653}, i & 1 ? 0x4c7a34 : 0x6a8a3a);
+      for (int i = 0; i < 6; i++) h.vending({M + s * (58 + 13 * (i < 2 ? i * .10f : i + 1)), F, 638.0f}, 0, i % 3 == 0 ? 0xc8202a : i % 3 == 1 ? 0x1f4f9a : 0x2a7a4a);
+      for (int i = 0; i < 5; i++)  // telephones on a post
+        if (const float x = M + s * (152 + i * 1.5f); t.has(x, 638)) h.box({x - .06f, F, 637.4f}, {x + .06f, F + 1.9f, 637.5f}, h.steel, true, SF_METAL), h.box({x - .28f, F + 1.05f, 637.5f}, {x + .28f, F + 1.85f, 637.75f}, S(0x24405a, M_PLAIN, .4f), false), h.box({x - .15f, F + 1.2f, 637.75f}, {x + .15f, F + 1.65f, 637.85f}, h.steel, false);
+      for (int b = 0; b < 8; b++) {  // benches with four seats
+        const float x = H::benchX(s, b);
+        if (!t.has(x, 649)) continue;
+        for (int q = 0; q < 4; q++) {
+          m.st = S(0x22262c, M_PLAIN, .45f);
+          m.roundBox({x - 1.2f + q * .8f, F + .43f, 649.0f}, {.33f, .05f, .26f}, .04f), m.roundBox({x - 1.2f + q * .8f, F + .74f, 649.26f}, {.33f, .26f, .045f}, .04f);
+        }
+        h.box({x - 1.6f, F + .30f, 648.96f}, {x + 1.6f, F + .37f, 649.04f}, h.steel, false);
+        for (float e : {-1.3f, 1.3f}) h.box({x + e - .04f, F, 648.75f}, {x + e + .04f, F + .32f, 649.25f}, h.steel, false);
+        h.hard({x - 1.6f, F, 648.72f}, {x + 1.6f, F + .47f, 649.2f}, SF_METAL), h.hard({x - 1.6f, F + .47f, 649.2f}, {x + 1.6f, F + 1.0f, 649.32f}, SF_METAL, true);
+      }
+      for (int c = 0; c < 2; c++)  // machines for tickets to town
+        if (const float x = M + s * (163 + c * 1.3f); t.has(x, 654)) h.box({x - .45f, F, 653.7f}, {x + .45f, F + 1.9f, 654.3f}, S(0x20506a, M_PLAIN, .4f)), h.box({x - .3f, F + 1.05f, 653.68f}, {x + .3f, F + 1.5f, 653.7f}, S(0x9fd0e8, M_GLOW, .4f, .10f), false);
+    }
+    if (t.has(M, 652)) {
+      const vec3 o{M, F, 652};
+      m.st = h.wood;  // a round desk for questions
+      m.cyl(o, o + vec3{0, 1.05f, 0}, 2.3f, 2.3f, 32, false);
+      h.rod(o + vec3{0, 1.05f, 0}, o + vec3{0, 1.12f, 0}, 2.45f, h.steel, 32), h.rod(o + vec3{0, 1.1f, 0}, o + vec3{0, 3.4f, 0}, .06f, h.steel);
+      h.both(o + vec3{0, 3.2f, 0}, 2.6f, .8f, .12f, N::info, .8f);
+      solid(SOL_CYL, o, {2.45f, 0, 2.45f}, 0, F, F + 1.12f, F + 1.12f, SF_WOOD);
+    }
+    if (t.has(M, 641)) {  // an old mail plane hangs over the hall
+      const vec3 o{M, F + 9.4f, 641.2f};
+      const Finish skin = S(0xf0b820, M_PAINT, .35f), blue = S(0x1f3f7a, M_PAINT, .35f);
+      h.at(o, -PI / 2 + .0f);
+      m.st = blue;
+      m.cyl({2.6f, 0, 0}, {.4f, .05f, 0}, .52f, .50f, 14), m.cyl({.4f, .05f, 0}, {-3.6f, .25f, 0}, .50f, .12f, 14);
+      m.st = h.steel;
+      m.cyl({2.6f, 0, 0}, {2.95f, 0, 0}, .46f, .30f, 14), m.ball({3.0f, 0, 0}, {.22f, .22f, .22f}, 10, 7);
+      h.box({3.02f, -1.15f, -.07f}, {3.06f, 1.15f, .07f}, h.wood, false);
+      for (float y : {-.42f, 1.15f}) h.box({.55f, y, -4.6f}, {1.95f, y + .10f, 4.6f}, skin, false);
+      for (float z : {-3.4f, -1.5f, 1.5f, 3.4f})
+        for (float x : {.8f, 1.7f}) h.rod({x, -.35f, z}, {x, 1.15f, z}, .025f, h.wood, 5);
+      h.box({-3.7f, .22f, -1.4f}, {-2.9f, .28f, 1.4f}, skin, false), h.box({-3.8f, .2f, -.03f}, {-2.9f, 1.15f, .03f}, skin, false);
+      for (float z : {-.6f, .6f}) h.rod({1.6f, -1.05f, z - .05f}, {1.6f, -1.05f, z + .05f}, .32f, h.belt, 14), h.rod({1.3f, -.4f, z * .6f}, {1.6f, -1.05f, z}, .03f, h.wood, 5);
+      h.home();
+      for (float x : {-3.f, 3.f}) h.rod(o + vec3{x, 1.2f, .9f}, {o.x + x, airRoof(642), 642}, .012f, h.steel, 4);
+      h.rod(o + vec3{0, .3f, -3.2f}, {o.x, airRoof(638), 638}, .012f, h.steel, 4);
+    }
+    // through the customs, and a rail for those who wait
+    if (t.has(H::EXIT, 656)) {
+      const float x = H::EXIT;
+      h.both({x, F + 3.5f, 656.8f}, 8.5f, .8f, .08f, N::customs, .8f);
+      for (float s : {-1.f, 1.f}) h.box({x + s * 3.5f - .1f, F, 657.2f}, {x + s * 3.5f + .1f, F + 3.0f, H::WALL}, h.wall), h.rail(x + s * 3.6f, 655.2f, x + s * 7.5f, 655.2f, F);
+      h.box({x - 3.6f, F + 3.0f, 656.9f}, {x + 3.6f, F + 4.6f, 657.3f}, h.wall);
+      h.both({x + 6.4f, F + 3.0f, 653.6f}, 2.6f, .9f, .08f, N::meeting, .8f);
+      h.rod({x + 6.4f, F, 653.6f}, {x + 6.4f, F + 2.5f, 653.6f}, .05f, h.steel);
+    }
+    // the baggage hall
+    for (float u : {-63.f, -80.f, -97.f, -136.f, -153.f, -170.f, -200.f})
+      if (const float x = M + u; t.has(x, 666)) h.box({x - 3.75f, F + .9f, H::WALL + .15f}, {x + 3.75f, F + 4.1f, H::WALL + .24f}, h.dark, false), h.pic({x, F + 2.5f, H::WALL + .25f}, 7.2f, 3.0f, SS, N::ad[(int)fabsf(u) % 6], .55f);
+    for (float u : {-88.f, -143.f, -160.f})
+      for (int k = 0; k < 12; k++) {  // trolleys
+        const float x = M + u + k * .34f, z = 665.6f;
+        if (!t.has(x, z)) continue;
+        h.box({x - .02f, F + .16f, z - .32f}, {x + .72f, F + .20f, z + .32f}, h.steel, false), h.box({x - .02f, F + .2f, z - .30f}, {x + .01f, F + 1.0f, z + .30f}, h.steel, false), h.box({x - .06f, F + .98f, z - .32f}, {x - .02f, F + 1.03f, z + .32f}, S(0xd9781e, M_PLAIN, .4f), false);
+        if (k == 0) h.hard({x - .1f, F, z - .35f}, {x + 4.6f, F + 1.0f, z + .35f}, SF_METAL, true);
+      }
+    for (int c = 0; c < 4; c++) h.island({H::carousel(c) + 15, F, 689.5f}, 5, 0x4c7a34);
+    if (t.has(H::BAGS, 680)) h.box({H::BAGS - .15f, F, H::WALL}, {H::BAGS + .15f, F1 - H::SLAB, A::TZ1}, h.wall);
+    if (t.has(H::EXIT, 668)) h.both({H::EXIT, F + 3.5f, 667.4f}, 6, .8f, .08f, N::exit_, .8f);
+    for (int c = 0; c < 4; c++) {
+      const vec3 o{H::carousel(c), F, 682};
+      if (!t.has(o.x, o.z)) continue;
+      auto oval = [&](float rr, float y0, float y1, Finish f) {
+        m.st = f;
+        m.cyl(o + vec3{-3.5f, y0, 0}, o + vec3{-3.5f, y1, 0}, rr, rr, 28), m.cyl(o + vec3{3.5f, y0, 0}, o + vec3{3.5f, y1, 0}, rr, rr, 28);
+        m.bbox(o + vec3{-3.5f, y0, -rr}, o + vec3{3.5f, y1, rr}, 4);
+      };
+      oval(3.2f, 0, .40f, h.steel), oval(3.05f, .40f, .44f, h.belt), oval(1.75f, .44f, 1.15f, h.wall);
+      h.hard(o + vec3{-6.5f, 0, -2.6f}, o + vec3{6.5f, .45f, 2.6f}, SF_METAL), h.hard(o + vec3{-5.1f, 0, -1.7f}, o + vec3{5.1f, 1.15f, 1.7f});
+      h.rod(o + vec3{0, 1.15f, 0}, o + vec3{0, 2.3f, 0}, .07f, h.steel);
+      h.both(o + vec3{0, 2.75f, 0}, 2.9f, .8f, .1f, N::belts[c], .9f);
+      h.box(o + vec3{-3.4f, 1.15f, -.06f}, o + vec3{3.4f, 1.18f, .06f}, h.steel, false);
+      h.pic({o.x, F + 2.6f, A::TZ1 - .17f}, 7.2f, 3.0f, NN, N::ad[c], .55f);
+    }
+  }
+  // Level 1, this side of the security: seven islands of desks on either side, machines, queues and the way through.
+  void hallCheckIn(Hall &h) {
+    typedef AirHall H;
+    typedef AirSigns N;
+    const Rect &t = h.t;
+    MB &m = h.m;
+    const float F = H::level(1), M = H::MID;
+    const vec3 NN{0, 0, -1}, SS{0, 0, 1};
+    static const unsigned airC[4] = {0x1f3f7a, 0xb3282d, 0x2a6b45, 0xd9781e}, bagC[] = {0x22262c, 0x7a2320, 0x2a4a6a, 0x3c5a34, 0x8a6a3a, 0x55585c};
+    auto post = [&](float x, float z) {
+      h.rod({x, F, z}, {x, F + .03f, z}, .17f, h.steel, 12), h.rod({x, F, z}, {x, F + .98f, z}, .03f, h.steel);
+      solid(SOL_CYL, {x, 0, z}, {.05f, 0, .05f}, 0, F, F + .98f, F + .98f, SF_METAL, true);
+    };
+    for (int w = 0; w < 2; w++)
+      for (int q = 0; q < H::ISLES; q++) {
+        const int id = w ? H::ISLES + q : H::ISLES - 1 - q, line = id * 4 / 14;
+        const float x = M + (w ? 1 : -1) * H::isle(q), z0 = 649.6f, z1 = 661.6f;
+        if (!t.has(x, 655)) continue;
+        const Finish col = S(airC[line], M_PLAIN, .35f);
+        h.box({x - .5f, F, z0 + .4f}, {x + .5f, F + .34f, z1}, h.steel, false), h.box({x - .42f, F + .34f, z0 + .4f}, {x + .42f, F + .36f, z1}, h.belt, false);
+        h.hard({x - .5f, F, z0}, {x + .5f, F + .36f, z1}, SF_METAL);
+        h.box({x - 2.4f, F, z1}, {x + 2.4f, F + 3.6f, H::WALL - .15f}, h.wall), h.box({x - .5f, F + .36f, z1 - .01f}, {x + .5f, F + 1.2f, z1 + .01f}, S(0x101214, M_RUBBER, .9f), false);
+        Rng r(id * 5 + 3);
+        for (float z = z0 + 1; z < z1 - .8f; z += r.r(.9f, 2.1f)) {
+          const float a = r.r(.3f, .42f), b = r.r(.35f, .6f);
+          m.st = S(bagC[r.i(6)], M_CLOTH, .7f);
+          m.roundBox({x, F + .36f + b * .5f, z}, {.22f, b * .5f, a}, .06f);
+        }
+        for (float e : {-1.f, 1.f})
+          for (int j = 0; j < H::DESKS; j++) {
+            const float z = H::deskZ(j), a = x + e * 1.55f, b = x + e * 2.2f;
+            h.box({std::min(a, b), F, z - .62f}, {std::max(a, b), F + 1.05f, z + .42f}, h.wall, true, SF_WOOD);
+            h.box({std::min(a, b) - .04f, F + 1.05f, z - .66f}, {std::max(a, b) + .04f, F + 1.10f, z + .46f}, S(0x5a4634, M_WOOD, .35f), false);
+            h.box({b - .01f, F + .15f, z - .5f}, {b + .01f, F + .85f, z + .3f}, col, false);
+            h.box({std::min(x + e * .5f, b), F, z + .5f}, {std::max(x + e * .5f, b), F + .28f, z + 1.12f}, h.steel, true, SF_METAL);  // the scale
+            h.box({std::min(x + e * .5f, b), F + .28f, z + .55f}, {std::max(x + e * .5f, b), F + .295f, z + 1.07f}, h.belt, false);
+            h.box({a + e * .1f - .03f, F + 1.10f, z - .45f}, {a + e * .1f + .03f, F + 1.46f, z + .1f}, h.dark, false);
+            h.pic({x + e * 2.02f, F + 2.52f, z + .25f}, 1.5f, .26f, {e, 0, 0}, j < 2 ? N::bagdrop : N::checkin, .85f);
+          }
+        h.box({x - 2.0f, F + 2.3f, z0}, {x + 2.0f, F + 3.4f, z1}, h.white, false);  // over the desks: whose they are
+        for (float e : {-1.f, 1.f}) h.pic({x + e * 2.01f, F + 3.02f, (z0 + z1) * .5f}, 9.6f, .6f, {e, 0, 0}, N::airline[line], .8f);
+        h.box({x - 2.0f, F + 3.4f, z0}, {x + 2.0f, F + 3.46f, z1}, col, false);
+        m.st = h.steel;
+        for (float e : {-1.f, 1.f})
+          for (float z : {z0 + .1f, z1 - .1f}) m.bbox({x + e * 1.9f - .05f, F, z - .05f}, {x + e * 1.9f + .05f, F + 2.3f, z + .05f});
+        h.box({x - .8f, F + 3.46f, z0 + .3f}, {x + .8f, F + 5.0f, z0 + .5f}, h.dark, false), h.pic({x, F + 4.23f, z0 + .29f}, 1.4f, 1.4f, NN, N::letter[id], .9f), h.pic({x, F + 4.23f, z0 + .51f}, 1.4f, 1.4f, SS, N::letter[id], .9f);
+        for (float e : {-1.f, 1.f})  // belts to queue between
+          for (int row = 0; row < 3; row++)
+            for (int j = 0; j < 4; j++) {
+              const float u = x + e * (3.9f + row * 1.35f), z = 650.6f + j * 3.1f;
+              post(u, z);
+              if (j < 3) h.box({u - .012f, F + .88f, z}, {u + .012f, F + .94f, z + 3.1f}, col, false);
+            }
+      }
+    // pictures on the wall behind
+    for (int w = 0; w < 2; w++)
+      for (int q = 0; q < H::ISLES - 1; q++)
+        if (const float x = M + (w ? 1 : -1) * (H::isle(q) + 11); t.has(x, 663)) h.box({x - 3.75f, F + .75f, H::WALL - .25f}, {x + 3.75f, F + 4.05f, H::WALL - .15f}, h.dark, false), h.pic({x, F + 2.4f, H::WALL - .26f}, 7.2f, 3.0f, NN, N::ad[(q * 2 + w) % 6], .75f);
+    for (int j = 0; j < 9; j++) {  // the machines for boarding passes
+      const float x = M - 24 + 6.f * j;
+      if (!t.has(x, 654.4f)) continue;
+      h.box({x - .32f, F, 654.2f}, {x + .32f, F + 1.05f, 654.6f}, h.white), h.box({x - .30f, F + 1.05f, 654.34f}, {x + .30f, F + 1.55f, 654.46f}, h.dark, false);
+      for (float e : {-1.f, 1.f}) h.box({x - .25f, F + 1.10f, 654.4f + e * .062f - .002f}, {x + .25f, F + 1.50f, 654.4f + e * .062f + .002f}, S(0x9fd0e8, M_GLOW, .4f, .10f), false);
+    }
+    // the way through: gates that read the pass, then arches, belts and the machines that look into the bags
+    if (t.has(M, 657)) h.both({M, F + 3.6f, 657.2f}, 16, 1.42f, .1f, N::security, .8f);
+    for (int j = 0; j <= H::LANES; j++) {
+      const float x = H::lane(j);
+      if (t.has(x - 3, 659.8f)) {
+        h.box({x - 3.18f, F, 659.2f}, {x - 2.82f, F + 1.0f, 660.6f}, h.steel, true, SF_METAL);
+        h.box({x - 3.1f, F + 1.0f, 659.25f}, {x - 2.9f, F + 1.03f, 659.6f}, S(0x40d070, M_GLOW, .5f, .8f), false);
+      }
+      if (j == H::LANES || !t.has(x, 664)) continue;
+      const Finish arch = S(0xd6d9da, M_PLAIN, .4f);
+      for (float e : {-.55f, .55f}) h.box({x + e - .07f, F, 663.6f}, {x + e + .07f, F + 2.25f, 664.3f}, arch);
+      h.box({x - .62f, F + 2.25f, 663.6f}, {x + .62f, F + 2.5f, 664.3f}, arch);
+      const float u = x + 2.6f;
+      h.box({u - .55f, F, 660.9f}, {u + .55f, F + .8f, 668.6f}, h.steel, true, SF_METAL), h.box({u - .42f, F + .8f, 660.9f}, {u + .42f, F + .815f, 668.6f}, h.belt, false);
+      h.box({u - .8f, F + .1f, 663.0f}, {u + .8f, F + 1.8f, 665.4f}, S(0x4b5966, M_PLAIN, .4f));
+      for (float z : {662.98f, 665.4f}) h.box({u - .4f, F + .84f, z}, {u + .4f, F + 1.35f, z + .02f}, S(0x101214, M_RUBBER, .9f), false);
+      Rng r(j * 7 + 1);
+      for (int k = 0; k < 6; k++) {  // trays
+        const float z = k < 3 ? 661.2f + k * .6f : 665.9f + (k - 3) * .8f;
+        h.box({u - .34f, F + .82f, z - .22f}, {u + .34f, F + .92f, z + .22f}, S(0x8f979c, M_PLAIN, .6f), false);
+        if (r.chance(.7f)) m.st = S(bagC[r.i(6)], M_CLOTH, .8f), m.roundBox({u, F + .98f, z}, {.24f, .10f, .15f}, .05f);
+      }
+      h.box({x - .95f, F, 666.9f}, {x - .75f, F + 1.3f, 667.1f}, h.dark), h.box({x - 1.15f, F + 1.3f, 666.92f}, {x - .55f, F + 1.7f, 667.0f}, h.dark, false);
+    }
+    for (int row = 0; row < 3; row++)
+      for (int j = 0; j < 9; j++) {
+        const float x = M - 24 + j * 6.f, z = 655.6f + row * 1.1f;
+        if (row == 1 || !t.has(x, z)) continue;
+        post(x, z);
+        if (j == 0 || j == 2 || j == 5 || j == 7) h.box({x, F + .88f, z - .012f}, {x + 6, F + .94f, z + .012f}, S(0x1f3558, M_CLOTH, .8f), false);
+      }
+    for (float s : {-1.f, 1.f})
+      if (t.has(M + s * 25.6f, 660)) h.box({M + s * 25.8f - .15f, F, H::PART}, {M + s * 25.8f + .15f, H::level(2) - H::SLAB, 670.4f}, h.wall);
+    // signs across the hall
+    for (float s : {-1.f, 1.f}) {
+      if (const float x = M + s * 68.5f; t.has(x, 645.6f)) h.both({x, F + 3.6f, 645.8f}, 7.2f, .6f, .07f, N::way[1], .8f);
+      if (const float x = M + s * 42; t.has(x, 653)) h.both({x, F + 3.8f, 653}, 7.2f, .6f, .07f, s < 0 ? N::way[3] : N::way[2], .8f, s < 0 ? &N::way[2] : &N::way[3]);
+      if (const float x = M + s * 141; t.has(x, 647)) h.both({x, F + 3.8f, 647}, 7.2f, .6f, .07f, s < 0 ? N::way[3] : N::way[2], .8f, s < 0 ? &N::way[2] : &N::way[3]);
+    }
+  }
+  // Behind the security: the shop one has to walk through, the street of shops, the gates.
+  void hallGates(Hall &h) {
+    typedef Airport A;
+    typedef AirHall H;
+    typedef AirSigns N;
+    const Rect &t = h.t;
+    MB &m = h.m;
+    const float F = H::level(1), M = H::MID, Zs = 670.6f;
+    const vec3 NN{0, 0, -1}, SS{0, 0, 1};
     static const unsigned airC[4] = {0x1f3f7a, 0xb3282d, 0x2a6b45, 0xd9781e};
-    for (int q = 0; q < 4; q++) {
-      const float x = airX[q];
-      if (!t.has(x, 655)) continue;
-      const Finish col = S(airC[q], M_PLAIN, .35f);
-      box({x - 17, F, 659.4f}, {x + 17, F + 3.4f, 659.7f}, col);
-      north(x, F + 2.1f, 659.38f, 20, 1.25f, N::airline[q], .7f);
-      box({x - 17, F, 658.0f}, {x + 17, F + .42f, 659.2f}, steel, true, SF_METAL);
-      box({x - 16.9f, F + .42f, 658.1f}, {x + 16.9f, F + .44f, 659.1f}, S(0x1d1e20, M_RUBBER, .8f), false);
-      Rng r(q * 5 + 3);
-      for (int j = 0; j < 7; j++)
-        if (r.chance(.7f)) {
-          static const unsigned bag[] = {0x22262c, 0x7a2320, 0x2a4a6a, 0x3c5a34, 0x8a6a3a, 0x55585c};
-          const float u = x - 15 + j * 4.6f + r.r(-1, 1), w = r.r(.3f, .42f), h = r.r(.35f, .6f);
-          m.st = S(bag[r.i(6)], M_CLOTH, .7f);
-          m.roundBox({u, F + .44f + h * .5f, 658.6f}, {w, h * .5f, .24f}, .06f);
+    const Finish black = S(0x15161a, M_PLAIN, .34f), white = h.white;
+    for (float s : {-1.f, 1.f}) {
+      auto X = [&](float a, float b) { return vec2{std::min(M + s * a, M + s * b), std::max(M + s * a, M + s * b)}; };
+      if (const vec2 x = X(4.5f, 26); t.has((x.x + x.y) * .5f, Zs)) {
+        h.box({x.x, F, Zs - .1f}, {x.y, F + 3.6f, Zs + .1f}, black);
+        h.pic({(x.x + x.y) * .5f, F + 2.8f, Zs - .11f}, 12, .82f, NN, N::shops[0], .9f);
+        Rng r(s > 0 ? 71 : 72);
+        for (int i = 0; i < 5; i++) {  // its back is one long shelf of light
+          const float y = F + .35f + i * .5f;
+          h.box({x.x + .4f, y - .03f, Zs + .1f}, {x.y - .3f, y, Zs + .52f}, white, false);
+          m.st = h.glow, m.bbox({x.x + .4f, y + .40f, Zs + .101f}, {x.y - .3f, y + .425f, Zs + .115f});
+          h.goods(x.x + .5f, x.y - .4f, y, Zs + .18f, Zs + .42f, r, .36f, i == 4 ? 1 : 2);
         }
-      for (int j = 0; j < 8; j++) {
-        const float u = x - 14 + j * 4;
-        box({u - 1.05f, F, 655.6f}, {u + .45f, F + 1.05f, 656.3f}, wall, true, SF_WOOD);
-        box({u - 1.12f, F + 1.05f, 655.5f}, {u + .52f, F + 1.11f, 656.4f}, S(0x5a4634, M_WOOD, .35f), false);
-        box({u + .6f, F, 655.6f}, {u + 1.5f, F + .3f, 657.9f}, steel, true, SF_METAL);  // the scale
-        box({u - .55f, F + 1.11f, 656.05f}, {u - .05f, F + 1.5f, 656.12f}, dark, false);
-        box({u - 1.0f, F + 2.55f, 655.9f}, {u + 1.4f, F + 3.0f, 656.0f}, dark, false);
-        north(u + .2f, F + 2.62f, 655.88f, 1.9f, .32f, j < 2 ? N::bagdrop : N::checkin, .8f);
-        m.st = steel;
-        for (float e : {-1.f, 1.4f}) m.cyl({u + e, F, 655.95f}, {u + e, F + 3.0f, 655.95f}, .03f, .03f, 6, false);
+        h.hard({x.x + .4f, F, Zs + .1f}, {x.y - .3f, F + 2.8f, Zs + .56f}, SF_WOOD);
       }
-      for (int row = 0; row < 4; row++)  // posts and belts to queue between
-        for (int j = 0; j < 6; j++) {
-          const float u = x - 10 + j * 4, z = 646.5f + row * 1.8f;
-          m.st = steel;
-          m.cyl({u, F, z}, {u, F + .03f, z}, .17f, .15f, 12);
-          m.cyl({u, F, z}, {u, F + .98f, z}, .03f, .03f, 8);
-          if (j < 5) m.st = col, m.bbox({u, F + .88f, z - .012f}, {u + 4, F + .94f, z + .012f});
-        }
+      for (int i = 0; i < 6; i++) {  // islands, on both sides of a dark path that winds between them
+        const float u = 7.5f + (i % 3) * 7.f, z = i < 3 ? 674.2f : 678.4f;
+        const vec3 o{M + s * u, F, z};
+        if (!t.has(o.x, o.z)) continue;
+        Rng r(i * 9 + (s > 0 ? 3 : 1));
+        const int tone = i == 1 || i == 4 ? 1 : i == 2 ? 3 : 2;
+        h.box(o + vec3{-2, 0, -.55f}, o + vec3{2, .8f, .55f}, tone == 1 ? S(0x5a3a24, M_WOOD, .4f) : white, true, SF_WOOD);
+        for (int e = 0; e < 3; e++) h.goods(o.x - 1.9f, o.x + 1.9f, F + .8f + e * .28f, z - .5f + e * .18f, z - .34f + e * .18f, r, .24f, tone), h.goods(o.x - 1.9f, o.x + 1.9f, F + .8f + e * .28f, z + .34f - e * .18f, z + .5f - e * .18f, r, .24f, tone);
+        for (int e = 1; e < 3; e++) h.box({o.x - 1.95f, F + .77f + e * .28f, z - .5f + e * .16f}, {o.x + 1.95f, F + .8f + e * .28f, z + .5f - e * .16f}, white, false);
+        h.both(o + vec3{0, 2.0f, 0}, tone == 2 ? 2.6f : 3.6f, .24f, .05f, tone == 1 ? N::shops[1] : tone == 3 ? N::shops[4] : N::taxfree, .9f);
+        h.hard(o + vec3{-2, .8f, -.5f}, o + vec3{2, 1.7f, .5f}, SF_WOOD, true);
+        h.rod(o + vec3{0, 1.5f, 0}, o + vec3{0, 1.85f, 0}, .04f, h.steel);
+      }
+      if (const float x = M + s * 27.6f; t.has(x, 674.5f)) {  // tills by the side
+        for (float z : {673.2f, 675.6f}) h.box({x - .4f, F, z - .8f}, {x + .4f, F + 1.0f, z + .8f}, black, true, SF_WOOD), h.box({x - .12f, F + 1.0f, z - .2f}, {x + .12f, F + 1.32f, z + .2f}, h.dark, false);
+      }
+      lights.push_back({{M + s * 13, F + 3.9f, 675}, vec3{1, .95f, .9f} * 4.5f, 13, {0, 0, 0}, 0});
+      for (float u : {42.f, 112.f})
+        if (const float x = M + s * u; t.has(x, 676)) h.at({x, F + 3.9f, 676}, PI / 2), h.both({0, 0, 0}, 6.0f, .5f, .07f, s > 0 ? N::way[5] : N::way[6], .85f, s > 0 ? &N::way[7] : &N::way[4]), h.home();  // along the street of shops: local z looks west
+      if (const float x = M + s * 107; t.has(x, 673.4f)) h.both({x, F + 4.2f, 673.4f}, 7.2f, .6f, .07f, N::way[8], .85f);
+      if (const float x = M - 173; s < 0 && t.has(x, 671)) h.at({x, F + 3.6f, 671.2f}, PI / 2), h.both({0, 0, 0}, 5.4f, .45f, .07f, N::way[9], .85f), h.home();
+      if (const float x = M + s * 107.5f; t.has(x, 666)) h.pic({x, F + 2.2f, H::WALL + .16f}, 8.2f, 3.4f, SS, N::ad[s > 0 ? 3 : 1], .7f);
     }
-    // security: arches to walk through, tables with the machines between them
-    if (t.has(-2560, 664)) {
-      for (int j = 0; j < 4; j++) {
-        const float x = -2569 + j * 6.f;
-        for (float e : {-.55f, .55f}) box({x + e - .07f, F, 663.2f}, {x + e + .07f, F + 2.25f, 663.9f}, S(0xd6d9da, M_PLAIN, .4f));
-        box({x - .62f, F + 2.25f, 663.2f}, {x + .62f, F + 2.5f, 663.9f}, S(0xd6d9da, M_PLAIN, .4f));
-        m.st = S(0x30d060, M_GLOW, .5f, 1);
-        m.bbox({x - .1f, F + 2.34f, 663.17f}, {x + .1f, F + 2.42f, 663.19f});
-        if (j == 3) continue;
-        const float u = x + 3;
-        box({u - .6f, F, 660.6f}, {u + .6f, F + .8f, 667.4f}, steel, true, SF_METAL);
-        box({u - .75f, F + .1f, 662.4f}, {u + .75f, F + 1.75f, 665.2f}, S(0x4b5966, M_PLAIN, .4f));
-        box({u - .4f, F + .82f, 662.38f}, {u + .4f, F + 1.3f, 662.4f}, S(0x101214, M_RUBBER, .9f), false);
-        for (int k = 0; k < 3; k++) box({u - .32f, F + .8f, 660.8f + k * .5f}, {u + .32f, F + .93f, 661.2f + k * .5f}, S(0x8f979c, M_PLAIN, .6f), false);
+    if (t.has(M, 670)) {
+      h.box({M - 4.6f, F + 2.9f, Zs - .16f}, {M + 4.6f, F + 3.6f, Zs + .16f}, black, false), h.pic({M, F + 3.25f, Zs - .17f}, 6.4f, .58f, NN, N::taxfree, 1);
+      for (int k = 0; k < 30; k++) {  // the path
+        auto P = [&](float a) { return vec2{M + 3.4f * sinf(a * 1.35f * PI), lerp(668.8f, 682, a)}; };
+        const vec2 p = P(k / 30.f), q = P((k + 1) / 30.f);
+        const float w = 1.9f;
+        Kit::sheet(m, {p.x - w, F + .011f, p.y}, {p.x + w, F + .011f, p.y}, {q.x + w, F + .011f, q.y}, {q.x - w, F + .011f, q.y}, {0, 1, 0}, black);
       }
-    }
-    // shops with their backs to the wall
-    for (int q = 0; q < 6; q++) {
-      const float x = q < 3 ? -2722 + q * 48.f : -2520 + (q - 3) * 48.f;
-      if (!t.has(x, 666)) continue;
-      const float x0 = x - 9, x1 = x + 9;
-      static const unsigned tone[] = {0x1d4e89, 0x3a2b24, 0x6a2433, 0x2f6b45, 0x8a4b1e, 0x25303a};
-      const Finish c = S(tone[q], M_PLAIN, .4f);
-      box({x0, F, 662.2f}, {x0 + .2f, F + 3.6f, 669}, wall), box({x1 - .2f, F, 662.2f}, {x1, F + 3.6f, 669}, wall);
-      box({x0, F + 3.0f, 662.2f}, {x1, F + 3.9f, 669.2f}, c);
-      south(x, F + 3.08f, 669.24f, 11, .74f, N::shop[q], .8f);
-      light({x, F + 2.6f, 666}, vec3{1, .9f, .74f} * 3.2f, 9);
-      Rng r(q * 13 + 7);
-      static const unsigned ware[] = {0xd8402a, 0xf0c030, 0x2a7ab0, 0xf4efe2, 0x3a8a4a, 0xc85a9a, 0x20242a, 0xe88a30};
-      for (int row = 0; row < 4; row++) {  // shelves along the back
-        const float y = F + .35f + row * .62f;
-        box({x0 + .3f, y - .04f, 662.2f}, {x1 - .3f, y, 662.8f}, S(0xded8c8, M_WOOD, .5f), false);
-        for (float u = x0 + .5f; u < x1 - .7f; u += r.r(.35f, .6f)) {
-          const float w = r.r(.1f, .19f), h = r.r(.18f, .46f);
-          m.st = S(ware[r.i(8)], M_PLAIN, .4f);
-          m.bbox({u, y, 662.35f}, {u + w * 2, y + h, 662.7f}, 4);
-        }
-      }
-      solidBox({x0, F, 662.2f}, {x1, F + 2.6f, 662.85f}, SF_WOOD);
-      box({x + 3, F, 667.2f}, {x + 7.5f, F + 1.05f, 668}, c, true, SF_WOOD);  // the till
-      box({x + 2.95f, F + 1.05f, 667.1f}, {x + 7.55f, F + 1.1f, 668.1f}, steel, false);
-      for (float u : {x - 6.f, x - 1.5f}) {
-        box({u - 1.1f, F, 665.5f}, {u + 1.1f, F + .8f, 667}, S(0xded8c8, M_WOOD, .5f), true, SF_WOOD);
-        for (int k = 0; k < 9; k++) {
-          m.st = S(ware[r.i(8)], M_PLAIN, .4f);
-          const float a = u - .9f + (k % 5) * .42f, z = k < 5 ? 665.9f : 666.6f;
-          m.bbox({a - .13f, F + .8f, z - .16f}, {a + .13f, F + .8f + r.r(.15f, .4f), z + .16f}, 4);
-        }
-      }
+      h.both({M, F + 3.9f, 682.6f}, 14, .78f, .08f, N::middle[1], .85f, &N::middle[0]);
     }
     // the gates: seats in rows, a desk, the number over the door
     for (int q = 0; q < 6; q++) {
       const float x = gateX(q);
       if (!t.has(x, 688)) continue;
-      south(x, F + 3.25f, A::TZ1 + .16f, 2.6f, 1.1f, N::gate[q], .9f);
-      north(x, F + 3.25f, A::TZ1 - .16f, 2.6f, 1.1f, N::gate[q], .9f);
-      box({x + 5, F, 690.6f}, {x + 8.4f, F + 1.1f, 691.4f}, S(airC[q % 4], M_PLAIN, .35f), true, SF_WOOD);
-      box({x + 4.9f, F + 1.1f, 690.5f}, {x + 8.5f, F + 1.15f, 691.5f}, steel, false);
-      box({x + 5.2f, F + 2.3f, 692.8f}, {x + 8.2f, F + 3.1f, 692.9f}, dark, false);
-      north(x + 6.7f, F + 2.36f, 692.78f, 2.8f, .68f, N::airline[q % 4], .8f);
-      for (float z : {680.f, 681.4f, 685.4f, 686.8f})
-        for (float s : {-1.f, 1.f}) {
-          const float back = z == 680 || z == 685.4f ? 1.f : -1.f, u0 = s < 0 ? x - 20 : x + 8, u1 = u0 + 9;
-          m.st = steel;
-          m.bbox({u0, F + .32f, z - .04f}, {u1, F + .38f, z + .04f});
-          for (float u : {u0 + .8f, u1 - .8f}) m.bbox({u - .04f, F, z - .25f}, {u + .04f, F + .34f, z + .25f}, 4);
-          for (int k = 0; k < 14; k++) {
-            const float u = u0 + .35f + k * .64f;
-            m.st = S(0x22262c, M_PLAIN, .45f);
-            m.roundBox({u, F + .43f, z - back * .04f}, {.27f, .05f, .25f}, .04f);
-            m.roundBox({u, F + .74f, z + back * .24f}, {.27f, .26f, .045f}, .04f);
-          }
-          solidBox({u0, F, z - .3f}, {u1, F + .46f, z + .3f}, SF_METAL);
-          solidBox({u0, F + .46f, z + back * .2f - .06f}, {u1, F + 1.0f, z + back * .2f + .06f}, SF_METAL);
-        }
+      h.pic({x, F + 3.8f, A::TZ1 + .16f}, 2.6f, 1.1f, SS, N::gate[q], .9f), h.pic({x, F + 3.8f, A::TZ1 - .16f}, 2.6f, 1.1f, NN, N::gate[q], .9f);
+      h.box({x + 3.2f, F + 3.1f, 683.4f}, {x + 3.4f, F + 4.7f, 683.6f}, h.steel, false);
+      h.rod({x + 3.3f, F, 683.5f}, {x + 3.3f, F + 4.7f, 683.5f}, .07f, h.steel), h.both({x + 3.3f, F + 4.2f, 683.5f}, 2.6f, 1.1f, .1f, N::gate[q], .95f);
+      solid(SOL_CYL, {x + 3.3f, 0, 683.5f}, {.08f, 0, .08f}, 0, F, F + 3, F + 3, SF_METAL, true);
+      h.box({x + 5, F, 690.6f}, {x + 8.4f, F + 1.1f, 691.4f}, S(airC[q % 4], M_PLAIN, .35f), true, SF_WOOD), h.box({x + 4.9f, F + 1.1f, 690.5f}, {x + 8.5f, F + 1.15f, 691.5f}, h.steel, false);
+      h.box({x + 5.2f, F + 2.3f, 692.8f}, {x + 8.2f, F + 3.1f, 692.9f}, h.dark, false), h.pic({x + 6.7f, F + 2.7f, 692.78f}, 2.8f, .3f, NN, N::airline[q % 4], .8f);
+      for (float e : {x + 5.4f, x + 8.f}) h.rod({e, F, 692.85f}, {e, F + 2.3f, 692.85f}, .03f, h.steel);
+      for (int r = 0; r < 4; r++)
+        for (int w = 0; w < 4; w++) h.seats(x + H::bank(w), 14, F, H::seatZ(r), r % 2 ? -1.f : 1.f, q & 1 ? 0x2a2e34 : 0x24405a);
+      for (int w = 0; w < 4; w++) {  // screens over the seats
+        const vec3 c{x + H::bank(w) + 4.5f, F + 3.3f, 686.6f};
+        h.both(c, 1.9f, .79f, .07f, N::ad[(q + w) % 6], .7f, &N::ad[(q + w + 2) % 6]);
+        h.rod(c + vec3{0, .45f, 0}, {c.x, airRoof(c.z), c.z}, .025f, h.steel, 5);
+      }
     }
+    for (int q = 0; q < 7; q++) {  // between one gate and the next
+      const float x = q < 6 ? gateX(q) - 33 : gateX(5) + 31;
+      h.palm({x, F, 684.4f}, 3.9f, 0x5f8a3c), h.palm({x, F, 688.6f}, 3.4f, 0x4c7a34);
+      h.vending({x - .6f, F, 691.6f}, PI, q & 1 ? 0xc8202a : 0x1f4f9a), h.vending({x + .6f, F, 691.6f}, PI, q & 1 ? 0x2a7a4a : 0xd9781e);
+    }
+    for (float s : {-1.f, 1.f})
+      for (int i = 0; i < 6; i++) h.island({M + s * H::tub(i), F, 676}, 6, i & 1 ? 0x4c7a34 : 0x5f8a3c);
+  }
+  // Level 2: tables over the check-in, and behind the glass the kitchens, a lounge, a corner for children and the best view of the runway.
+  void hallTerrace(Hall &h) {
+    typedef AirHall H;
+    typedef AirSigns N;
+    const Rect &t = h.t;
+    MB &m = h.m;
+    const float F = H::level(2), M = H::MID, P = H::PART;
+    const vec3 NN{0, 0, -1}, SS{0, 0, 1};
+    for (int k = 0; k < 29; k++) {  // the partition: a wall behind the kitchens, glass beside them
+      const float a = M - H::W2 + k * (2 * H::W2 / 29), b = a + 2 * H::W2 / 29, c = (a + b) * .5f;
+      if (!t.has(c, P)) continue;
+      if (fabsf(c - M) < 46) h.box({a, F, P - .1f}, {b, F + 4.0f, P + .1f}, h.wall);
+      else h.sheet({a, 0, P}, {b, 0, P}, F, F + 3.2f), h.box({a - .04f, F, P - .06f}, {a + .04f, F + 3.2f, P + .06f}, h.steel, false), h.box({a, F + 3.14f, P - .05f}, {b, F + 3.24f, P + .05f}, h.steel, false), h.hard({a, F, P - .06f}, {b, F + 3.2f, P + .06f}, SF_METAL, true);
+    }
+    for (int w = 0; w < 2; w++) {  // the bar of the brasserie
+      const float x = M + (w ? 1 : -1) * 20.f;
+      if (!t.has(x, 656)) continue;
+      h.box({x - 9, F, 655.0f}, {x + 9, F + 1.08f, 655.6f}, h.wood, true, SF_WOOD), h.box({x - 9.1f, F + 1.08f, 654.85f}, {x + 9.1f, F + 1.13f, 655.65f}, S(0x2a2420, M_STONE, .2f, 0, .5f), false);
+      Rng r(40 + w);
+      for (int i = 0; i < 3; i++) h.box({x - 8.5f, F + 1.2f + i * .55f, P - .42f}, {x + 8.5f, F + 1.23f + i * .55f, P - .1f}, h.wood, false), h.goods(x - 8.4f, x + 8.4f, F + 1.23f + i * .55f, P - .34f, P - .25f, r, .3f, 1);
+      for (int i = 0; i < 12; i++) h.rod({x - 8.2f + i * 1.5f, F, 654.3f}, {x - 8.2f + i * 1.5f, F + .72f, 654.3f}, .03f, h.steel, 6), h.rod({x - 8.2f + i * 1.5f, F + .72f, 654.3f}, {x - 8.2f + i * 1.5f, F + .78f, 654.3f}, .19f, S(0x7a2a24, M_CLOTH, .6f), 14);
+      h.pic({x, F + 3.4f, P - .11f}, 8.4f, .7f, NN, N::brasserie, .85f);
+      for (int i = 0; i < 3; i++) lights.push_back({{x - 6 + i * 6.f, F + 2.7f, 654.2f}, vec3{1, .82f, .58f} * 1.8f, 6, {0, 0, 0}, 0}), h.rod({x - 6 + i * 6.f, F + 2.5f, 654.6f}, {x - 6 + i * 6.f, F + 2.75f, 654.6f}, .16f, S(0xffd8a0, M_GLOW, .5f, .6f), 12), h.rod({x - 6 + i * 6.f, F + 2.7f, 654.6f}, {x - 6 + i * 6.f, F + 4, 655.5f}, .012f, h.dark, 4);
+    }
+    // the lounge
+    const float lx = M - 48;
+    for (int k = 0; k < 8; k++) {
+      const float a = P + .1f + k * 3.3f, b = a + 3.3f;
+      if (k == 4 || b > H::END2 + .1f || !t.has(lx, (a + b) * .5f)) continue;
+      h.sheet({lx, 0, a}, {lx, 0, b}, F, F + 2.8f), h.box({lx - .05f, F, a - .04f}, {lx + .05f, F + 2.8f, a + .04f}, h.steel, false), h.box({lx - .05f, F + 2.8f, a}, {lx + .05f, F + 2.9f, b}, h.steel, false), h.hard({lx - .05f, F, a}, {lx + .05f, F + 2.8f, b}, SF_METAL, true);
+    }
+    if (t.has(lx, 672.5f)) h.box({lx - .1f, F + 2.8f, 669}, {lx + .1f, F + 3.6f, 678}, S(0x1d2f45, M_PLAIN, .35f), false), h.pic({lx + .11f, F + 3.2f, 673.5f}, 8, .6f, {1, 0, 0}, N::lounge, .9f);
+    if (t.has(M - 75, 672)) {
+      h.box({M - H::W2 + .3f, F, 662}, {lx - .3f, F + .012f, 683.6f}, S(0x2a3a4c, M_CLOTH, .95f), false);
+    }
+    for (int q = 0; q < H::CHAIRS; q++) {
+      const vec3 c = H::chair(q);
+      if (!t.has(c.x, c.z)) continue;
+      h.at(c, q & 1 ? 0 : PI);  // the back is at +x
+      m.st = S(0x6a4028, M_CLOTH, .55f);
+      m.roundBox({0, .27f, 0}, {.42f, .17f, .42f}, .06f), m.roundBox({.36f, .62f, 0}, {.10f, .36f, .42f}, .06f);
+      for (float s : {-.40f, .40f}) m.roundBox({0, .42f, s}, {.40f, .16f, .08f}, .05f);
+      h.hard({-.42f, 0, -.46f}, {.46f, .44f, .46f}, SF_WOOD), h.hard({.28f, .44f, -.46f}, {.46f, .95f, .46f}, SF_WOOD, true);
+      h.home();
+      if (!(q & 1)) h.rod(c + vec3{1.15f, 0, 0}, c + vec3{1.15f, .42f, 0}, .05f, h.steel), h.rod(c + vec3{1.15f, .42f, 0}, c + vec3{1.15f, .45f, 0}, .36f, h.wood, 18);
+    }
+    if (t.has(M - 60, 659.4f)) {  // its bar, with bread, fruit and bottles
+      h.box({M - 78, F, 659.2f}, {M - 52, F + 1.0f, 659.9f}, h.dark, true, SF_WOOD), h.box({M - 78.1f, F + 1.0f, 659.1f}, {M - 51.9f, F + 1.04f, 660}, S(0xd8d4ca, M_STONE, .2f, 0, .4f), false);
+      Rng r(91);
+      h.goods(M - 77, M - 68, F + 1.04f, 659.3f, 659.4f, r, .3f, 1);
+      for (int i = 0; i < 16; i++) m.st = S(i % 3 ? 0xc8883c : i % 2 ? 0xc83a28 : 0x7aa83a, M_PLAIN, .5f), m.ball({M - 66 + i * .8f, F + 1.10f, 659.55f}, {.12f, .08f, .12f}, 8, 5);
+    }
+    for (int i = 0; i < 12; i++) h.palm({M - 89.4f + (i % 4) * 9.f, F, 667.2f + i / 4 * 5.4f}, 2.6f, i & 1 ? 0x4c7a34 : 0x5f8a3c);
+    for (int i = 0; i < 4; i++)  // screens for the guests, and a wall of papers
+      if (const float x = M - 88 + i * 10.f; t.has(x, 661)) h.box({x - 1.6f, F + .0f, P + .12f}, {x + 1.6f, F + 2.6f, P + .5f}, h.wood, true, SF_WOOD), h.pic({x, F + 1.75f, P + .52f}, 2.6f, 1.08f, SS, N::ad[i + 1], .7f);
+    for (int i = 0; i < 5; i++) h.palm({M + 53 + i * 11.5f, F, 659.6f}, 3.2f, i & 1 ? 0x4c7a34 : 0x5f8a3c);
+    for (float s : {-1.f, 1.f})
+      for (int i = 0; i < 2; i++) h.island({M + s * (12 + 17 * i), F, 682.2f - 18.4f}, 5, 0x5f8a3c);
+    // for children: a slide, blocks and a small aeroplane to climb into
+    if (t.has(M + 75, 668)) {
+      const float x = M + 75;
+      h.box({x - 14, F, 661}, {x + 14, F + .02f, 677}, S(0x3a8a6a, M_RUBBER, .9f), false);
+      h.box({x - 12.4f, F + .02f, 662.6f}, {x - 3.8f, F + .03f, 667.4f}, S(0xd8603a, M_RUBBER, .9f), false);
+      h.box({x - 10, F, 664}, {x - 8, F + 1.5f, 666}, S(0x2a7ab0, M_PLAIN, .4f), true, SF_WOOD);
+      Kit::sheet(m, {x - 8, F + 1.5f, 664.4f}, {x - 4.6f, F + .1f, 664.4f}, {x - 4.6f, F + .1f, 665.6f}, {x - 8, F + 1.5f, 665.6f}, {0, 1, 0}, S(0xf0c030, M_PLAIN, .2f));
+      solid(SOL_WEDGE, {x - 6.3f, 0, 665}, {1.7f, 0, .6f}, PI, F, F + .1f, F + 1.5f, SF_WOOD);
+      for (int i = 0; i < 4; i++) h.box({x - 11.6f + i * .4f, F, 664.2f}, {x - 10, F + .37f * (i + 1), 665.8f}, S(0xd8402a, M_PLAIN, .4f), true, SF_WOOD);
+      static const unsigned c[] = {0xd8402a, 0xf0c030, 0x3a8a4a, 0x2a7ab0};
+      Rng r(5);
+      for (int i = 0; i < 9; i++) {
+        const float u = x + r.r(-3, 3), z = 671 + r.r(-3, 3), e = r.r(.25f, .42f);
+        h.box({u - e, F, z - e}, {u + e, F + 2 * e, z + e}, S(c[i & 3], M_PLAIN, .5f), true, SF_WOOD);
+      }
+      {  // the ball pit
+        const vec3 o{x - 9, F, 672.4f};
+        for (int i = 0; i < 4; i++) {
+          const float w = i < 2 ? 3.4f : .16f, d = i < 2 ? .16f : 3.4f, u = i < 2 ? 0 : (i & 1 ? 3.25f : -3.25f), v = i < 2 ? (i & 1 ? 3.25f : -3.25f) : 0;
+          m.st = S(c[i], M_PLAIN, .5f);
+          m.roundBox(o + vec3{u, .24f, v}, {w, .24f, d}, .10f);
+          h.hard(o + vec3{u - w, 0, v - d}, o + vec3{u + w, .46f, v + d}, SF_WOOD, true);
+        }
+        h.box(o - vec3{3.1f, 0, 3.1f}, o + vec3{3.1f, .16f, 3.1f}, S(0x2a7ab0, M_PLAIN, .5f), false);
+        static const unsigned b[] = {0xe04030, 0xf4c830, 0x35a050, 0x3080d0, 0xe070a0};
+        for (int i = 0; i < 330; i++) m.st = S(b[r.i(5)], M_PLAIN, .35f), m.ball(o + vec3{r.r(-3, 3), .17f + r.r(0, .10f), r.r(-3, 3)}, {.12f, .12f, .12f}, 7, 4);
+      }
+      h.seats(x - 2.5f, 10, F, 661.9f, -1, 0x2a7ab0);  // for the parents
+      h.box({x + 3.4f, F + .02f, 664.4f}, {x + 12.6f, F + .03f, 673.6f}, S(0xe8b030, M_RUBBER, .9f), false);
+      h.at({x + 8, F, 669}, .5f);
+      m.st = S(0xf4f1e8, M_PLAIN, .35f);
+      m.cyl({-2, .85f, 0}, {1.6f, .85f, 0}, .6f, .62f, 16), m.cyl({1.6f, .85f, 0}, {2.5f, .8f, 0}, .62f, .2f, 16), m.cyl({-2, .85f, 0}, {-3, 1.1f, 0}, .6f, .15f, 16);
+      h.box({-.6f, .75f, -2.4f}, {.6f, .87f, 2.4f}, S(0xd8402a, M_PLAIN, .35f)), h.box({-3.1f, 1.1f, -.05f}, {-2.5f, 2.0f, .05f}, S(0xd8402a, M_PLAIN, .35f), false), h.box({-3.0f, 1.1f, -.9f}, {-2.6f, 1.17f, .9f}, S(0xd8402a, M_PLAIN, .35f), false);
+      h.hard({-2.6f, 0, -.6f}, {2.4f, 1.45f, .6f}, SF_WOOD);
+      h.home();
+      h.pic({x, F + 2.6f, P + .08f}, 7, .6f, SS, N::play, .85f), h.box({x - 3.7f, F + 2.2f, P - .02f}, {x + 3.7f, F + 3.0f, P + .07f}, h.dark, false);
+    }
+    for (int i = 0; i < 6; i++)  // telescopes at the rail
+      if (const float x = M + 54 + i * 8.5f; t.has(x, 683)) {
+        h.at({x, F, 683.1f});
+        h.rod({0, 0, 0}, {0, 1.15f, 0}, .06f, h.steel), h.rod({0, 0, 0}, {0, .04f, 0}, .24f, h.dark, 14), h.rod({0, 1.28f, -.32f}, {0, 1.34f, .34f}, .10f, S(0x2a6b7a, M_PAINT, .3f), 12);
+        h.hard({-.1f, 0, -.1f}, {.1f, 1.3f, .1f}, SF_METAL, true);
+        h.home();
+      }
+  }
+  void airSide(const Rect &t, bool fine) {  // what stands between the terminal and the jets
+    typedef Airport A;
+    if (!fine) return airField(t, fine);
+    const float Y = NJ_Y, F = AirHall::level(1);
+    MB m = mb(), g(&glass);
+    const Finish steel = S(0xb9bec2, M_PLAIN, .28f), pane = S(0xa9c4cc, M_PANE, .05f);
+    static const unsigned airC[4] = {0x1f3f7a, 0xb3282d, 0x2a6b45, 0xd9781e};
+    auto box = [&](vec3 lo, vec3 hi, Finish f, bool hard = true, int surf = SF_CONCRETE, int skip = 0) {
+      m.st = f;
+      m.bbox(lo, hi, skip);
+      if (hard) solidBox(lo, hi, surf);
+    };
+    auto light = [&](vec3 p, vec3 c, float r) { lights.push_back({p, c, r, {0, 0, 0}, 0}); };
     // the jet bridges: up along the glass, then across to the door of the jet
     for (int q = 0; q < 6; q++) {
       const float x = gateX(q), H = Y + JetMap::FLOOR, z0 = A::TZ1 + .14f, z1 = 720, z2 = 731, zd = JetMap::STAND - (JetMap::D0 + JetMap::D1) * .5f, xe = JetMap::gate(q) - 2.06f, w = 1.7f, T = 2.5f;
@@ -31545,7 +32590,7 @@ struct Kit {
         m.quad(a - u, b - u, b, a), m.quad(b - u, c - u, c, b), m.quad(c - u, d - u, d, c), m.quad(d - u, a - u, a, d);
       };
       plate({x - w, F, z0}, {x - w, H, z1}, {x + w, H, z1}, {x + w, F, z0}, rug, .3f);
-      solid(SOL_WEDGE, {x, 0, (z0 + z1) * .5f}, {(z1 - z0) * .5f, 0, w}, PI / 2, F - .3f, F, H, SF_WOOD);
+      solid(SOL_WEDGE, {x, 0, (z0 + z1) * .5f}, {(z1 - z0) * .5f, 0, w}, -PI / 2, H - .3f, H, F, SF_WOOD);
       plate({x - w, F + T, z0}, {x - w, H + T, z1}, {x + w, H + T, z1}, {x + w, F + T, z0}, in, .02f);
       plate({x - w - .1f, F + T + .3f, z0}, {x - w - .1f, H + T + .3f, z1}, {x + w + .1f, H + T + .3f, z1}, {x + w + .1f, F + T + .3f, z0}, skin, .28f);
       box({x - w, H - .3f, z1}, {x + w, H, z2}, rug, true, SF_WOOD), box({x - w - .1f, H + T, z1}, {x + w + .1f, H + T + .3f, z2 + .1f}, skin, true, SF_METAL);
@@ -31558,7 +32603,7 @@ struct Kit {
           m.bbox({u - .06f, ya, a - .05f}, {u + .06f, ya + T, a + .05f});
           g.st = pane;
           for (float o : {-.01f, .01f}) (o > 0) == (s > 0) ? g.quad({u + o, yb + .8f, b}, {u + o, ya + .8f, a}, {u + o, ya + T, a}, {u + o, yb + T, b}) : g.quad({u + o, ya + .8f, a}, {u + o, yb + .8f, b}, {u + o, yb + T, b}, {u + o, ya + T, a});
-          solidBox({u - .06f, ya - .3f, a}, {u + .06f, yb + T, b}, SF_METAL);
+          solidBox({u - .06f, std::min(ya, yb) - .3f, a}, {u + .06f, std::max(ya, yb) + T, b}, SF_METAL);
         }
       }
       auto wallOf = [&](vec3 lo, vec3 hi) {
@@ -31618,27 +32663,6 @@ struct Kit {
           }
         solidBox({x - .8f, Y, z - 1.2f}, {x + .8f, Y + 1.81f, z + 1.2f}, SF_METAL);
       }
-    }
-    // where the bags come out
-    if (t.has(-2757, 680)) {
-      const vec3 o{-2757, F, 682};
-      auto oval = [&](float rr, float y0, float y1, Finish f) {
-        m.st = f;
-        m.cyl(o + vec3{-3.5f, y0, 0}, o + vec3{-3.5f, y1, 0}, rr, rr, 28), m.cyl(o + vec3{3.5f, y0, 0}, o + vec3{3.5f, y1, 0}, rr, rr, 28);
-        m.bbox(o + vec3{-3.5f, y0, -rr}, o + vec3{3.5f, y1, rr}, 4);
-      };
-      oval(3.4f, 0, .42f, steel), oval(3.2f, .42f, .45f, S(0x1d1e20, M_RUBBER, .8f)), oval(1.9f, .42f, 1.15f, wall);
-      solidBox(o + vec3{-6.7f, 0, -2.6f}, o + vec3{6.7f, .45f, 2.6f}, SF_METAL);
-      solidBox(o + vec3{-5.2f, 0, -1.8f}, o + vec3{5.2f, 1.15f, 1.8f}, SF_CONCRETE);
-      Rng r(77);
-      for (int k = 0; k < 12; k++) {
-        static const unsigned bag[] = {0x22262c, 0x7a2320, 0x2a4a6a, 0x3c5a34, 0x8a6a3a, 0x55585c};
-        const float u = -5 + (k % 6) * 2.f + r.r(-.4f, .4f), h = r.r(.3f, .55f);
-        m.st = S(bag[r.i(6)], M_CLOTH, .7f);
-        m.roundBox(o + vec3{u, .45f + h * .5f, k < 6 ? -2.55f : 2.55f}, {r.r(.3f, .42f), h * .5f, .25f}, .06f);
-      }
-      south(-2752, F + 3.3f, ZW + .4f, 6, .8f, N::exit_, .7f);
-      south(-2757, F + 4.2f, ZW + .2f, 8, .9f, N::baggage, .7f);
     }
     airField(t, fine);
   }
@@ -36581,6 +37605,61 @@ struct JetNow {
   }
 };
 static JetNow gJets;
+// ---- the terminal: its lifts and what else moves people there ----
+struct HallNow {
+  double clock = 0;
+  int ride = -1, stood = -1;  // the lift he is in; the floor where it opened last
+  bool ready = false, near_ = false, opens = false, shuts = false;
+  static bool shaft(vec3 p, int i, float r = 0) { return fabsf(p.x - gHall.lift[i].x) < AirHall::LH + r && fabsf(p.z - AirHall::LIFT_Z) < AirHall::LH + r; }
+  bool near(vec3 p) const { return near_ && fabsf(p.z - AirHall::LIFT_Z) < 6; }
+  bool collide(vec3 &p, float r, float step, float height, vec3 &n) const {  // the doors; the rest of the shaft stands still
+    bool hit = false;
+    for (int i = 0; i < 2; i++) {
+      if (!shaft(p, i, r + .2f) || p.y > AirHall::level(2) + 3) continue;
+      const AirHall::LiftPos L = gHall.at(clock, i);
+      if (L.stop >= 0 && L.open > .5f && fabsf(p.y - L.y) < .7f) continue;
+      const vec3 was = p;
+      const float x = gHall.lift[i].x, z = AirHall::LIFT_Z + AirHall::LH;
+      if (MetroNow::pushBox(p.x, p.z, r, x - .66f, x + .66f, z - .05f, z + .05f)) hit = true, n += p - was;
+    }
+    return hit;
+  }
+  float floor(float x, float z, float yMax) const {
+    float y = -1e9f;
+    for (int i = 0; i < 2; i++) {
+      if (fabsf(x - gHall.lift[i].x) > AirHall::LH || z < AirHall::LIFT_Z - AirHall::LH || z > AirHall::LIFT_Z + AirHall::LH + .14f) continue;
+      const AirHall::LiftPos L = gHall.at(clock, i);
+      if (z > AirHall::LIFT_Z + AirHall::LH && L.stop < 0) continue;
+      for (float t : {L.y, L.y + 2.62f})
+        if (t <= yMax && t > y) y = t;
+    }
+    return y;
+  }
+  void step(float dt, double now, vec3 &p, bool walks) {
+    if (!ready || fabs(now - clock) > .5) ride = -1, clock = now;
+    ready = true;
+    near_ = p.x > Airport::TX0 - 20 && p.x < Airport::TX1 + 20 && fabsf(p.z - 665) < 70;
+    opens = shuts = false;
+    ride = -1;
+    if (near_ && walks)
+      for (int i = 0; i < 2; i++) {
+        const AirHall::LiftPos a = gHall.at(clock, i), b = gHall.at(now, i);
+        if (len(flat(p - vec3{gHall.lift[i].x, 0, AirHall::LIFT_Z})) < 14) opens |= a.stop < 0 && b.stop >= 0, shuts |= a.left > 1.2f && b.left <= 1.2f && b.stop >= 0;
+        if (shaft(p, i) && p.y > a.y - .35f && p.y < a.y + 1.2f) p.y += b.y - a.y, ride = i;
+        // whoever stands between the closing doors is moved to the side he is nearer to
+        if (b.stop >= 0 && b.left < 1.5f && fabsf(p.x - gHall.lift[i].x) < .8f && fabsf(p.y - b.y) < .6f)
+          if (const float d = p.z - (AirHall::LIFT_Z + AirHall::LH); fabsf(d) < .40f) p.z += (d < 0 ? -1.f : 1.f) * 1.8f * dt;
+      }
+    if (near_ && walks)
+      for (auto &q : gHall.moving)
+        if (vec3 v; q.carries(p, v)) {
+          p += v * dt;
+          break;
+        }
+    clock = now;
+  }
+};
+static HallNow gHalls;
 static bool onRails() { return gTrains.ride >= 0 || gTrams.ride >= 0 || gLifts.ride >= 0 || gJets.ride >= 0; }
 
 // ---- trains ----
@@ -37357,6 +38436,8 @@ struct World {
       if (const float y = gLifts.floor(x, z, yMax); y > g.y) g = {y, {0, 1, 0}, SF_WOOD, -1};
     if (!wheels && gJets.near({x, yMax, z}))
       if (const float y = gJets.floor(x, z, yMax); y > g.y) g = {y, {0, 1, 0}, SF_WOOD, -1};
+    if (!wheels && gHalls.near({x, yMax, z}))
+      if (const float y = gHalls.floor(x, z, yMax); y > g.y) g = {y, {0, 1, 0}, SF_WOOD, -1};
     return g;
   }
   Ground road(float x, float z, float yMax) const { return ground(x, z, yMax, true); }
@@ -37384,6 +38465,7 @@ struct World {
     if (gTrams.near(p)) hit |= gTrams.collide(p, r, step, height, nOut);
     if (gLifts.near(p)) hit |= gLifts.collide(p, r, step, height, nOut);
     if (gJets.near(p)) hit |= gJets.collide(p, r, step, height, nOut);
+    if (gHalls.near(p)) hit |= gHalls.collide(p, r, step, height, nOut);
     if (hit) nOut = norm(nOut);
     return hit;
   }
@@ -37791,6 +38873,7 @@ struct World {
     gTram.build();
     gLift.build();
     gJet.build();
+    gHall.build();
     gAtlas.begin();
     {
       Kit k;
@@ -75765,69 +76848,7 @@ struct JetArt {
     const float t = gJet.phase(clock, i);
     return t < j.stand || t > j.end ? 0 : t < j.stand + 25 ? 4 : t < j.leave - JetMap::SHUT - 20 ? 1 : t < j.leave ? 2 : 3;
   }
-  // Inside the terminal: the last column of the board, who waits at the gates and who works at the desks.
-  void hall(MB &b, const Snap &s, const View &v) {
-    typedef Airport A;
-    const vec3 e = v.eye;
-    if (e.x < A::TX0 - 30 || e.x > A::TX1 + 30 || e.z < 590 || e.z > 740 || e.y > NJ_Y + 30) return;
-    const float F = NJ_Y + CURB;
-    if (e.z < 662)
-      for (int k = 0; k < J::N; k++) {
-        const float x = -2552.5f - 15 * 770.f / 900, y = F + 4.4f + 5.6f * (266 - k * 45) / 336, w = 1.6f, h = .29f, z = 661.66f;
-        b.st = S(0xffffff, M_SIGN, .5f, .8f);
-        b.quadUV({x + w, y - h, z}, {x - w, y - h, z}, {x - w, y + h, z}, {x + w, y + h, z}, AirSigns::status[status(s.air, k)]);
-      }
-    static std::vector<Look> look;
-    if (look.empty())
-      for (int q = 0; q < 24; q++) {
-        Rng r(8300 + q);
-        Look l = randomLook(r);
-        l.bag = l.hold = 0;
-        look.push_back(l);
-      }
-    auto one = [&](uint32_t h, vec3 p, float yaw, bool sits, bool staff) {
-      const float d = len(p - e);
-      if (d > 34 || d < .6f || dot(p - e, norm(v.at - e)) < -2) return;
-      NpcS n;
-      n.id = (int16_t)(h >> 7 & 0x3fff);
-      n.p = p;
-      n.yaw = yaw;
-      n.pose = sits ? PK_SIT : PK_NONE;
-      n.a = n.b = 1;
-      Look l = look[(h >> 12) % look.size()];
-      if (staff) l.top = l.top2 = rgb(0x1f3558), l.pants = rgb(0x1c2230), l.hatT = 0, l.longS = true, l.stripes = false;
-      drawPerson(b, personSkel(n, l, s), l, d < 9 ? 1 : 2);
-    };
-    const bool late = s.hour > .5f && s.hour < 5;
-    for (int q = 0; q < J::N; q++) {
-      const float x = Kit::gateX(q);
-      if (fabsf(x - e.x) > 60) continue;
-      const JetMap::Jet &j = gJet.jet[q];
-      const float t = gJet.phase(s.air, q);
-      const bool gone = t > j.stand + 25 && t < j.leave;  // they board, and the seats empty
-      const float share = (late ? .12f : .42f) * (gone ? 1 - .85f * sat((t - j.stand - 25) / std::max(1.f, j.leave - j.stand - 45)) : t >= j.leave ? .15f + .85f * sat((t - j.leave) / 240) : 1);
-      const uint32_t trip = (uint32_t)(long)floor((s.air - j.off) / J::LAP) + (t >= j.leave);
-      for (int r = 0; r < 4; r++)
-        for (int w = 0; w < 2; w++)
-          for (int k = 0; k < 14; k++) {
-            const uint32_t h = (trip * 6007u + q * 977u + r * 61u + w * 31u + k) * 2654435761u;
-            if ((h >> 9 & 0xffff) / 65536.f > share) continue;
-            static const float z[4] = {680, 681.4f, 685.4f, 686.8f};
-            const float back = r % 2 ? -1.f : 1.f;
-            one(h, {(w ? x + 8 : x - 20) + .35f + k * .64f, F + .50f, z[r]}, -back * PI / 2, true, false);
-          }
-      if (gone || t > j.leave - 60) one(q * 999331u + 77777u, {x + 6.7f, F, 692.1f}, -PI / 2, false, true);
-    }
-    static const float air[4] = {-2725, -2640, -2480, -2395};
-    for (int q = 0; q < 4; q++)
-      for (int k = 0; k < 8; k++) {
-        const uint32_t h = (q * 41u + k + 5) * 2654435761u;
-        if ((h >> 9 & 0xffff) / 65536.f < (late ? .15f : .55f)) one(h, {air[q] - 14 + k * 4 - .3f, F, 657.0f}, -PI / 2, false, true);
-      }
-    if (e.z < 665) one(0x51234567u, {-2560, F, 647.2f}, -PI / 2, false, true);
-  }
   void draw(MB &b, const Snap &s, const View &v) {
-    hall(b, s, v);
     if (v.eye.x > 900 || (R.below >= 1 && gMetro.under(v.eye))) return;
     const bool night = gEnv.lamps();
     if (v.eye.x < -2200 && v.eye.z > 560)
@@ -75900,6 +76921,343 @@ struct JetArt {
   }
 };
 static JetArt jetArt;
+// The terminal while it lives: steps, lifts, bags on the belts, how the flights stand, and the people.
+struct HallArt {
+  typedef AirHall H;
+  std::vector<std::pair<float, GpuMesh>> steps;
+  GpuMesh car, carPane, leaf;
+  struct Way {  // a walk that many take, one after the other
+    Riders::Road road;
+    float gap;
+    bool bag;
+  };
+  std::vector<Way> way;
+  std::vector<Look> look;
+  struct Body {
+    NpcS n;
+    int look;
+    uint8_t kind;
+    bool bag;
+    float d;
+  };
+  std::vector<Body> body;
+  int drawn = 0;
+  void init() {
+    auto make = [](GpuMesh &o, const std::function<void(MB &, MB &)> &f, GpuMesh *p) {
+      Mesh a, b;
+      MB m(&a), g(&b);
+      f(m, g);
+      o.upload(a);
+      if (p) p->upload(b);
+    };
+    for (auto &e : gHall.moving) {
+      const float L = e.run(), T = Escalator::TREAD, up = (e.b.y - e.a.y) / L;
+      bool have = false;
+      for (auto &q : steps) have |= fabsf(q.first - L) < .01f;
+      if (have) continue;
+      steps.emplace_back();
+      steps.back().first = L;
+      make(steps.back().second, [&](MB &m, MB &) {
+        const Finish top = S(0x8d9296, M_METAL, .4f, 0, .7f), face = S(0x4a4e52, M_METAL, .5f, 0, .6f), line_ = S(0xe8c020, M_PLAIN, .5f), gap = S(0x26282a, M_RUBBER, .8f);
+        const float w = Escalator::HALF - .01f;
+        for (int i = 0; i < (int)(L / T); i++) {
+          const float x = (i - (up > 0 ? 1 : 0)) * T, y = i * T * up - (up > 0 ? .10f : 0);
+          Dig::face(m, {x, y, -w}, {x + T, y, -w}, {x + T, y, w}, {x, y, w}, {0, 1, 0}, top);
+          if (up > 0) Dig::face(m, {x, y - T * up - .02f, -w}, {x, y - T * up - .02f, w}, {x, y, w}, {x, y, -w}, {-1, 0, 0}, face);
+          else Dig::face(m, {x, y + .001f, -w}, {x + .03f, y + .001f, -w}, {x + .03f, y + .001f, w}, {x, y + .001f, w}, {0, 1, 0}, gap);
+          for (float s : {-1.f, 1.f}) Dig::face(m, {x, y + .002f, s * w}, {x + T, y + .002f, s * w}, {x + T, y + .002f, s * (w - .05f)}, {x, y + .002f, s * (w - .05f)}, {0, 1, 0}, line_);
+        }
+      }, nullptr);
+    }
+    make(car, [&](MB &m, MB &g) {
+      const float L = H::LH - .08f;
+      const Finish steel = S(0xb9bec2, M_METAL, .3f, 0, .6f);
+      m.st = S(0x3a3e44, M_CLOTH, .9f);
+      m.bbox({-L, -.12f, -L}, {L, 0, L});
+      m.st = S(0xe6e8e8, M_PLAIN, .4f);
+      m.bbox({-L, 2.42f, -L}, {L, 2.62f, L});
+      m.st = S(0xfff1dc, M_GLOW, .5f, .7f);
+      m.bbox({-L + .3f, 2.405f, -L + .3f}, {L - .3f, 2.42f, L - .3f});
+      m.st = steel;
+      for (float x : {-L, L})
+        for (float z : {-L, L}) m.bbox({x - .03f, 0, z - .03f}, {x + .03f, 2.42f, z + .03f});
+      for (float x : {-L, L}) m.bbox({x - .02f, .9f, -L}, {x + .02f, .95f, L});
+      m.bbox({-L, .9f, -L - .02f}, {L, .95f, -L + .02f});
+      m.bbox({-L, 0, L - .04f}, {-.66f, 2.42f, L}), m.bbox({.66f, 0, L - .04f}, {L, 2.42f, L});
+      m.st = S(0x24282c, M_PLAIN, .3f);
+      m.bbox({.74f, .95f, L - .07f}, {1.0f, 1.45f, L - .04f});
+      for (int i = 0; i < 3; i++) m.st = S(0xffc61e, M_GLOW, .5f, .6f), m.bbox({.84f, 1.02f + i * .13f, L - .08f}, {.90f, 1.08f + i * .13f, L - .07f});
+      m.st = S(0x5a5f64, M_METAL, .5f, 0, .4f);  // the ram below
+      m.cyl({0, -.12f, 0}, {0, -11, 0}, .16f, .16f, 12, false);
+      g.st = S(0xa9c4cc, M_PANE, .05f);
+      g.quad({-L, .95f, L}, {-L, .95f, -L}, {-L, 2.42f, -L}, {-L, 2.42f, L}), g.quad({L, .95f, -L}, {L, .95f, L}, {L, 2.42f, L}, {L, 2.42f, -L});
+    }, &carPane);
+    make(leaf, [&](MB &m, MB &) {
+      m.st = S(0xaeb4b8, M_METAL, .3f, 0, .7f);
+      m.bbox({0, 0, -.02f}, {.64f, .55f, .02f}), m.bbox({0, 1.9f, -.02f}, {.64f, 2.18f, .02f}), m.bbox({0, .55f, -.02f}, {.10f, 1.9f, .02f}), m.bbox({.54f, .55f, -.02f}, {.64f, 1.9f, .02f});
+    }, nullptr);
+    for (int i = 0; i < 160; i++) {
+      Rng r(8300 + i);
+      Look l = randomLook(r);
+      l.hold = 0;
+      if (i & 1 || l.bag == 2) l.bag = 0;
+      look.push_back(l);
+    }
+    // the walks
+    const float M = H::MID, F1 = H::level(1), F2 = H::level(2), F = H::F;
+    for (float s : {-1.f, 1.f})
+      for (int d = 0; d < 2; d++) {
+        const float dx = H::door(s < 0 ? d : 3 - d), up = 641.05f, lx = H::lane(s < 0 ? (d ? 1 : 3) : (d ? 6 : 4)), Y = NJ_Y + CURB, wc = 162.5f;
+        auto P = [&](float u, float z, float y) { return vec3{M + s * u, y, z}; };
+        Way a{{}, d ? 13.f : 9.f, true};  // from the street to the gates
+        a.road.pace = 1.3f + .1f * d;
+        a.road.to({dx, Y, 618}), a.road.to({dx, F, 638.6f});
+        if (d) a.road.to(P(47, 639.45f, F)), a.road.to(P(87.8f, 639.4f, F));
+        else a.road.to(P(92, 641.4f, F));
+        a.road.to(P(87.4f, up, F)), a.road.to(P(85.6f, up, F)), a.road.to(P(75.6f, up, F1), 2), a.road.to(P(72.5f, up, F1)), a.road.to(P(69, 645, F1));
+        if (d) a.road.to(P(69.5f, 648.4f, F1)), a.road.to(P(75, 650, F1)), a.road.to(P(75, 657, F1)), a.road.to(P(74, 657.4f, F1)), a.road.to(P(74, 648.8f, F1));
+        a.road.to(P(54, 649.4f, F1)), a.road.to(P(30, 650.6f, F1)), a.road.to({lx, F1, 652.6f}), a.road.to({lx, F1, 669.5f});
+        a.road.to(P(2.2f, 669.8f, F1)), a.road.to(P(2.8f, 676.4f, F1)), a.road.to(P(1.9f, 682.3f, F1)), a.road.to(P(28, 682.3f, F1)), a.road.to(P(34, 679.4f, F1)), a.road.to(P(108, 679.6f, F1));
+        a.road.to(P(114.5f, 676.3f, F1)), a.road.to(P(116, 676.3f, F1)), a.road.to(P(156, 676.3f, F1), 2), a.road.to(P(159, 676.0f, F1));
+        a.road.to(P(wc + 3.2f, 673.6f, F1)), a.road.to(P(wc + 3.2f, 670.7f, F1)), a.road.to(P(wc + 5.8f, 670.7f, F1));
+        way.push_back(a);
+        Way b{{}, d ? 17.f : 11.f, s < 0};
+        b.road.pace = s < 0 ? 1.35f : 1.2f;
+        b.road.to(P(wc - 5.8f, 670.7f, F1)), b.road.to(P(wc - 3.2f, 670.7f, F1)), b.road.to(P(wc - 3.2f, 674, F1));
+        if (s < 0) {  // from the gates to the bags and out
+          b.road.to(P(174, 674.2f, F1)), b.road.to(P(175.8f, 670.25f, F1)), b.road.to(P(177.6f, 670.25f, F1)), b.road.to(P(187.6f, 670.25f, F), 2);
+          b.road.to(P(190.5f, 671, F)), b.road.to(P(190.5f, 675.6f, F)), b.road.to(P(d ? 122 : 150, 676.2f, F)), b.road.to(P(118.4f, 671, F)), b.road.to(P(118.4f, 654, F)), b.road.to(P(118, 650.8f, F));
+          if (d) b.road.to(P(38, 650.8f, F)), b.road.to(P(38, 645, F));
+          else b.road.to(P(119, 645, F));
+          b.road.to({dx + 1.8f, F, 638.6f}), b.road.to({dx + 1.8f, Y, 618});
+        } else {  // up to the terrace and back down by the street of shops
+          b.road.to(P(157.5f, 677.8f, F1)), b.road.to(P(156, 677.8f, F1)), b.road.to(P(116, 677.8f, F1), 2), b.road.to(P(113.4f, 676, F1));
+          b.road.to(P(112, 670.25f, F1)), b.road.to(P(110.2f, 670.25f, F1)), b.road.to(P(101, 670.25f, F2), 2), b.road.to(P(98.5f, 670.25f, F2)), b.road.to(P(96, 678.6f, F2)), b.road.to(P(d ? 52 : 42, 679.4f, F2)), b.road.to(P(d ? 52 : 42, 678.6f, F2)), b.road.to(P(94, 677.9f, F2)), b.road.to(P(98.5f, 671.75f, F2)), b.road.to(P(101, 671.75f, F2));
+          b.road.to(P(110.2f, 671.75f, F1), 2), b.road.to(P(112.4f, 672.8f, F1)), b.road.to(P(113.4f, 674.6f, F1)), b.road.to(P(wc, 674.4f, F1)), b.road.to(P(wc + 3.2f, 673.6f, F1)), b.road.to(P(wc + 3.2f, 670.7f, F1)), b.road.to(P(wc + 5.8f, 670.7f, F1));
+        }
+        way.push_back(b);
+      }
+    for (float s : {-1.f, 1.f}) {  // along the hall below, from door to door
+      Way a{{}, 21, true};
+      a.road.pace = 1.25f;
+      const float x0 = H::door(s < 0 ? 0 : 3) - s * 1.6f, x1 = H::door(s < 0 ? 2 : 1) + s * 1.9f;
+      a.road.to({x0, NJ_Y + CURB, 616}), a.road.to({x0, F, 650.6f}), a.road.to({M + s * 104, F, 651}), a.road.to({M + s * 100, F, 655.2f}), a.road.to({M - s * 26, F, 655.2f}), a.road.to({M - s * 36.5f, F, 650.6f});
+      a.road.to({x1, F, 645}), a.road.to({x1, F, 638}), a.road.to({x1, NJ_Y + CURB, 616});
+      way.push_back(a);
+    }
+  }
+  static void suitcase(MB &b, vec3 p, float yaw, uint32_t h, bool pulled) {
+    static const unsigned col[] = {0x22262c, 0x7a2320, 0x2a4a6a, 0x3c5a34, 0x8a6a3a, 0x55585c, 0xb0602a, 0x6a3a6a};
+    const vec3 f = yawDir(yaw), r{-f.z, 0, f.x}, at = p - f * (pulled ? .62f : .05f) + r * (pulled ? .26f : .52f);
+    b.X = mAt(at, yaw) * mQuat(qaxis({0, 0, 1}, pulled ? -.42f : 0));
+    b.st = S(col[h >> 9 & 7], M_CLOTH, .6f);
+    b.box({0, .36f, 0}, {.13f, .29f, .20f});
+    b.st = S(0x9aa0a4, M_METAL, .4f, 0, .6f);
+    for (float z : {-.10f, .10f}) b.bbox({-.10f, .65f, z - .008f}, {-.085f, .98f, z + .008f});
+    b.bbox({-.11f, .96f, -.11f}, {-.075f, 1.0f, .11f});
+    b.st = S(0x141414, M_RUBBER, .8f);
+    for (float z : {-.17f, .17f}) b.box({-.08f, .045f, z}, {.045f, .045f, .02f});
+    b.X = mat4();
+  }
+  void draw(MB &b, const Snap &s, const View &v) {
+    typedef JetMap J;
+    typedef Airport A;
+    const vec3 e = v.eye;
+    if (e.x < A::TX0 - 40 || e.x > A::TX1 + 40 || e.z < 585 || e.z > 745 || e.y > NJ_Y + 34 || gMetro.under(e)) return;
+    if (look.empty()) return;
+    const vec3 dir = norm(v.at - e);
+    const bool inside = H::in(e);
+    // steps and lifts
+    for (auto &q : gHall.moving) {
+      const vec3 h = flat(q.b - q.a) / q.run();
+      const float t = clampf(dot(flat(e - q.a), h), 0, q.run());
+      if (len(e - lerp(q.a, q.b, t / q.run())) > 70) continue;
+      const float T = Escalator::TREAD, p = (float)fmod(s.metro * Escalator::V * q.dir, (double)T), w = p < 0 ? p + T : p;
+      for (auto &m : steps)
+        if (fabsf(m.first - q.run()) < .01f) R.inst(&m.second, mAt(q.a, q.yaw()) * mTrans({w, w * (q.b.y - q.a.y) / q.run(), 0}));
+    }
+    for (int i = 0; i < 2; i++) {
+      const vec3 o{gHall.lift[i].x, 0, H::LIFT_Z};
+      if (len(flat(o - e)) > 110) continue;
+      const AirHall::LiftPos L = gHall.at(s.metro, i);
+      const mat4 X = mAt({o.x, L.y, o.z});
+      R.inst(&car, X), R.inst(&carPane, X);
+      for (int l = 0; l < 3; l++) {
+        const float w = L.stop == l ? L.open * .60f : 0;
+        R.inst(&leaf, mAt({o.x + w, H::level(l), o.z + H::LH})), R.inst(&leaf, mAt({o.x - .64f - w, H::level(l), o.z + H::LH}));
+      }
+      if (len(o + vec3{0, L.y, 0} - e) < 40) R.light({o.x, L.y + 2.2f, o.z}, vec3{1, .95f, .86f} * 1.3f, 4);
+    }
+    // the boards
+    for (auto &q : gHall.board) {
+      const vec3 c = q.p + vec3{0, 1, 0};
+      if ((e.z - q.p.z) * q.dir < 0 || len(c - e) > 55 || dot(c - e, dir) < 0) continue;
+      const float k = q.w / 900, hh = 16 * k, w = 100 * k, x = q.p.x + q.dir * (770 - 450) * k, z = q.p.z + q.dir * .125f;
+      for (int i = 0; i < J::N; i++) {
+        const float y = q.p.y + (266 - i * 45) * k;
+        b.st = S(0xffffff, M_SIGN, .5f, .8f);
+        b.quadUV({x - q.dir * w, y - hh, z}, {x + q.dir * w, y - hh, z}, {x + q.dir * w, y + hh, z}, {x - q.dir * w, y + hh, z}, AirSigns::status[JetArt::status(s.air, i)]);
+      }
+    }
+    if (!inside && e.z > 640) return;
+    // bags that go round
+    static const unsigned bagC[] = {0x22262c, 0x7a2320, 0x2a4a6a, 0x3c5a34, 0x8a6a3a, 0x55585c};
+    if (e.y < H::level(1))
+      for (int c = 0; c < 4; c++) {
+        const vec3 o{H::carousel(c), H::F, 682};
+        if (len(o - e) > 45) continue;
+        const float R_ = 2.42f, W = 3.5f, P = 4 * W + TAU * R_;
+        for (int i = 0; i < 13; i++) {
+          const uint32_t h = Riders::mix(c * 32 + i, 5, 7);
+          if (Riders::part(h) > .8f) continue;
+          float u = (float)fmod(s.metro * .42 + i * P / 13 + Riders::part(h ^ 77) * .5, (double)P), a;
+          vec3 p;
+          if (u < 2 * W) p = {-W + u, 0, -R_}, a = 0;
+          else if (u < 2 * W + PI * R_) a = (u - 2 * W) / R_, p = {W + sinf(a) * R_, 0, -cosf(a) * R_};
+          else if (u < 4 * W + PI * R_) p = {W - (u - 2 * W - PI * R_), 0, R_}, a = PI;
+          else a = PI + (u - 4 * W - PI * R_) / R_, p = {-W + sinf(a) * R_, 0, -cosf(a) * R_};
+          b.X = mAt(o + p + vec3{0, .44f, 0}, a);
+          b.st = S(bagC[h >> 5 & 0xffff ? (h >> 5) % 6 : 0], M_CLOTH, .7f);
+          const float hh = .13f + .08f * Riders::part(h ^ 9);
+          b.roundBox({0, hh, 0}, {.36f, hh, .24f}, .05f);
+        }
+        b.X = mat4();
+      }
+    // the people
+    body.clear();
+    const bool late = s.hour > .5f && s.hour < 5;
+    auto sees = [&](vec3 p, float far_) {
+      const vec3 d = p - e;
+      const float L = len(d);
+      if (L > far_ || dot(d, dir) < -1.2f) return false;
+      if (fabsf(p.y + 1 - e.y) > 3.2f && p.z > 651 && e.z > 651) return false;  // on another floor
+      if (L < .75f) return false;
+      return (p.z < H::WALL) == (e.z < H::WALL) || fabsf(p.x - H::MID) < 27 || fabsf(e.x - H::MID) < 40 || p.y > H::level(2) - 1 || e.y > H::level(2);
+    };
+    auto add = [&](uint32_t h, vec3 p, float yaw, int kind, bool sits, bool bag) {
+      Body o;
+      o.n.id = (int16_t)(h >> 7 & 0x3fff);
+      o.n.p = p, o.n.yaw = yaw;
+      o.n.pose = sits ? PK_SIT : PK_NONE;
+      o.n.a = o.n.b = 1;
+      o.look = h / 7 % look.size(), o.kind = (uint8_t)kind, o.bag = bag;
+      const float m = Riders::part(Riders::mix(h, 8, 8));
+      if (kind == 1 && m < .30f) o.n.hold = m < .10f ? HD_PAPER : m < .22f ? HD_TEXT : HD_EAT, o.n.phone = 1;
+      else o.n.gaze = .7f * sinf((float)fmod(s.metro, 6283.) * (.13f + .16f * m) + o.n.id);
+      if (const vec3 g = p - s.pos; !sits && fabsf(g.y) < 1.2f)
+        if (const float q = len(flat(g)); q < .6f && q > .01f) o.n.p += flat(g) * ((.6f - q) / q);
+      o.d = len(p - e);
+      body.push_back(o);
+    };
+    int i = 0;
+    for (auto &q : gHall.spot) {
+      i++;
+      if (!sees(q.p, 48)) continue;
+      const uint32_t w = q.kind == 1 ? (uint32_t)(s.metro / 230 + Riders::part(Riders::mix(i, 3, 3))) : 0, h = Riders::mix(i, w, 40);
+      if (Riders::part(Riders::mix(h, 1, 2)) > q.share * (late ? q.kind == 1 ? .15f : .4f : 1)) continue;
+      add(h, q.p, q.yaw, q.kind, q.sits, q.bag);
+    }
+    for (int q = 0; q < J::N; q++) {
+      const float x = H::gate(q);
+      if (fabsf(x - e.x) > 70 || !sees({x, H::level(1), 686}, 75)) continue;
+      const JetMap::Jet &j = gJet.jet[q];
+      const float t = gJet.phase(s.air, q);
+      const bool gone = t > j.stand + 25 && t < j.leave;  // they board, and the seats empty
+      const float share = (late ? .12f : .40f) * (gone ? 1 - .85f * sat((t - j.stand - 25) / std::max(1.f, j.leave - j.stand - 45)) : t >= j.leave ? .15f + .85f * sat((t - j.leave) / 240) : 1) * .8f;
+      const uint32_t trip = (uint32_t)(long)floor((s.air - j.off) / J::LAP) + (t >= j.leave);
+      for (int r = 0; r < 4; r++)
+        for (int w = 0; w < 4; w++)
+          for (int k = 0; k < 14; k++) {
+            const uint32_t h = (trip * 6007u + q * 977u + r * 61u + w * 31u + k) * 2654435761u;
+            const vec3 p{x + H::bank(w) + .35f + k * .64f, H::level(1) + .50f, H::seatZ(r)};
+            if ((h >> 9 & 0xffff) / 65536.f > share || !sees(p, 40)) continue;
+            add(h, p, r % 2 ? PI / 2 : -PI / 2, 1, true, false);
+          }
+      if (gone) {  // the queue at the desk grows shorter
+        const int n = (int)(9 * (1 - sat((t - j.stand - 25) / std::max(1.f, j.leave - j.stand - 40))));
+        for (int k = 0; k < n; k++) add(Riders::mix(trip, q, k), {x + 1.0f + .8f * k + .15f * sinf(k * 5.f), H::level(1), 690.2f - .12f * k}, k ? PI : PI * .75f, 1, false, k % 3 == 0);
+      }
+      if (gone || t > j.leave - 60) add(q * 999331u + 77777u, {x + 6.7f, H::level(1), 692.1f}, -PI / 2, 0, false, false);
+    }
+    if (!late && s.hour > 7 && s.hour < 21.5f && len(vec3{H::MID + 75, H::level(2), 669} - e) < 45)  // the children
+      for (int k = 0; k < 6; k++) {
+        const float T = (float)fmod(s.metro, 6283.1853), x = H::MID + 75;
+        vec3 p;
+        float yaw, go = 0;
+        if (k < 3) {  // round the aeroplane, one after the other
+          const float a = T * .5f + k * .62f + .12f * sinf(T * .9f + k), r = 4.0f + .25f * (k % 2);
+          p = {x + 8 + cosf(a) * r, H::level(2), 669 + sinf(a) * r}, yaw = a + PI / 2, go = r * .5f;
+        } else if (k < 5) p = {x - 10.2f + 2.6f * (k - 3), H::level(2) + .10f + .16f * fabsf(sinf(T * (4 + (k & 1)) + k)), 672 + .6f * (k - 3)}, yaw = 2.f * k + .8f * sinf(T * .7f + k);
+        else p = {x - 9, H::level(2) + 1.5f, 665}, yaw = .3f * sinf(T * .6f);
+        if (!sees(p, 45)) continue;
+        add(Riders::mix(k, 77, 5), p, yaw, 4, false, false);
+        NpcS &n = body.back().n;
+        n.hold = HD_NONE, n.phone = 0;
+        n.phase = go * T * 4.75f / .62f, n.speed = go;
+      }
+    for (int k = 0; k < (int)way.size(); k++) {
+      const Way &w = way[k];
+      const float T = w.road.time(), gap = w.gap * (late ? 4 : 1);
+      const long n0 = (long)floor(s.metro / gap);
+      for (long n = n0; (s.metro - n * gap) < T; n--) {
+        const uint32_t h = Riders::mix((uint32_t)n, k, 91);
+        const float t = (float)(s.metro - n * gap), off = (Riders::part(Riders::mix(h, 2, 2)) - .5f);
+        if (t < 0 || Riders::part(h) < .2f) continue;
+        float d;
+        int kind;
+        vec3 p = w.road.at(t, &d, &kind);
+        const vec3 a = w.road.at(t - .3f), c = w.road.at(t + .3f), f = flat(c - a);
+        const float yaw = len(f) > .01f ? atan2f(f.z, f.x) : 0;
+        if (kind != 2) p += vec3{-sinf(yaw), 0, cosf(yaw)} * (off * .7f);
+        if (!sees(p, 60)) continue;
+        const bool bag = w.bag && Riders::part(Riders::mix(h, 4, 4)) < .75f;
+        add(h, p, yaw, 1, false, false);
+        Body &o = body.back();
+        if (o.n.hold == HD_PAPER) o.n.hold = HD_NONE, o.n.phone = 0;
+        const Look &l = look[o.look];
+        o.n.phase = d * 4.75f / l.scale;
+        o.n.speed = kind == 2 ? 0 : w.road.pace;
+        o.bag = bag;
+      }
+    }
+    std::sort(body.begin(), body.end(), [](const Body &a, const Body &b) { return a.d < b.d; });
+    if (body.size() > 70) body.resize(70);
+    drawn = (int)body.size();
+    for (auto &o : body) {
+      Look l = look[o.look];
+      if (o.kind == 0) l.top = l.top2 = rgb(0x1f3558), l.pants = rgb(0x1c2230), l.hatT = 0, l.longS = true, l.stripes = false, l.bag = 0, l.topT = 0, l.wear = WR_SCARF;
+      if (o.kind == 2) l.top = l.top2 = rgb(0xe6e8ea), l.pants = rgb(0x181c24), l.hatT = 6, l.hat = rgb(0x181c24), l.longS = true, l.stripes = false, l.bag = 0, l.topT = 0, l.wear = WR_BELT | WR_BADGE | WR_TIE;
+      if (o.kind == 3) l.top = l.top2 = rgb(0xf0eee8), l.pants = rgb(0x2a2a2e), l.hatT = 8, l.hat = rgb(0xf6f6f2), l.longS = true, l.stripes = false, l.bag = 0, l.topT = 0, l.wear = WR_APRON;
+      if (o.kind == 4) l.scale = .64f + .03f * (o.look % 3), l.bag = 0, l.beard = 0, l.belly = 0, l.bulk = .95f, l.topT = 0, l.hatT = 0, l.wear = WR_SHORTS, l.glasses = false, l.skirt = false, l.baggy = 1;
+      drawPerson(b, personSkel(o.n, l, s), l, o.d < 7 ? 1 : 2);
+      if (o.bag && o.d < 40) suitcase(b, o.n.pose == PK_SIT ? o.n.p - vec3{0, .5f, 0} : o.n.p, o.n.yaw, Riders::mix(o.n.id, 6, 6), o.n.speed > 0);
+    }
+  }
+};
+static HallArt hallArt;
+// Which floor one is on, and a warning at the security.
+static void hallGuide(float dt) {
+  static int floor_ = -1;
+  static float calm = 0, beep = 0;
+  beep -= dt;
+  const vec3 p = hero.p;
+  if (!AirHall::in(p) || gMetro.under(p) || hero.dead) {
+    if ((calm += dt) > 4) floor_ = -1;
+    return;
+  }
+  calm = 0;
+  if (gHalls.opens) noiseAt(SX_TONE_NEW, {p.x, p.y + 2, p.z}, .35f, 1.3f), noiseAt(SX_SLIDE, p, .35f, 1.2f);
+  if (gHalls.shuts) noiseAt(SX_SLIDE, p, .35f, 1.1f);
+  const int l = p.y > AirHall::level(2) - .3f ? 2 : p.y > AirHall::level(1) - .3f ? 1 : p.y < AirHall::F + .6f ? 0 : -1;
+  if (l >= 0 && l != floor_) {
+    static const char *said[3] = {"Palisade Airport, level 0: arrivals. Escalators and glass lifts go up to check-in", "Level 1: check-in, security, shops and gates A1 to A6", "Level 2: restaurants, lounge and the view over the runway"};
+    gDash.hint(said[l], 5);
+    floor_ = l;
+  }
+  if (beep <= 0 && fabsf(p.z - 664) < .5f && fabsf(p.y - AirHall::level(1)) < .5f && hero.weapon != WP_FISTS)  // metal
+    for (int j = 0; j < AirHall::LANES; j++)
+      if (fabsf(p.x - AirHall::lane(j)) < .5f) noiseAt(SX_TONE, p, .7f, 1.5f), beep = 2;
+}
 // What the voice says at the gate and in the cabin, in the box at the top left.
 static const char *JET_TO[JetMap::N] = {"Chicago", "Paris", "Miami", "Los Angeles", "Boston", "London"};
 static const char *JET_NO[JetMap::N] = {"TransHudson 114", "Aero Gotham 27", "Keystone Air 306", "Sunline 81", "TransHudson 220", "Aero Gotham 9"};
@@ -75938,7 +77296,7 @@ static void jetSounds(float dt) {
   for (int i = 0; i < JetMap::N; i++) {
     const JetMap::Jet &j = gJet.jet[i];
     const float t = gJet.phase(gJets.clock, i);
-    const bool hall = hero.p.x > Airport::TX0 && hero.p.x < Airport::TX1 && hero.p.z > 612 && hero.p.z < Airport::TZ1 && hero.p.y < NJ_Y + 9;
+    const bool hall = hero.p.x > Airport::TX0 && hero.p.x < Airport::TX1 && hero.p.z > 612 && hero.p.z < Airport::TZ1 && hero.p.y < NJ_Y + 17;
     if (t < j.stand + 25) called[i] = 0;
     if (hall && quiet <= 0 && t > j.stand + 25 && t < j.leave - 24 && !called[i]) {
       called[i] = 1, quiet = 11;
@@ -81623,8 +82981,33 @@ struct Places {
         }
       }
     }
+    if (up && hero.veh < 0 && AirHall::in(hero.p) && !gMetro.under(hero.p)) counters();
     breakage(dt);
     flying(dt);
+  }
+  // What one can buy at the airport.
+  void counters() {
+    static const std::pair<const char *, int> food[] = {{"coffee and a croissant", 6}, {"oysters", 14}, {"bagel with everything", 5}, {"flat white", 4}, {"slice of cake", 5}, {"warm bread roll", 3}, {"burger", 8}, {"bowl of noodles", 9}, {"slice of pizza", 4}, {"salad", 7}, {"waffle", 5}, {"two tacos", 6}};
+    static const int name[] = {9, 13, 16, 20, 29, 37, 40, 41, 42, 43, 44, 45};
+    const vec3 p = hero.p;
+    auto sell = [&](const char *what, int price) {
+      gDash.hint(full(PU_FOOD) ? fmt("Fresh today: %s, $%d. You are not hungry", what, price) : fmt("E: %s, $%d", what, price), .2f);
+      if (gKeys.act && !full(PU_FOOD) && spend(price)) gKeys.act = false, take(PU_FOOD);
+    };
+    for (auto &u : gHall.unit) {
+      const float v = (p.z - u.z) * u.dir;
+      if (fabsf(p.y - AirHall::level(u.level)) > .5f || fabsf(p.x - u.x) > u.w * .5f - .4f || v < 1.6f) continue;
+      const AirHall::Name &n = AirHall::name(u.name);
+      if (n.kind == AirHall::CAFE && v < 3.7f)
+        for (int i = 0; i < 12; i++)
+          if (name[i] == u.name) return sell(food[i].first, food[i].second);
+      if (u.name == 33 && v < u.d + .4f) {
+        gDash.hint(full(PU_FOOD) ? "First aid: you look fine" : "E: the nurse patches you up, $10", .2f);
+        if (gKeys.act && !full(PU_FOOD) && spend(10)) gKeys.act = false, take(PU_FOOD), hero.hp = 1;
+        return;
+      }
+    }
+    if (fabsf(p.y - AirHall::level(2)) < .5f && p.z > 653.4f && p.z < 655.1f && fabsf(fabsf(p.x - AirHall::MID) - 20) < 9.2f) sell("steak and fries at the bar", 12);
   }
   // Parking meters and pay phones are full of quarters. Breaking a lot in a short time is an art form.
   void breakage(float dt) {
@@ -89946,6 +91329,7 @@ struct Game {
     tramArt.init();
     liftArt.init();
     jetArt.init();
+    hallArt.init();
     bikeArt.init();
     helmetArt.init();
     show(.9f);
@@ -90099,6 +91483,7 @@ struct Game {
     }
     gLifts.step(DT, gTrains.clock, hero.p, hero.yaw, hero.mode == PM_FOOT && mode != TITLE && !gMetro.under(hero.p));
     gJets.step(DT, gTrains.clock, hero.p, hero.yaw, hero.mode == PM_FOOT && mode != TITLE && !gMetro.under(hero.p));
+    gHalls.step(DT, gTrains.clock, hero.p, hero.mode == PM_FOOT && mode != TITLE && !hero.dead && !gMetro.under(hero.p));
     gTrams.step(DT, gTime, hero.p, hero.yaw, hero.mode == PM_FOOT && mode != TITLE && !gMetro.under(hero.p));
     if (hero.mode == PM_FOOT && !hero.dead && gMetro.under(hero.p))
       for (auto &q : gMetro.moving)
@@ -90116,6 +91501,7 @@ struct Game {
     hallSounds();
     jetGuide();
     jetSounds(DT);
+    hallGuide(DT);
     runwayWatch(DT);
     if (vec3 v, to; (hero.mode == PM_FOOT || hero.mode == PM_BOARD) && !hero.dead && gJets.strikes(hero.p, v, to)) player.byTrain(v, to);
     if (vec3 v, to; (hero.mode == PM_FOOT || hero.mode == PM_BOARD) && !hero.dead && gTrams.strikes(hero.p, v, to)) player.byTrain(v, to);
@@ -90384,6 +91770,7 @@ struct Game {
     tramArt.draw(b, s, v);
     liftArt.draw(s, v);
     jetArt.draw(b, s, v);
+    hallArt.draw(b, s, v);
     gRiders.draw(b, s, v);
     missions.draw(b, s, v);
     R.dyn.upload(m, true);

@@ -89,9 +89,17 @@ West of Bergenline Avenue in New Jersey stand two hills with narrow, winding str
 
 ## Palisade Airport
 
-South-west of Union Hill, at the end of Airport Rd, lies an airport with one runway. Walk in from the forecourt, past check-in and security, to the six gates; the board in the hall shows which flight is boarding. Six jets of four invented airlines land, park, take passengers and leave again on a timetable that repeats every twelve minutes.
+South-west of Union Hill, at the end of Airport Rd, lies an airport with one runway. Six jets of four invented airlines land, park, take passengers and leave again on a timetable that repeats every twelve minutes.
 
-Walk through the jet bridge while the doors are open and you are on the flight: it taxis, takes off, and after a short fade comes back in to land at the same gate. You cannot fly a jet yourself. On the apron stand baggage tugs, fuel trucks and boarding stairs that you can drive. Go onto the runway and the police come. There is also a control tower, hangars, cargo sheds, a fire station, and a taxi rank outside arrivals.
+The terminal has three floors, joined by escalators and two glass lifts:
+
+- **Level 0**: arrivals. Baggage claim with four belts, customs, car hire, currency exchange, post office, first aid and a meeting point.
+- **Level 1**: 14 rows of check-in desks, eight security lanes, a tax-free shop you walk through, a street of shops with moving walkways, and gates A1 to A6.
+- **Level 2**: a brasserie, a food court, a lounge, a play area with a ball pit, and telescopes over the runway.
+
+The boards show which flight is boarding. Press E at any cafe counter to buy food, or at first aid to be patched up.
+
+Walk through the jet bridge on level 1 while the doors are open and you are on the flight: it taxis, takes off, and after a short fade comes back in to land at the same gate. You cannot fly a jet yourself. On the apron stand baggage tugs, fuel trucks and boarding stairs that you can drive. Go onto the runway and the police come. There is also a control tower, hangars, cargo sheds, a fire station, and a taxi rank outside arrivals.
 
 Line 14 and the RER A both start under the forecourt; the RER A is the quick way to Times Square.
 
