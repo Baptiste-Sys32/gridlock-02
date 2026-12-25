@@ -9,6 +9,22 @@ New York City, fall 2002. Skate through Hell’s Kitchen, take a cab through Mid
 
 This is the game from Bijan Bowen’s Claude Opus 5.6 test. The entire game lives in [`gridlock.cpp`](gridlock.cpp). It generates the streets, vehicles, people, sound effects and music at startup.
 
+## Paris-02 (the `paris` branch)
+
+This branch holds **Paris-02**, which replaces New York with Paris at true scale: about 10 by 9 km of real streets, hills, squares and bridges. It is built in stages, and this is the first one: ground, streets, traffic, people and the city map. The buildings are plain blocks, and there are no landmarks, metro, trams, jobs or races yet. The New York game is on the `main` branch.
+
+Build it under its own name, so that both games can stay on one computer. It keeps its own saved game in a folder called `PARIS-02`:
+
+```sh
+clang++ -std=c++17 -O2 gridlock.cpp -o paris-02 \
+  -lX11 -lGL -lasound -lpthread -ldl -lm
+./paris-02
+```
+
+The rest of this page describes the New York game.
+
+**Map data**: streets, water, parks and names come from [OpenStreetMap](https://www.openstreetmap.org/copyright), © OpenStreetMap contributors. The packed table made from them, [`paris/data.inc`](paris/data.inc), is available under the [Open Database License](https://opendatacommons.org/licenses/odbl/1-0/). The heights in it come from IGN, the French mapping agency (Licence Ouverte 2.0). The scripts that made the table are in [`paris/`](paris/).
+
 ## Run it on macOS
 
 You’ll need Apple’s Command Line Tools. If you don’t have them, run `xcode-select --install` in Terminal first.

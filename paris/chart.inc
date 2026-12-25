@@ -1,0 +1,205 @@
+// ============================================================================
+//  PARIS: THE MAP SCREEN
+//     Drawn from the same plan as the city: land, water, parks, blocks, streets.
+//     Every layer is cut into squares, so that only what is in sight is drawn.
+// ============================================================================
+inline void Chart::build() {
+  const Paris &P = paris();
+  auto C = [](unsigned h, float a = 1) { return Ink::C(h, a); };
+  const float FAR = 9000, SQ = 512;
+  const int NX = 20, NZ = 18;
+  rect(-FAR, -FAR, FAR, FAR, C(0x3f3d44));
+  rect(Paris::X0, Paris::Z0, Paris::X1, Paris::Z1, C(WALK));
+  cut({0, 0}, 1e9f);
+  std::vector<std::array<int, 3>> t;
+  auto flatOf = [&](const std::vector<vec2> &p, vec4 c, bool edge = true) {
+    t.clear();
+    City::cut(p, t);
+    for (auto &q : t)
+      for (int k : q) put(p[k], {0, 0}, 0, 0, 0, c);
+    if (edge) {
+      std::vector<vec2> o = p;
+      o.push_back(p[0]);
+      band(o, 0, .4f, c);
+    }
+  };
+  auto squares = [&](const std::vector<Paris::Area> &from, const std::function<vec4(const Paris::Area &)> &col, bool edge = true) {
+    std::vector<std::vector<int>> of(NX * NZ);
+    for (int i = 0; i < (int)from.size(); i++) {
+      const vec2 m = (from[i].lo + from[i].hi) * .5f;
+      of[clampi((int)((m.y - Paris::Z0) / SQ), 0, NZ - 1) * NX + clampi((int)((m.x - Paris::X0) / SQ), 0, NX - 1)].push_back(i);
+    }
+    for (auto &v : of) {
+      vec2 lo{1e9f, 1e9f}, hi{-1e9f, -1e9f};
+      for (int i : v) {
+        const auto &a = from[i];
+        flatOf(a.p, col(a), edge);
+        lo = {std::min(lo.x, a.lo.x), std::min(lo.y, a.lo.y)}, hi = {std::max(hi.x, a.hi.x), std::max(hi.y, a.hi.y)};
+      }
+      if (!v.empty()) cut((lo + hi) * .5f, len(hi - lo) * .5f + 5);
+    }
+  };
+  // water with its quays; an outline inside another one is an island
+  auto nested = [&](const std::vector<Paris::Area> &from, unsigned in, unsigned out) {
+    for (int pass = 0; pass < 2; pass++)
+      for (auto &a : from) {
+        int deep = 0;
+        for (auto &b : from) deep += &a != &b && Paris::inside(b.p, a.p[0]);
+        if ((deep & 1) != pass) continue;
+        flatOf(a.p, C(pass ? out : in));
+        cut((a.lo + a.hi) * .5f, len(a.hi - a.lo) * .5f + 5);
+      }
+  };
+  nested(P.trench, 0x6b6558, WALK);
+  nested(P.river, WATER, 0x6b6558);
+  for (auto &a : P.trench) {  // the islands lie on top of the water again
+    bool isle = false;
+    for (auto &b : P.trench) isle |= &a != &b && Paris::inside(b.p, a.p[0]);
+    if (!isle) continue;
+    flatOf(a.p, C(WALK));
+    cut((a.lo + a.hi) * .5f, len(a.hi - a.lo) * .5f + 5);
+  }
+  squares(P.cover, [&](const Paris::Area &a) {
+    switch (a.kind) {
+      case Paris::PARK: return C(GREEN);
+      case Paris::GRAVES: return C(0x44603f);
+      case Paris::LAWN: return C(0x4c7a40);
+      case Paris::WOOD: return C(0x345a2e);
+      case Paris::SQUARE: return C(0x6d6455);
+      default: return C(0x35333a);
+    }
+  });
+  squares(P.lake, [&](const Paris::Area &) { return C(WATER); });
+  squares(P.front, [&](const Paris::Area &) { return C(0x2d2b33); });
+  // streets, the narrow ones first; the bridges over all
+  for (int pass = 0; pass < 3; pass++) {
+    std::vector<std::vector<int>> of(NX * NZ);
+    for (int i = 0; i < (int)P.street.size(); i++) {
+      const Paris::Street &q = P.street[i];
+      if ((P.spanOf[i] >= 0 ? 2 : q.cls <= 3 ? 1 : 0) != pass) continue;
+      const vec2 m = q.at(q.len() * .5f);
+      of[clampi((int)((m.y - Paris::Z0) / SQ), 0, NZ - 1) * NX + clampi((int)((m.x - Paris::X0) / SQ), 0, NX - 1)].push_back(i);
+    }
+    for (auto &v : of) {
+      vec2 lo{1e9f, 1e9f}, hi{-1e9f, -1e9f};
+      for (int e = pass == 2 ? 0 : 1; e < 2; e++)
+        for (int i : v) {
+          const Paris::Street &q = P.street[i];
+          std::vector<vec2> p;
+          for (vec2 a : q.p)
+            if (p.empty() || len(a - p.back()) > .5f) p.push_back(a);
+          if (p.size() < 2) continue;
+          const vec4 c = e == 0 ? C(0x201e25) : pass == 2 ? C(0xc8bba2) : q.cls == 2 ? C(0xc2ab84) : q.cls == 3 ? C(0xada08c) : C(q.cls == 7 ? 0x837d76 : ROAD);
+          band(p, q.hw + (e ? 0 : 2.5f), e ? (q.cls <= 2 ? 1.2f : q.cls == 3 ? .9f : q.cls <= 5 ? .6f : .42f) : 2.2f, c);
+          for (vec2 a : p) lo = {std::min(lo.x, a.x), std::min(lo.y, a.y)}, hi = {std::max(hi.x, a.x), std::max(hi.y, a.y)};
+          if (e && pass < 2)
+            for (int s = 0; s < 2; s++) {  // round off the junction
+              const vec2 m = s ? q.p.back() : q.p[0];
+              for (int k = 0; k < 8; k++)
+                for (int j : {0, k + 1, k + 2}) put(j ? m + vec2{cosf(j * TAU / 8), sinf(j * TAU / 8)} * q.hw : m, {0, 0}, 0, 0, 0, c);
+            }
+        }
+      if (!v.empty()) cut((lo + hi) * .5f, len(hi - lo) * .5f + 20);
+    }
+  }
+}
+inline void Chart::names() {
+  static const char *const BIG[] = {"ETOILE", "MONTMARTRE", "LOUVRE", "BASTILLE", "NATION", "CONCORDE", "REPUBLIQUE", "MONTPARNASSE", "PLACE D'ITALIE", "BUTTES-CHAUMONT", "INVALIDES", "LUXEMBOURG", "PERE LACHAISE", "TROCADERO", "ILE DE LA CITE", "CHAMP DE MARS"};
+  marks.clear();
+  for (int tier = 0; tier < 2; tier++)
+    for (auto &q : quarters()) {
+      bool big = false;
+      for (const char *b : BIG) big |= !strcmp(b, q.name);
+      if (big == !tier) marks.push_back({q.name, q.p, tier});
+    }
+  // Where the names of the streets go: the middle of every long straight part, not twice within 450 m.
+  const Paris &P = paris();
+  std::map<int, std::vector<int>> by;
+  for (int i = 0; i < (int)P.street.size(); i++)
+    if (!P.street[i].link && P.name[P.street[i].name].size() > 1) by[P.street[i].name].push_back(i);
+  along.clear();
+  for (auto &g : by) {
+    std::vector<Along> got;
+    for (int i : g.second) {
+      const auto &s = P.street[i];
+      vec2 d;
+      const vec2 m = s.at(s.len() / 2, &d);
+      std::vector<vec2> run;  // the parts of this street that lie on one line with it
+      for (int j : g.second)
+        for (size_t k = 1; k < P.street[j].p.size(); k++) {
+          const vec2 a = P.street[j].p[k - 1] - m, b = P.street[j].p[k] - m;
+          if (fabsf(a.x * d.y - a.y * d.x) > 8 || fabsf(b.x * d.y - b.y * d.x) > 8) continue;
+          const float u = dot(a, d), v = dot(b, d);
+          run.push_back({std::min(u, v), std::max(u, v)});
+        }
+      std::sort(run.begin(), run.end(), [](vec2 a, vec2 b) { return a.x < b.x; });
+      float lo = 0, hi = 0;
+      bool on = false;
+      for (vec2 r : run) {
+        if (on && r.x < hi + 30) {
+          hi = std::max(hi, r.y);
+          continue;
+        }
+        if (on && lo <= 0 && hi >= 0) break;
+        lo = r.x, hi = r.y, on = true;
+      }
+      if (lo > 0 || hi < 0 || hi - lo < 25) continue;
+      float a = atan2f(d.y, d.x);
+      if (a > PI / 2) a -= PI;
+      if (a <= -PI / 2) a += PI;
+      for (int n = std::max(1, (int)((hi - lo) / 500)), k = 0; k < n; k++) got.push_back({m + d * lerp(lo, hi, (k + .5f) / n), a, s.hw, (hi - lo) / n, 0, s.name, s.cls});
+    }
+    std::sort(got.begin(), got.end(), [](const Along &a, const Along &b) { return a.room > b.room; });
+    const size_t from = along.size();
+    for (auto &q : got) {
+      bool ok = true;
+      for (size_t k = from; k < along.size() && ok; k++) ok = len(along[k].p - q.p) > 450;
+      if (ok) along.push_back(q);
+    }
+  }
+  std::stable_sort(along.begin(), along.end(), [](const Along &a, const Along &b) { return a.cls != b.cls ? a.cls < b.cls : a.room > b.room; });
+}
+inline void Chart::streets(const Eye &eye) {
+  const float k = eye.k, W = ink.W, H = ink.H;
+  static const struct { float x, z, rot; } SEINE[] = {{-3240, -760, -.75f}, {-1250, -1290, .06f}, {60, -720, .42f}, {2560, 1170, .62f}};
+  for (auto &q : SEINE) {
+    const vec2 at = eye.to({q.x, q.z});
+    if (at.x < -90 || at.y < -90 || at.x > W + 90 || at.y > H + 90) continue;
+    Ink::Turn t(ink, at.x, at.y, q.rot);
+    Ink::Fx f;
+    f.track = .3f;
+    ink.text(FN_DIN, clampf(26 * sqrtf(k / .5f), 14, 34), at.x, at.y, Ink::C(0x7fb4c9, .9f), "LA SEINE", 0, f);
+  }
+  const float fs = clampf(10.5f * sqrtf(k / .45f), 9.6f, 15);
+  int left = 170;
+  for (auto &q : along) {
+    if (!left) break;
+    if (q.room * k < fs * 3) continue;
+    const vec2 at = eye.to(q.p);
+    if (at.x < 0 || at.y < 0 || at.x > W || at.y > H) continue;
+    const std::string &s = paris().name[q.name];
+    if (q.w <= 0) q.w = ink.width(FN_DIN, 100, s, .02f) / 100;
+    const float w = q.w * fs, h = fs * .95f;
+    if (w > q.room * k * .96f) continue;
+    const vec2 d{cosf(q.rot), sinf(q.rot)};
+    const int n = std::max(1, (int)ceilf(w / (h * 1.6f)));
+    bool ok = true;
+    for (int i = 0; i < n && ok; i++) {
+      const vec2 c = at + d * (((i + .5f) / n - .5f) * w);
+      ok = room(c.x - h * .75f, c.y - h * .75f, h * 1.5f, h * 1.5f, false);
+    }
+    if (!ok) continue;
+    for (int i = 0; i < n; i++) {
+      const vec2 c = at + d * (((i + .5f) / n - .5f) * w);
+      used.push_back({c.x - h * .75f, c.y - h * .75f, h * 1.5f, h * 1.5f});
+    }
+    left--;
+    const bool in = 2 * q.hw * k > fs * .8f;  // on the road itself where it is wide enough, outlined where it is not
+    Ink::Fx f;
+    f.track = .02f;
+    f.ol = in ? 0 : 2;
+    f.oc = Ink::C(0x17161c, .85f);
+    Ink::Turn t(ink, at.x, at.y, q.rot);
+    ink.text(FN_DIN, fs, at.x, at.y, in ? Ink::C(0x1d1a20) : Ink::C(Ink::PAPER, .86f), s, 0, f);
+  }
+}

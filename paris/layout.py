@@ -1,0 +1,229 @@
+# Puts the city together: junctions, streets, pavements, building lines, water, parks. The result is a plain dictionary that pack.py writes out.
+import math, os, time
+import numpy as np
+from collections import defaultdict, Counter
+import streets as S, ground as G, blocks as B
+from ground import X0, Z0, NX, NZ, lay, field, signed, area
+
+# Streets that were open to cars in 2002 and are closed or narrowed today: name -> class, lanes along, lanes back
+OLD = {"RUE DE RIVOLI": ("secondary", 3, 0), "RUE SAINT-ANTOINE": ("secondary", 2, 2)}
+# Two bridges that are missing in the data because they are closed to cars today, from (lon, lat) to (lon, lat), and footbridges
+BRIDGES = [("PONT D'IENA", "primary", 2, 2, [(2.29108, 48.86056), (2.29330, 48.85905)]),
+           ("PONT DU CARROUSEL", "secondary", 2, 1, [(2.33265, 48.86010), (2.33330, 48.85845)])]
+FOOT = [("PONT DES ARTS", [(2.33790, 48.85905), (2.33700, 48.85760)]), ("PASSERELLE DEBILLY", [(2.29655, 48.86325), (2.29750, 48.86205)]),
+        ("PASSERELLE SENGHOR", [(2.32430, 48.86250), (2.32530, 48.86110)]), ("PASSERELLE SIMONE DE BEAUVOIR", [(2.37580, 48.83440), (2.37890, 48.83620)])]
+
+# Squares and forecourts that stay open though the data shows no square there: (lon, lat, radius)
+OPEN = [(2.32115, 48.86555, 175), (2.36915, 48.85300, 75), (2.36880, 48.85160, 60), (2.28760, 48.86270, 120), (2.39590, 48.84840, 105), (2.34700, 48.85800, 45),
+        (2.33170, 48.87110, 60), (2.31370, 48.86050, 130), (2.31300, 48.85830, 130), (2.29450, 48.85820, 110), (2.34880, 48.85330, 70), (2.32960, 48.86750, 62),
+        (2.36330, 48.86740, 100), (2.35590, 48.83110, 80), (2.33250, 48.83390, 60), (2.33780, 48.86080, 0)]
+
+def val(F, p):
+    i, j = int(round(p[0] - X0)), int(round(p[1] - Z0))
+    return float(F[j, i]) if 0 <= i < NX and 0 <= j < NZ else 60.0
+
+def along(p, step):
+    for a, b in zip(p, p[1:]):
+        n = int(math.dist(a, b) / step) + 1
+        for k in range(n): yield (a[0] + (b[0] - a[0]) * (k + .5) / n, a[1] + (b[1] - a[1]) * (k + .5) / n)
+
+def add_bridge(E, at, name, cls, nf, nb, line):
+    """Ties a road by hand into the network: each end goes to the nearest junction or splits the nearest stretch."""
+    ends = []
+    for q in (line[0], line[-1]):
+        p = S.P(*q)
+        best = min(((math.dist(p, c), e, i) for e in E for i, c in enumerate(e.pts) if e.cls not in ("living_street",)), key=lambda t: t[0])
+        d, e, i = best
+        if i in (0, len(e.pts) - 1): ends.append(e.a if i == 0 else e.b); continue
+        f = S.Edge()
+        for k in S.Edge.__slots__: setattr(f, k, getattr(e, k, None))
+        n = e.ids[i]
+        f.a, f.pts, f.ids = n, e.pts[i:], e.ids[i:]
+        e.b, e.pts, e.ids = n, e.pts[:i + 1], e.ids[:i + 1]
+        at[n] = e.pts[-1]
+        E.append(f); ends.append(n)
+    e = S.Edge()
+    e.a, e.b = ends
+    e.pts = [at[ends[0]], at[ends[1]]]
+    e.ids = list(ends)
+    e.name, e.cls, e.one, e.nf, e.nb, e.ring, e.bridge, e.link, e.sett, e.low, e.dead, e.way = name, cls, False, nf, nb, False, True, False, False, False, False, {}
+    E.append(e)
+
+def build(raw, log=print):
+    t0 = time.time()
+    say = lambda *a: log("%4d s" % (time.time() - t0), *a)
+    E, at, foot, areas = S.network(raw, log)
+    for e in E:
+        if e.name in OLD:
+            e.cls, e.nf, nb = OLD[e.name]
+            if not e.one: e.nb = max(1, nb)
+    E = S.join(E, at)
+    for b in BRIDGES: add_bridge(E, at, *b)
+    E, J = S.usable(E, at, log)
+    for e in E:
+        S.widths(e)
+        if e.ring and e.name == "PLACE CHARLES DE GAULLE": e.hw, e.sw, e.off = 14.0, 9.0, [round(-13.6 + 5.44 * (i + .5), 2) for i in range(5)]  # round the arch without lanes
+    seine, canal, lakes = G.water(raw)
+    wet = signed(*seine)
+    can = signed(*canal, reach=8) if canal[0] else field()
+    parks, rail, lawns = B.green(raw)
+    say("read")
+
+    # what keeps houses away: parks, tracks, squares
+    plaza = [p[:-1] if p[0] == p[-1] else p for p, t in areas if abs(area(p)) > 60]
+    frame = lambda r: any(X0 < x < G.X1 and Z0 < z < G.Z1 for x, z in r)
+    parks = [q for q in parks if frame(q[0])]
+    lawns = [q for q in lawns if frame(q[0])]
+    plaza = [q for q in plaza if frame(q)]
+    keep = G.mask([q[0] for q in parks], [h for q in parks for h in q[1]]) | G.mask(plaza) | G.mask([q[0] for q in rail], [h for q in rail for h in q[1]])
+
+    # streets for walkers: those with a name, outside parks and squares
+    walks, paths = [], []
+    for p, n, t in foot:
+        st = t["highway"] == "steps"
+        if st and not t.get("name"): continue
+        if t.get("indoor") == "yes" or t.get("conveying") or S.length(p) < 8: continue
+        q = list(along(p, 5))
+        inn = sum(1 for c in q if val(keep, c)) / len(q)
+        lim = all(S.inside(S.LIMIT, *c) for c in (p[0], p[-1]))
+        w = sum(1 for c in q if val(wet, c) < 0) / len(q)
+        if not lim or w > .2: continue
+        (paths if inn > .5 else walks).append((p, S.clean(t.get("name", "")), st))
+    say(len(E), "stretches", len(walks), "streets for walkers", len(paths), "paths", len(parks), "parks")
+
+    Fr, Fb = field(), field()
+    Ur = field()
+    wide = defaultdict(list)
+    for e in E:
+        for q in {J[e.a], J[e.b]}: wide[q].append((e.hw, id(e)))
+    def cut(e):  # a broad avenue ends at the edge of the street it meets, not in a half circle beyond it
+        p = list(e.pts)
+        for end in (0, 1):
+            w = max([h for h, i in wide[J[e.b if end else e.a]] if i != id(e)] or [99])
+            d = e.hw - w - .5
+            if end: p.reverse()
+            while d > 0 and len(p) > 1:
+                l = math.dist(p[0], p[1])
+                if l > d: p[0] = (p[0][0] + (p[1][0] - p[0][0]) * d / l, p[0][1] + (p[1][1] - p[0][1]) * d / l); break
+                if len(p) == 2: break
+                d -= l; p.pop(0)
+            if end: p.reverse()
+        return p
+    for e in E:
+        p = cut(e)
+        for a, b in zip(p, p[1:]):
+            lay(Fr, a, b, e.hw, 6)
+            lay(Fb, a, b, e.hw + e.sw, 6)
+            if not e.bridge and min(val(wet, a), val(wet, b)) < 60: lay(Ur, a, b, e.hw, 6)
+    # a junction of several nodes is one surface: no islands in it
+    hub = defaultdict(set)
+    for e in E:
+        for q in (e.a, e.b): hub[J[q]].add(q)
+    for j, m in hub.items():
+        if len(m) < 2: continue
+        P = [at[q] for q in m]
+        c = (sum(p[0] for p in P) / len(P), sum(p[1] for p in P) / len(P))
+        for p in P: lay(Fr, c, p, 3.5, 6)
+    # the ends of streets that lead nowhere are round
+    deg = Counter(J[q] for e in E for q in (e.a, e.b) if J[e.a] != J[e.b])
+    for e in E:
+        for q in (e.a, e.b):
+            if deg[J[q]] == 1:
+                lay(Fr, at[q], at[q], 7.6, 6); lay(Fb, at[q], at[q], 7.6 + e.sw, 6)
+    for p, n, st in walks:
+        h = 1.7 if st else B.KERB_FOOT
+        for a, b in zip(p, p[1:]):
+            lay(Fr, a, b, h, 6)
+            lay(Fb, a, b, h + 1.1, 6)
+    say("streets laid")
+
+    # the town above the quays; positive on it
+    U = np.minimum(np.maximum(wet - B.QUAY, 3.5 - Ur), wet)
+    np.minimum(U, can, out=U)
+    pad = np.minimum(Fr, U)
+    pads = B.outlines(pad.copy(), .11, 5)
+    say(len(pads), "pavements", sum(len(p) for p, a in pads), "points")
+    trench = B.outlines(-U, .15, 30)
+    river = B.outlines(-np.minimum(wet, can), .2, 60)
+    quay = np.minimum(np.minimum(wet, can), -U)
+    quays = B.outlines(quay, .15, 60)
+    del quay, Ur
+    # houses: clear of parks, squares, tracks and of the water
+    Fk = field()
+    for rs in [[q[0]] + q[1] for q in parks] + [[q] for q in plaza] + [[q[0]] + q[1] for q in rail]:
+        for r in rs:
+            for i in range(len(r)): lay(Fk, r[i - 1], r[i], 0, 6)
+    np.negative(Fk, out=Fk, where=keep)
+    for lon, lat, r in OPEN:
+        x, z = S.P(lon, lat)
+        i0, i1, j0, j1 = int(x - r - 8 - X0), int(x + r + 8 - X0), int(z - r - 8 - Z0), int(z + r + 8 - Z0)
+        d = np.hypot((np.arange(i0, i1) + X0 - x)[None, :], (np.arange(j0, j1) + Z0 - z)[:, None]).astype(np.float32) - r
+        if r: np.minimum(Fk[j0:j1, i0:i1], np.where(d < 6, d, G.BIG), out=Fk[j0:j1, i0:i1])
+    np.minimum(Fb, Fk - .6, out=Fb)
+    np.minimum(Fb, wet - B.QUAY - 6, out=Fb)
+    np.minimum(Fb, can - 7, out=Fb)
+    del Fk
+    np.minimum(Fb, pad - 1.0, out=Fb)
+    # beyond the last streets there is one row of houses and no more
+    rim = field()
+    lim = G.mask([S.LIMIT])
+    for e in E:
+        m = e.pts[len(e.pts) // 2]
+        for a, b in zip(e.pts, e.pts[1:]): lay(rim, a, b, 0, 44)
+    np.minimum(Fb, np.where(lim & (np.abs(np.arange(NX) + X0)[None, :] < 5080) & (np.abs(np.arange(NZ) + Z0)[:, None] < 4350), 60, 42 - rim), out=Fb)
+    del rim, lim
+    # nothing is built in the middle of a roundabout, nor where there is no room for a house
+    loops = []
+    left = {id(e): e for e in E if e.ring}
+    while left:
+        _, e = left.popitem()
+        r = list(e.pts); q = e.b; more = True
+        while more:
+            more = False
+            for k, f in left.items():
+                if f.a == q: r += f.pts[1:]; q = f.b; del left[k]; more = True; break
+        if q == e.a and abs(area(r)) > 60: loops.append(r)
+    say(len(loops), "roundabouts")
+    fronts, F0 = [], Fb.copy()
+    for p, a in B.outlines(Fb, .8, 90):  # straight walls: a finer line would follow the grid in little steps
+        xs, zs = [q[0] for q in p], [q[1] for q in p]
+        if a > 0:
+            i0, i1, j0, j1 = int(min(xs) - X0), int(max(xs) - X0) + 2, int(min(zs) - Z0), int(max(zs) - Z0) + 2
+            if a < 60000 and F0[j0:j1, i0:i1].max() < 4.4: continue
+            c = (sum(xs) / len(xs), sum(zs) / len(zs))
+            if a < 25000 and any(S.inside(r, *c) for r in loops): continue
+        fronts.append((p, a))
+    del F0
+    say(len(fronts), "building lines", sum(len(p) for p, a in fronts), "points")
+    # what lies on the pavements: parks, graves, lawns, trees, squares, tracks, all cut to size
+    def over(rs, holes, inset, least, tol=.6):
+        F = field()
+        for r in rs + holes:
+            for i in range(len(r)): lay(F, r[i - 1], r[i], 0, 3)
+        np.negative(F, out=F, where=~G.mask(rs, holes))
+        np.minimum(F, pad - inset, out=F)
+        return B.outlines(F, tol, least)
+    outer, inner = lambda l: [q[0] for q in l], lambda l: [h for q in l for h in q[1]]
+    cover = {}
+    cover["parks"] = over(outer([q for q in parks if not q[3]]), inner([q for q in parks if not q[3]]), .0, 60)
+    cover["graves"] = over(outer([q for q in parks if q[3]]), inner([q for q in parks if q[3]]), .0, 60)
+    cover["lawns"] = over(outer([q for q in lawns if not q[2]]), inner([q for q in lawns if not q[2]]), .6, 60)
+    cover["woods"] = over(outer([q for q in lawns if q[2]]), inner([q for q in lawns if q[2]]), .6, 60)
+    cover["squares"] = over(plaza, [], .0, 60)
+    cover["tracks"] = over(outer(rail), inner(rail), .0, 300)
+    say("covers", {k: (len(v), sum(len(p) for p, a in v)) for k, v in cover.items()})
+    H = G.heights(raw, wet)
+    # traffic lights: those on the arms of a junction belong to it
+    lit = {x["id"] for x in S.load(raw, "junctions") if x["tags"]["highway"] == "traffic_signals"}
+    signal = set()
+    for e in E:
+        for q, ids, pts in ((e.a, e.ids, e.pts), (e.b, e.ids[::-1], e.pts[::-1])):
+            s = 0
+            for i, n in enumerate(ids):
+                if i: s += math.dist(pts[i], pts[i - 1])
+                if s > 32: break
+                if n in lit: signal.add(J[q])
+    signal = {j for j in signal if deg[j] > 2}
+    say(len(signal), "junctions with lights of", sum(1 for j in deg if deg[j] > 2))
+    return dict(cover=cover, signal=signal, loops=loops, E=E, J=J, at=at, walks=walks, paths=paths, pads=pads, trench=trench, river=river, quays=quays, fronts=fronts, parks=parks, lawns=lawns, plaza=plaza,
+                rail=rail, lakes=lakes, H=H, wet=wet, pad=pad, U=U)

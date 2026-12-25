@@ -1,5 +1,7 @@
 # build output
 /gridlock
+/paris-02
+__pycache__/
 *.o
 
 # never commit secrets
