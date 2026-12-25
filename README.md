@@ -107,4 +107,16 @@ Line 14 and the RER A both start under the forecourt; the RER A is the quick way
 
 Besides the game's own makes, a few real ones drive around, without badges: the DeLorean, Tesla Model 3, Model Y and Model X, Honda Civic, Toyota Prius, Aston Martin DB5, 1967 Ford Mustang Fastback, Lamborghini Countach, Citroën 2CV, BYD Seal and Dolphin, Rivian R1T and Rivian's electric delivery van, here for a parcel firm that does not exist. The Countach's doors swing up, and the 2CV is most at home in the narrow streets of Union Hill. Very rarely a DeLorean turns up with extra hardware on the back. Take it to 88 mph.
 
+Every parked car is a real one: at the kerb, in car parks, in front of houses, on the docks. Walk up and take it. Some are locked, then a window has to go.
+
+## Underground car parks
+
+Three car parks lie under Manhattan. Drive in and out by the ramps, or walk in through the glass lift pavilions on the street; the lifts stop at every level. All cars down there can be taken. On the map they are marked with a blue P.
+
+- **Bryant Park Garage**: four levels under the park, in from W 42 St, out to W 40 St. Electric cars charge on level 2.
+- **The Well**: a spiral of five turns round an open shaft, under the fountain on the hotel square, ramp on W 58 St. A small collection of rare cars stands at the very bottom.
+- **Convention Center Parking**: five levels, both ramps on 11 Av, with a corner for motorcycles.
+
+A bar over each ramp keeps out trucks and buses.
+
 Progress is saved in `~/Library/Application Support/GRIDLOCK 02/save.txt` on macOS, or `$XDG_DATA_HOME/GRIDLOCK 02/save.txt` on Linux when `XDG_DATA_HOME` is an absolute path (otherwise `~/.local/share/GRIDLOCK 02/save.txt`).
