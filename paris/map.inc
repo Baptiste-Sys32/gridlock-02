@@ -267,6 +267,8 @@ struct Paris {
       p.p = {q(a), q(b)}, p.size = (float)r.num(1);
     }
     heights(r);
+    suburbs();
+    bends();
     ponds();
     for (int n = r.num(1); n > 0; n--) {
       Place p;
@@ -316,6 +318,87 @@ struct Paris {
           for (int n = 0; n < 4; n++) y += p[n] * s[m] * h[std::max(0, std::min(nz - 1, b + m - 1)) * nx + std::max(0, std::min(nx - 1, a + n - 1))];
         g[(size_t)j * GX + i] = std::max(4.2f, y * .1f - SEA);
       }
+  }
+  // The streets end with the city, the plan of the parks and squares does not: those out there, in the middle of nowhere, are left out.
+  void suburbs() {
+    static constexpr float C = 64;
+    static const int NX = 160, NZ = 138, NEAR = 2;
+    enum { FREE, TOWN, OUT };
+    std::vector<char> g(NX * NZ, FREE);
+    auto at = [&](vec2 p) { return std::max(0, std::min(NZ - 1, (int)((p.y - Z0) / C))) * NX + std::max(0, std::min(NX - 1, (int)((p.x - X0) / C))); };
+    for (const Street &q : street)
+      for (float s = 0, L = q.len(); s <= L; s += 24) {
+        const int k = at(q.at(s)), i = k % NX, j = k / NX;
+        for (int b = std::max(0, j - NEAR); b <= std::min(NZ - 1, j + NEAR); b++)
+          for (int a = std::max(0, i - NEAR); a <= std::min(NX - 1, i + NEAR); a++) g[b * NX + a] = TOWN;
+      }
+    std::vector<int> todo;  // from the edge of the map inwards, as far as there is no street
+    auto go = [&](int i, int j) {
+      if (i >= 0 && j >= 0 && i < NX && j < NZ && g[j * NX + i] == FREE) g[j * NX + i] = OUT, todo.push_back(j * NX + i);
+    };
+    for (int i = 0; i < NX; i++) go(i, 0), go(i, NZ - 1);
+    for (int j = 0; j < NZ; j++) go(0, j), go(NX - 1, j);
+    while (!todo.empty()) {
+      const int k = todo.back();
+      todo.pop_back();
+      go(k % NX - 1, k / NX), go(k % NX + 1, k / NX), go(k % NX, k / NX - 1), go(k % NX, k / NX + 1);
+    }
+    auto far_ = [&](const Area &a) {
+      int n = 0;
+      for (vec2 v : a.p) n += g[at(v)] == OUT;
+      return n * 2 > (int)a.p.size();
+    };
+    cover.erase(std::remove_if(cover.begin(), cover.end(), far_), cover.end());
+    lake.erase(std::remove_if(lake.begin(), lake.end(), far_), lake.end());
+    park.erase(std::remove_if(park.begin(), park.end(), [&](const Place &a) { return g[at(a.p)] == OUT; }), park.end());
+  }
+  // The plan keeps a point of the kerb every few metres. Round an island or the edge of a roundabout the corners would show: there the kerb runs in arcs.
+  void bends() {
+    static constexpr float C = 32;
+    static const int NX = 320, NZ = 276;
+    std::vector<char> near(NX * NZ, 0);
+    auto at = [&](vec2 p) { return std::max(0, std::min(NZ - 1, (int)((p.y - Z0) / C))) * NX + std::max(0, std::min(NX - 1, (int)((p.x - X0) / C))); };
+    std::vector<std::pair<vec2, float>> ring;
+    for (const Street &q : street)
+      if (q.ring)
+        for (float s = 0, L = q.len(); s <= L; s += 2) {
+          const vec2 p = q.at(s);
+          ring.push_back({p, q.hw + 3});
+          for (int k = 0; k < 9; k++) near[at(p + vec2{(k % 3 - 1) * C, (k / 3 - 1) * C})] = 1;
+        }
+    auto by = [&](vec2 p) {
+      if (near[at(p)])
+        for (auto &q : ring)
+          if (const vec2 d = p - q.first; dot(d, d) < q.second * q.second) return true;
+      return false;
+    };
+    for (Area &a : pad) {
+      const std::vector<vec2> p = a.p;
+      const int n = (int)p.size();
+      std::vector<float> turn(n, 0);  // 0: a real corner, a slit to an island, or not at a roundabout
+      std::map<std::pair<int, int>, int> times;
+      for (vec2 v : p) times[{(int)lrintf(v.x * 10), (int)lrintf(v.y * 10)}]++;
+      bool any = false;
+      for (int i = 0; i < n; i++) {
+        const vec2 u = p[i] - p[(i + n - 1) % n], v = p[(i + 1) % n] - p[i];
+        const float t = atan2f(u.x * v.y - u.y * v.x, dot(u, v));
+        if (fabsf(t) > .03f && fabsf(t) < .8f && times[{(int)lrintf(p[i].x * 10), (int)lrintf(p[i].y * 10)}] == 1 && by(p[i])) turn[i] = t, any = true;
+      }
+      if (!any) continue;
+      a.p.clear();
+      for (int i = 0; i < n; i++) {
+        const vec2 u = p[i], v = p[(i + 1) % n], e = v - u;
+        const float L = len(e), s = turn[i], t = turn[(i + 1) % n];
+        a.p.push_back(u);
+        if (L < 1.5f || L > 16 || s * t <= 0) continue;
+        const float bow = std::min(.4f, L * tanf(std::min(fabsf(s), fabsf(t)) * .25f) * .5f) * (s > 0 ? 1.f : -1.f);
+        const int m = std::min(6, (int)ceilf(L / 1.1f));
+        for (int k = 1; k < m; k++) {
+          const float f = (float)k / m;
+          a.p.push_back(u + e * f + vec2{e.y, -e.x} * (4 * bow * f * (1 - f) / L));
+        }
+      }
+    }
   }
   void ponds() {  // water lies level: so does the ground round a pond, and runs back into the hill further out
     const float FLAT = STEP * 1.5f;

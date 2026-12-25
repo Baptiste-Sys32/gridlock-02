@@ -1621,6 +1621,9 @@ void main(){
     a*=1.-.80*ck; a=mix(a,vec3(.020,.020,.022),seal*.88); a*=1.-.36*oil; rough=.94-.20*oil-.14*seal;
     if(id==19){ float w=smoothstep(.26,.50,texture(uNoise,p*.9+.3).r*.6+ns(p*.17)*.55); w*=1.-.85*ck; a=mix(a,desat(alb,.82)*(.55+.30*q+.16*g),mix(w*.90,.72,smoothstep(.05,.3,fg))); rough=.75; }
     alb=a; wet=puddle(p); film=pools(p); if(hi&&fg<.05) N=bump(N,g*.55*close*(1.-seal)+l*.3,.0042*(1.-smoothstep(.01,.05,fg)));
+  } else if(id==3&&par>.5){                        // the sandy gravel of a park path
+    vec2 p=vP.xz; float g=texture(uNoise,p*1.3).b,f=texture(uNoise,p*6.7).b,l=ns(p*.07),q=ns(p*.31); alb*=(.70+.26*l+.18*q)*(.86+.20*g)*(1.+.34*(f-.5)*close);
+    wet=puddle(p); film=pools(p)*vec3(1.,.45,1.); rough=.95; if(hi&&fg<.05) N=bump(N,(f+.6*g)*.4*close,.0030*(1.-smoothstep(.01,.05,fg)));
   } else if(id==3){                                // sidewalk flags with joints, gum, stains and the odd hairline crack
     vec2 p=vP.xz; vec2 c=p/1.52; float j=max(pline(c.x,.0065,fp.x/1.52),pline(c.y,.0065,fp.y/1.52)),ff=smoothstep(.4,1.1,fg/1.52); vec2 ci=floor(c); float t=mix(h21(ci),.5,ff);
     float g=texture(uNoise,p*1.3).b,l=ns(p*.07),q=ns(p*.31); alb*=(.60+.20*t)*(.68+.36*l+.24*q)*(.84+.32*g)*mix(vec3(1.02,1.,.96),vec3(.96,1.,1.04),mix(h21(ci+2.),.5,ff));
@@ -6320,10 +6323,10 @@ struct RoadMap {
     int n;
     float left(int i) const { return a + w * i; }
   };
-  struct Post {  // a traffic light: its foot, facing the traffic that arrives, whose light it shows
+  struct Post {  // a traffic light: its foot, facing the traffic that arrives (or, if only for people, the road), and whose light it shows
     vec3 p;
     float yaw;
-    int phase;
+    int phase, way;  // way: 0 for cars, 1 / -1 also for people who cross, with the road on its right (+z) / left, 2 only for people
   };
   static constexpr float ZEB0 = .7f, ZEB1 = 3.7f, STOP = 4.6f;  // from the junction: where the crossing begins and ends, where cars stop
   static Plan plan(const Paris::Street &q);
@@ -9500,6 +9503,7 @@ enum PropKind {
   PR_CART,
   PR_PLANTER,
   PR_TOLLARM,
+  PR_WALKPOLE,
   PR_COUNT
 };
 struct Prop {
@@ -9515,17 +9519,18 @@ struct PropDef {
   float mass, r, h;
   bool solid;
 };  // mass in kg; 0 = will not move. r, h: rough radius and height
-static const PropDef PROPS[PR_COUNT] = {{"LAMP POST", 90, .12f, 7.2f, true}, {"SIGNAL", 120, .14f, 5, true},     {"HYDRANT", 80, .2f, .8f, true},
+static const PropDef PROPS[PR_COUNT] = {{"LAMP POST", 90, .12f, 7.2f, true}, {"SIGNAL", 120, .14f, NEW_YORK ? 5.f : 3.5f, true},     {"HYDRANT", 80, .2f, .8f, true},
                                         {"MAILBOX", 70, .3f, 1.3f, true},    {"NEWS BOX", 28, .28f, 1.1f, true}, {"TRASH CAN", 18, .33f, .95f, true},
                                         {"PAY PHONE", 60, .4f, 2.1f, true},  {"METER", 14, .08f, 1.4f, true},    {"CONE", 3, .18f, .7f, true},
                                         {"BARRICADE", 12, .6f, 1.1f, true},  {"BENCH", 55, .9f, .9f, true},      {"TREE", 0, .2f, 7, true},
                                         {"TREE", 0, .2f, 7, true},           {"TREE", 0, .2f, 7, true},          {"BUS SHELTER", 0, 1.8f, 2.6f, true},
                                         {"DUMPSTER", 400, 1.2f, 1.4f, true}, {"BARRIER", 0, 2, .85f, true},      {"BIKE RACK", 40, 1, .9f, true},
                                         {"FOOD CART", 180, 1, 2.2f, true},   {"SIGN BOARD", 9, .4f, 1, true},    {"GARBAGE", 20, .6f, .6f, false},
-                                        {"SIGN POST", 16, .06f, 2.6f, true}, {"SIGNAL", 120, .14f, 5, true},     {"SIGNAL", 70, .1f, 3.6f, true},
+                                        {"SIGN POST", 16, .06f, 2.6f, true}, {"SIGNAL", 120, .14f, NEW_YORK ? 5.f : 3.5f, true},     {"SIGNAL", 70, .1f, 3.6f, true},
                                         {"NEWS BOX", 28, .28f, 1.1f, true},  {"NEWS BOX", 28, .28f, 1.1f, true}, {"NEWS BOX", 28, .28f, 1.1f, true},
                                         {"SCAFFOLD", 160, 1.6f, 3.5f, true}, {"NEWSSTAND", 0, 2, 2.6f, true},    {"FOOD CART", 260, 1.2f, 2.3f, true},
-                                        {"PLANTER", 90, .5f, 1.1f, true},    {"TOLL ARM", 9, 1.6f, 1.2f, true}};
+                                        {"PLANTER", 90, .5f, 1.1f, true},    {"TOLL ARM", 9, 1.6f, 1.2f, true},
+                                        {"SIGNAL", 60, .1f, 2.6f, true}};
 
 struct Kit {
   Mesh mesh, glass;
@@ -14495,6 +14500,7 @@ struct Kit {
     int phase;
     bool walk;
     vec3 post;
+    float size = 1;  // the small one for the driver who stands beside the pole
   };  // p: middle of the housing (red .3 above it, green .3 below), n: the way it faces, phase: whose light it shows, walk: a WALK sign, for people going the
       // same way as that phase, post: foot of its pole
   struct Corner {
@@ -14580,6 +14586,13 @@ struct Kit {
     }
     return o;
   }
+  // Where the lamps of a Paris traffic light sit on its pole.
+  static constexpr vec3 PS_TOP{.19f, 2.95f, 0}, PS_LOW{.125f, 1.45f, 0};
+  static constexpr float PS_SMALL = .36f;
+  static vec3 walkBox(int way, float &yaw) {
+    yaw = way == 2 ? 0 : way * PI / 2;
+    return way == 2 ? vec3{.13f, 2.2f, 0} : vec3{0, 2.18f, .13f * way};
+  }
   // Lamp housings on the corner posts of a junction. The traffic system lights them.
   static void signalHeads(int node, std::vector<SignalHead> &out) {
     out.clear();
@@ -14588,9 +14601,15 @@ struct Kit {
       gMap.posts(node, v);
       for (auto &q : v) {
         const mat4 X = mAt(q.p, q.yaw);
-        const vec3 n = xdir(X, {1, 0, 0});
-        out.push_back({xform(X, {.2f, 3.0f, 0}), n, q.phase, false, q.p});
-        out.push_back({xform(X, {.2f, 2.2f, 0}), n, q.phase, true, q.p});
+        if (q.way != 2) {
+          out.push_back({xform(X, PS_TOP), xdir(X, {1, 0, 0}), q.phase, false, q.p});
+          out.push_back({xform(X, PS_LOW), xdir(X, yawDir(.4f * q.way)), q.phase, false, q.p, PS_SMALL});
+        }
+        if (q.way) {
+          float yaw;
+          const vec3 at = walkBox(q.way, yaw);
+          out.push_back({xform(X, at), xdir(X, yawDir(yaw)), q.phase, true, q.p});
+        }
       }
       return;
     }
@@ -14693,6 +14712,94 @@ struct Kit {
     m.st = S(0x9aa0a2, M_METAL, .5f, 0, .5f);
     m.box({.05f, 1.1f, .1f}, {.05f, .09f, .04f});
     solid(SOL_CYL, {0, 0, 0}, {.09f, 0, .09f}, 0, 0, 3.6f, 3.6f, SF_METAL, true);
+  }
+  // The traffic light of Paris: a dark cast column with a thin tube on top, a slim lantern with round ends, a small one at the height of a driver,
+  // and the red and the green man for those who cross. way: see RoadMap::Post.
+  static void lantern(MB &m, vec3 c, float yaw, float k) {
+    const mat4 X = m.X;
+    m.X = X * mAt(c, yaw);
+    const Finish shell = S(0x2c2925, M_PLAIN, .45f), in = S(0x0c0c0c, M_PLAIN, .8f);
+    const int N = 9;
+    vec2 o[2 * N + 2];  // the outline, y and z, from the top by the right
+    for (int i = 0; i <= N; i++) {
+      const float a = PI * i / N - PI / 2;
+      o[i] = {.31f + .165f * cosf(a), .165f * sinf(a)}, o[N + 1 + i] = {-.31f - .165f * cosf(a), -.165f * sinf(a)};
+    }
+    auto P = [&](int i, float x, float w) {
+      const vec2 q = o[i % (2 * N + 2)], e{q.x > 0 ? .31f : -.31f, 0}, v = e + (q - e) * w;
+      return vec3{x, v.x, v.y} * k;
+    };
+    m.st = shell;
+    for (int i = 0; i < 2 * N + 2; i++) {
+      m.quad(P(i, -.13f, .9f), P(i + 1, -.13f, .9f), P(i + 1, -.02f, 1), P(i, -.02f, 1));
+      m.quad(P(i, -.02f, 1), P(i + 1, -.02f, 1), P(i + 1, .01f, .92f), P(i, .01f, .92f));
+    }
+    for (int f = 0; f < 2; f++) {  // front and back, in strips from the top down
+      const float x = f ? -.13f : .01f, w = f ? .9f : .92f;
+      for (int i = 0; i < 2 * N + 1; i++) {
+        auto row = [&](int j) {  // half width and height of the j-th line
+          const float a = PI / 2 * std::min(j, N) / N, b = PI / 2 * std::max(0, j - N - 1) / N;
+          return j <= N ? vec2{.31f + .165f * w * cosf(a), .165f * w * sinf(a)} : vec2{-.31f - .165f * w * sinf(b), .165f * w * cosf(b)};
+        };
+        const vec2 u = row(i), d = row(i + 1);
+        const vec3 a{x * k, d.x * k, -d.y * k}, b{x * k, u.x * k, -u.y * k}, c_{x * k, u.x * k, u.y * k}, e{x * k, d.x * k, d.y * k};
+        f ? m.quad(e, c_, b, a) : m.quad(a, b, c_, e);
+      }
+    }
+    static const unsigned dull[] = {0x0a2a20, 0x2e2008, 0x300c08};
+    for (int i = -1; i <= 1; i++) {
+      const float y = i * .3f;
+      m.st = in;
+      m.cyl(vec3{.01f, y, 0} * k, vec3{.016f, y, 0} * k, .128f * k, .128f * k, 16);
+      m.st = S(dull[i + 1], M_PLAIN, .25f);
+      m.cyl(vec3{.016f, y, 0} * k, vec3{.02f, y, 0} * k, .112f * k, .112f * k, 16);
+      for (int j = 0; j < 10; j++) {  // the visor
+        auto R = [&](int q, float out) {
+          const float a = -.45f + (PI + .9f) * q / 10, l = out * (.05f + .16f * sat(sinf(a) + .25f));
+          return vec3{.01f + l, y + sinf(a) * .135f - l * .10f, cosf(a) * .135f} * k;
+        };
+        const vec3 a = R(j, 0), b = R(j + 1, 0), c_ = R(j + 1, 1), d = R(j, 1);
+        m.st = shell;
+        m.quad(b, a, d, c_);
+        m.st = in;
+        m.quad(a, b, c_, d);
+      }
+    }
+    m.X = X;
+  }
+  void parisSignal(int way) {
+    MB m = mb();
+    const bool cars = way != 2;
+    const float H = cars ? 3.42f : 2.55f, T = cars ? 1.82f : 1.72f;
+    m.st = S(0x20241f, M_METAL, .6f, 0, .25f);
+    m.cyl({0, 0, 0}, {0, .06f, 0}, .15f, .145f, 14);
+    m.cyl({0, .06f, 0}, {0, .30f, 0}, .115f, .088f, 14);
+    m.cyl({0, .30f, 0}, {0, .35f, 0}, .102f, .102f, 14);
+    m.cyl({0, .35f, 0}, {0, T, 0}, .072f, .066f, 12);
+    m.cyl({0, T, 0}, {0, T + .06f, 0}, .088f, .084f, 12);
+    m.cyl({0, T + .06f, 0}, {0, H, 0}, .042f, .040f, 10);
+    m.ball({0, H, 0}, {.055f, .055f, .055f}, 8, 5);
+    if (cars) {
+      for (float y : {-.36f, .36f}) m.cyl({0, PS_TOP.y + y, 0}, {.08f, PS_TOP.y + y, 0}, .022f, .022f, 7);
+      lantern(m, PS_TOP, 0, 1);
+      lantern(m, PS_LOW, .4f * way, PS_SMALL);
+    }
+    if (way) {
+      float yaw;
+      const vec3 at = walkBox(way, yaw);
+      const mat4 X = m.X;
+      m.X = X * mAt(at, yaw);
+      m.st = S(0x2c2925, M_PLAIN, .45f);
+      m.roundBox({-.03f, 0, 0}, {.06f, .235f, .125f}, .03f);
+      for (float y : {.112f, -.112f}) {
+        m.st = S(0x0c0c0c, M_PLAIN, .5f);
+        m.cyl({.029f, y, 0}, {.034f, y, 0}, .098f, .098f, 16);
+        m.st = S(0x2c2925, M_PLAIN, .5f);
+        m.box({.075f, y + .104f, 0}, {.05f, .005f, .10f});
+      }
+      m.X = X;
+    }
+    solid(SOL_CYL, {0, 0, 0}, {.10f, 0, .10f}, 0, 0, H, H, SF_METAL, true);
   }
   // Heavy cast lamp standard at a corner with the street names on it. Not a prop: its signs are its own, and it stops a car.
   void cornerLamp(const Corner &c) {
@@ -17705,13 +17812,16 @@ struct Kit {
     }
     switch (k) {
       case PR_SIGNAL:
-        mastArm(false);
+        NEW_YORK ? mastArm(false) : parisSignal(1);
         break;
       case PR_SIGNAL_B:
-        mastArm(true);
+        NEW_YORK ? mastArm(true) : parisSignal(-1);
         break;
       case PR_SIGPOLE:
-        shortSignal();
+        NEW_YORK ? shortSignal() : parisSignal(0);
+        break;
+      case PR_WALKPOLE:
+        parisSignal(2);
         break;
       case PR_CONE:
         cone(0, 0);
@@ -40356,6 +40466,12 @@ static void gateLeaf(MB &m, MB &g, float d) {  // of the platform doors, seen fr
 static void paintBikes();
 static void paintPlaces();
 #include "paris/places.inc"
+struct ParisBay {  // a parking space at a kerb: its middle, the way the car faces, side: 1 kerb on its right, -1 on its left
+  static constexpr float L = 5.7f, OUT = 1.07f, IN = .98f;  // its length; from the middle to the line on the road, to the kerb
+  vec3 p;
+  float yaw, side;
+};
+static const std::vector<std::vector<ParisBay>> &parisBays();
 #include "paris/build.inc"
 enum TileKind { TK_BLOCK, TK_SHORE, TK_EAST, TK_PARK, TK_EDGE_N, TK_EDGE_S, TK_BRIDGE, TK_JERSEY, TK_WATER, TK_METRO, TK_RAIL, TK_LIFT, TK_GARAGE, TK_CITY, TK_SHELL };  // METRO: what of it lies below, RAIL: in the open
 struct Tile {
@@ -40616,11 +40732,24 @@ struct World {
 
   // ---- props ----
   // Takes a broken prop out of the world; whoever knocked it down spawns the flying piece.
+  std::vector<std::pair<int, vec3>> fell;  // traffic lights that somebody has knocked over: which prop, and where it stood
+  bool felled(vec3 foot) {
+    for (size_t k = 0; k < fell.size(); k++) {
+      const int i = fell[k].first;
+      if (i >= (int)props.size() || !props[i].broken || dot(props[i].p - fell[k].second, props[i].p - fell[k].second) > .01f) {  // put up again since
+        fell[k--] = fell.back();
+        fell.pop_back();
+      } else if (gTime >= props[i].brokenAt && fabsf(fell[k].second.x - foot.x) < .1f && fabsf(fell[k].second.z - foot.z) < .1f)
+        return true;
+    }
+    return false;
+  }
   void breakProp(int i) {
     Prop &q = props[i];
     if (q.broken) return;
     q.broken = true;
     q.brokenAt = gTime;
+    if (q.kind == PR_SIGNAL || q.kind == PR_SIGNAL_B || q.kind == PR_SIGPOLE || q.kind == PR_WALKPOLE) fell.push_back({i, q.p});
     for (int k = 0; k < q.nsol; k++) {
       Solid &s = sol[q.sol0 + k];
       s.y0 = 1e6f;
@@ -61508,7 +61637,7 @@ static void resolve(std::vector<Hit> &hits, float dt) {
 // Speed at which each kind of street furniture gives way to a 1700 kg car; a lighter thing needs more.
 static bool gives(int kind, float v, float m, float *lim = nullptr) {
   static const float need[] = {5,  6,    4,    3,   1.4f, .7f, 3, 1.6f, 0,    .8f,  2.5f, 99, 99, 99,   99, 5.5f,
-                               99, 2.6f, 2.2f, .4f, .2f,  2,   6, 4.5f, 1.4f, 1.4f, 1.4f, 6,  99, 2.4f, 3,  .3f};
+                               99, 2.6f, 2.2f, .4f, .2f,  2,   6, 4.5f, 1.4f, 1.4f, 1.4f, 6,  99, 2.4f, 3,  .3f, 4};
   static_assert(sizeof need / sizeof *need == PR_COUNT, "one per kind of prop");
   float l = need[kind] * sqrtf(1700 / m);
   if (lim) *lim = l;
@@ -61526,7 +61655,7 @@ static void topple(int pi, vec3 at, vec3 n, float v, vec3 vc, int by) {
   if (v > 5 && d.mass > 25) fx.sparks(at, vc * .5f, 10);
   if (q.kind == PR_HYDRANT) fx.geyser(q.p);
   if (q.kind == PR_PHONE || q.kind == PR_NEWSBOX || (q.kind >= PR_NEWS2 && q.kind <= PR_NEWS4) || q.kind == PR_CART) fx.shards(at, vc * .4f, 14);
-  if (q.kind == PR_LAMP || q.kind == PR_SIGNAL || q.kind == PR_SIGNAL_B || q.kind == PR_SIGPOLE) fx.sparks(q.p + vec3{0, d.h * .7f, 0}, vc * .2f, 16);
+  if (q.kind == PR_LAMP || q.kind == PR_SIGNAL || q.kind == PR_SIGNAL_B || q.kind == PR_SIGPOLE || q.kind == PR_WALKPOLE) fx.sparks(q.p + vec3{0, d.h * .7f, 0}, vc * .2f, 16);
 }
 // Feet, boards and bicycle wheels kick traffic cones over.
 static void kickCones(vec3 p, vec3 v, int by) {
@@ -82346,42 +82475,26 @@ inline void Traffic::survey() {
               }
     }
 }
-// Where cars stand along the kerbs of a street of Paris.
-static void parisKerb(int i, std::vector<Kit::Spot> &out) {
-  const Paris &P = paris();
-  const Paris::Street &q = P.street[i];
-  if (!q.park || q.ring) return;
-  const float a = q.cut[0] + (RoadMap::zebra(i, 0) ? 6.5f : 3.5f), b = q.len() - q.cut[1] - (RoadMap::zebra(i, 1) ? 6.5f : 3.5f);
-  const Paris::Span *w = P.spanOf[i] >= 0 ? &P.span[P.spanOf[i]] : nullptr;
-  Rng r(i * 53 + 11);
-  for (int side : {1, 2}) {
-    if (!(q.park & side)) continue;
-    const float g = side == 1 ? 1.f : -1.f;
-    const bool back = side == 1 ? !q.nf : q.nb > 0;  // which way the lane beside it runs
-    for (float s = a + 2.6f; s < b - 2.4f; s += 5.7f) {
-      if (r.chance(.05f)) s += 4;  // a gate, a delivery bay
-      if (s > b - 2.4f) break;
-      vec2 d;
-      const vec2 c = q.at(s, &d), p = c + vec2{-d.y, d.x} * (g * (q.hw - 1.08f));
-      if ((w && s > w->s0 - 4 && s < w->s1 + 4) || P.zone(p.x, p.y) != Paris::ROAD) continue;
-      out.push_back({{p.x, P.land(p.x, p.y) + .01f, p.y}, atan2f(d.y, d.x) + (back ? PI : 0), 0});
-    }
-  }
-}
-// No car is left standing where others drive: next to a bend, a narrow place or the mouth of a street the kerb is closer to the lane than elsewhere.
-inline void Traffic::clearKerbs() {
+// Which of these boxes stand where others drive? Next to a bend, a narrow place or the mouth of a street the kerb is closer to the lane than elsewhere.
+struct KerbBox {
+  vec3 p;
+  float yaw;
+  vec3 half;
+  bool any = true;  // false: nothing here
+};
+static std::vector<char> kerbClash(const std::vector<KerbBox> &box, const std::function<bool(int)> &unused) {
   static constexpr float CELL = 8, NEAR = 1.3f, CORNER = 2.15f;  // the second one where a lorry comes round a corner
   const int nx = (int)((Paris::X1 - Paris::X0) / CELL), nz = (int)((Paris::Z1 - Paris::Z0) / CELL);
-  std::vector<int> head(nx * nz, -1), next(spot.size(), -1);
+  std::vector<int> head(nx * nz, -1), next(box.size(), -1);
   auto at = [&](float x, float z) {
     const int i = (int)floorf((x - Paris::X0) / CELL), j = (int)floorf((z - Paris::Z0) / CELL);
     return i < 0 || j < 0 || i >= nx || j >= nz ? -1 : j * nx + i;
   };
-  for (int i = 0; i < (int)spot.size(); i++)
-    if (const int c = spot[i].kind < 0 ? -1 : at(spot[i].p.x, spot[i].p.z); c >= 0) next[i] = head[c], head[c] = i;  // no kind: an empty space
-  std::vector<std::atomic<char>> bad(spot.size());
+  for (int i = 0; i < (int)box.size(); i++)
+    if (const int c = box[i].any ? at(box[i].p.x, box[i].p.z) : -1; c >= 0) next[i] = head[c], head[c] = i;
+  std::vector<std::atomic<char>> bad(box.size());
   World::parallel((int)gMap.lane.size(), [&](int e) {
-    if (geo[e].shut) return;
+    if (unused && unused(e)) return;
     const Lane &l = gMap.lane[e];
     float s = 0;
     for (size_t k = 0; k + 1 < l.p.size(); k++) {
@@ -82394,9 +82507,9 @@ inline void Traffic::clearKerbs() {
         for (int c = 0; c < 9; c++) {
           const int b = at(q.x + (c % 3 - 1) * CELL, q.z + (c / 3 - 1) * CELL);
           for (int i = b < 0 ? -1 : head[b]; i >= 0; i = next[i]) {
-            const Spot &o = spot[i];
+            const KerbBox &o = box[i];
             if (fabsf(o.p.y - q.y) > 4) continue;
-            const vec3 f = yawDir(o.yaw), r = flat(q - o.p), h = VEH[o.kind].half;
+            const vec3 f = yawDir(o.yaw), r = flat(q - o.p), h = o.half;
             const float u = std::max(0.f, fabsf(dot(r, f)) - h.x), v = std::max(0.f, fabsf(r.z * f.x - r.x * f.z) - h.z);
             const float R = l.link || s0 + L * g / n < 9 ? CORNER : NEAR;
             if (u * u + v * v < R * R) bad[i] = 1;
@@ -82405,6 +82518,48 @@ inline void Traffic::clearKerbs() {
       }
     }
   });
+  return std::vector<char>(bad.begin(), bad.end());
+}
+// Where cars may stand along the kerbs of Paris, per street, in order along each side. Painted on the road by CityKit, filled by Traffic.
+static const std::vector<std::vector<ParisBay>> &parisBays() {
+  static const std::vector<std::vector<ParisBay>> all = [] {
+    const Paris &P = paris();
+    std::vector<std::vector<ParisBay>> o(P.street.size());
+    for (int i = 0; i < (int)P.street.size(); i++) {
+      const Paris::Street &q = P.street[i];
+      if (!q.park || q.ring) continue;
+      const float a = q.cut[0] + (RoadMap::zebra(i, 0) ? 6.5f : 3.5f), b = q.len() - q.cut[1] - (RoadMap::zebra(i, 1) ? 6.5f : 3.5f);
+      const Paris::Span *w = P.spanOf[i] >= 0 ? &P.span[P.spanOf[i]] : nullptr;
+      Rng r(i * 53 + 11);
+      for (int side : {1, 2}) {
+        if (!(q.park & side)) continue;
+        const float g = side == 1 ? 1.f : -1.f;
+        const bool back = side == 1 ? !q.nf : q.nb > 0;  // which way the lane beside it runs
+        for (float s = a + 2.6f; s < b - 2.4f; s += ParisBay::L) {
+          if (r.chance(.05f)) s += 4;  // a gate, a delivery bay
+          if (s > b - 2.4f) break;
+          vec2 d;
+          const vec2 c = q.at(s, &d), p = c + vec2{-d.y, d.x} * (g * (q.hw - 1.08f));
+          if ((w && s > w->s0 - 4 && s < w->s1 + 4) || P.zone(p.x, p.y) != Paris::ROAD) continue;
+          o[i].push_back({{p.x, P.land(p.x, p.y) + .01f, p.y}, atan2f(d.y, d.x) + (back ? PI : 0), back ? -g : g});
+        }
+      }
+    }
+    std::vector<KerbBox> box;
+    for (auto &v : o)
+      for (auto &q : v) box.push_back({q.p, q.yaw, {2.35f, 0, .9f}});
+    const std::vector<char> bad = kerbClash(box, nullptr);
+    size_t k = 0;
+    for (auto &v : o) v.erase(std::remove_if(v.begin(), v.end(), [&](const ParisBay &) { return bad[k++] != 0; }), v.end());
+    return o;
+  }();
+  return all;
+}
+// The same once more for what really stands there: some vehicles are longer than others.
+inline void Traffic::clearKerbs() {
+  std::vector<KerbBox> box;
+  for (auto &q : spot) box.push_back({q.p, q.yaw, q.kind < 0 ? vec3{} : VEH[q.kind].half, q.kind >= 0});
+  const std::vector<char> bad = kerbClash(box, [&](int e) { return (bool)geo[e].shut; });
   size_t n = 0;
   for (size_t i = 0; i < spot.size(); i++)
     if (!bad[i]) spot[n++] = spot[i];
@@ -82417,7 +82572,10 @@ inline void Traffic::init() {
   std::vector<std::vector<vec3>> shelter(nb);
   std::vector<std::vector<Kit::Item>> rack(nb);
   World::parallel(nb, [&](int i) {
-    if (!NEW_YORK) return parisKerb(i, raw[i]);
+    if (!NEW_YORK) {
+      for (auto &q : parisBays()[i]) raw[i].push_back({q.p, q.yaw, 0});
+      return;
+    }
     const Block &b = gMap.block[i];
     Kit::kerbSpots(b, raw[i]);
     for (auto &q : Kit::furnish(b, Kit::plan(b)).item)
@@ -82439,6 +82597,7 @@ inline void Traffic::init() {
     const int ds = districtAt(raw[i].empty() ? rack[i][0].p : raw[i][raw[i].size() / 2].p);
     const bool posh = ds == DS_MIDTOWN || ds == DS_UPPER, west = ds == DS_HELLS || ds == DS_PIERS, show = ds == DS_THEATER;
     int wide = 0;
+    const float busy = NEW_YORK ? .86f : .38f + .24f * q.f();  // so many of the spaces are taken: some streets are fuller than others
     for (auto &k : raw[i]) {
       Spot o;
       o.p = k.p;
@@ -82447,9 +82606,9 @@ inline void Traffic::init() {
         wide--;
         continue;
       }
-      const float full = k.want == 1 ? .8f : k.want == 2 ? .72f : k.want == 3 ? .78f : ds == DS_PIERS ? .6f : .86f;
+      const float full = k.want == 1 ? .8f : k.want == 2 ? .72f : k.want == 3 ? .78f : ds == DS_PIERS ? .6f : busy;
       if (!q.chance(full)) {
-        if (k.want == 0 && q.chance(.45f)) {
+        if (k.want == 0 && q.chance(NEW_YORK ? .45f : .10f)) {
           o.kind = (int8_t)(q.chance(west ? .5f : .25f) ? VK_CHOPPER : q.chance(.5f) ? VK_SPORTBIKE : VK_SCOOTER);
           vec3 rt{-sinf(k.yaw), 0, cosf(k.yaw)};
           o.p += rt * .15f;
@@ -82486,7 +82645,7 @@ inline void Traffic::init() {
                  {VK_PRIUS, .038f},
                  {VK_DELOREAN, k.want == 3 ? .014f : .006f},
                  {VK_DB5, posh ? .010f : .002f},
-                 {VK_EDV, k.want == 3 ? 0 : .042f},
+                 {VK_EDV, !NEW_YORK || k.want == 3 ? 0 : .042f},  // on its round: it never stays
                  {VK_R1T, posh ? .020f : .009f},
                  {VK_MUSTANG, west ? .020f : .012f},
                  {VK_COUNTACH, posh ? .006f : show ? .004f : .001f},
@@ -84401,8 +84560,8 @@ static const std::vector<VehS> &farTraffic(const Snap &s, const View &v) {
 // ---- signals -----------------------------------------------------------------
 // Lamps in the housings of Kit::signalHeads, as instances of a few small meshes. They depend on the time alone, so a replay shows them as they were.
 struct SignalArt {
-  enum { LAMP = 0, HAND = 3, MAN = 4 };
-  GpuMesh m[5];
+  enum { LAMP = 0, HAND = 3, MAN = 4, STAND = 5, STEP = 6 };
+  GpuMesh m[7];
   std::vector<std::vector<Kit::SignalHead>> head;
   void init() {
     static const unsigned lit[] = {0x2ee68a, 0xffb81c, 0xff2a14};
@@ -84446,6 +84605,28 @@ struct SignalArt {
       bar(b, -.034f, .026f, -.040f, -.010f, .0065f);
       m[MAN].upload(o);
     }
+    {  // Paris: the red man stands, in the upper lamp, the green one walks, in the lower
+      Mesh o;
+      MB b(&o);
+      const float y = .112f;
+      b.st = S(0xff2414, M_GLOW, .5f, .62f);
+      b.cyl({.038f, y + .066f, 0}, {.040f, y + .066f, 0}, .0155f, .0155f, 9);
+      bar(b, 0, y + .045f, 0, y - .015f, .019f);
+      for (float g : {-1.f, 1.f}) bar(b, g * .025f, y + .042f, g * .028f, y - .018f, .006f), bar(b, g * .010f, y - .012f, g * .011f, y - .078f, .0085f);
+      m[STAND].upload(o);
+    }
+    {
+      Mesh o;
+      MB b(&o);
+      const float y = -.112f;
+      b.st = S(0x2ee68a, M_GLOW, .5f, .62f);
+      b.cyl({.038f, y + .068f, .004f}, {.040f, y + .068f, .004f}, .0150f, .0150f, 9);
+      bar(b, .003f, y + .047f, -.002f, y - .010f, .0165f);
+      bar(b, -.002f, y - .006f, .030f, y - .042f, .0085f), bar(b, .030f, y - .042f, .034f, y - .080f, .0075f);
+      bar(b, -.004f, y - .006f, -.020f, y - .044f, .0085f), bar(b, -.020f, y - .044f, -.046f, y - .072f, .0075f);
+      bar(b, .008f, y + .042f, .040f, y + .008f, .0062f), bar(b, -.004f, y + .042f, -.034f, y + .010f, .0062f);
+      m[STEP].upload(o);
+    }
     head.resize(gMap.node.size());
     for (size_t i = 0; i < head.size(); i++)
       if (gMap.node[i].signal) Kit::signalHeads((int)i, head[i]);
@@ -84475,7 +84656,18 @@ inline void Traffic::drawSignals(MB &b, vec3 eye) {
       const vec3 d = h.p - eye;
       if (dot(d, h.n) > 0) continue;
       const Signal s = gMap.light((int)id, h.phase, gTime);
-      const mat4 X = mAt(h.p, atan2f(h.n.z, h.n.x));
+      mat4 X = mAt(h.p, atan2f(h.n.z, h.n.x));
+      if (!NEW_YORK) {
+        if ((h.walk || h.size < 1) && D > 130) continue;
+        if (W.felled(h.post)) continue;
+        if (h.walk) {
+          R.inst(&signalArt.m[gMap.walk((int)id, h.phase, gTime, 6) ? SignalArt::STEP : SignalArt::STAND], X);
+          continue;
+        }
+        mat4 z;
+        z.m[0] = z.m[5] = z.m[10] = h.size;
+        X = X * z;
+      }
       if (h.walk) {
         if (D > 130) continue;
         const bool go = s == SG_GREEN && gMap.light((int)id, h.phase, gTime + 6) == SG_GREEN, wait = s == SG_RED;
@@ -84483,9 +84675,9 @@ inline void Traffic::drawSignals(MB &b, vec3 eye) {
         continue;
       }
       R.inst(&signalArt.m[s], X * mTrans({0, (s - 1) * .3f, 0}));
-      if (dark > .3f && D < 60 && lights < 14 && h.p.y > 4) {
+      if (dark > .3f && D < 60 && lights < 14 && h.p.y > 4 && h.size == 1) {
         lights++;
-        R.light(h.p + h.n * .7f + vec3{0, (s - 1) * .3f, 0}, glow[s] * (dark * .8f), 9);
+        R.light(h.p + h.n * .7f + vec3{0, (s - 1) * .3f, 0}, glow[s] * (dark * (NEW_YORK ? .8f : .28f)), NEW_YORK ? 9 : 6);
       }
     }
   }

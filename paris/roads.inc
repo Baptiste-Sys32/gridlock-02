@@ -31,8 +31,8 @@ inline void RoadMap::posts(int nd, std::vector<Post> &out) const {
   if (!P.node[nd].signal) return;
   for (int a : P.node[nd].arm) {
     const Paris::Street &q = P.street[a >> 1];
-    const bool end = a & 1;
-    if (!(end ? q.nf : q.nb) || q.ring || inner(a >> 1)) continue;
+    const bool end = a & 1, cars = end ? q.nf : q.nb, people = zebra(a >> 1, end);
+    if ((!cars && !people) || q.ring || inner(a >> 1)) continue;
     const float room = q.len() - q.cut[0] - q.cut[1], in = std::min(STOP, room * .5f), s = end ? q.len() - q.cut[1] - in : q.cut[0] + in;
     vec2 d;
     const vec2 c = q.at(s, &d), h = end ? d : d * -1.f, rt{-h.y, h.x};
@@ -40,10 +40,11 @@ inline void RoadMap::posts(int nd, std::vector<Post> &out) const {
     const bool deck = b && s > b->s0 && s < b->s1;
     const int ph = arm(nd, a);
     for (float g : {1.f, -1.f}) {
-      if (g < 0 && (q.nf && q.nb ? true : q.hw < 4.2f)) continue;  // broad one-way streets have a second one on the left
-      const vec2 p = c + rt * (g * (q.hw + .45f));
+      const bool here = cars && (g > 0 || (!(q.nf && q.nb) && q.hw >= 4.2f));  // broad one-way streets have a second one on the left
+      if (!here && !people) continue;
+      const vec2 p = c + rt * (g * (q.hw + .45f)), f = here ? h * -1.f : rt * -g;
       if (!deck && P.zone(p.x, p.y) < 0) continue;
-      out.push_back({{p.x, deck ? b->y(s) + CURB : P.land(p.x, p.y) + CURB, p.y}, atan2f(-h.y, -h.x), ph});
+      out.push_back({{p.x, deck ? b->y(s) + CURB : P.land(p.x, p.y) + CURB, p.y}, atan2f(f.y, f.x), ph, !here ? 2 : people ? (int)g : 0});
     }
   }
 }

@@ -148,7 +148,7 @@ struct CityKit {
           if (const int t = City::tileOf(x, z); t >= 0) tiles.push_back(t);
     } else if (const int t = City::tileOf(x0 + 64, z0 + 64); t >= 0)
       tiles.push_back(t);
-    const Finish sand = S(0xb7a684, M_SIDEWALK, .95f), grass = S(0x5c6f35, M_GRASS, .95f), court = S(0x9b958a, M_PAVER, .85f), pond = S(0x33463c, M_RIVER, .2f, 0, .1f);
+    const Finish sand = S(0xa59882, M_SIDEWALK, .95f, 0, 1), grass = S(0x5c6f35, M_GRASS, .95f), court = S(0x9b958a, M_PAVER, .85f), pond = S(0x33463c, M_RIVER, .2f, 0, .1f);
     for (int t : tiles)
       for (auto &q : C.tri[t]) {
         if (q.kind != 10 && !nr && q.kind != 11) continue;
@@ -180,9 +180,31 @@ struct CityKit {
           case Paris::SQUARE: m.st = court, lift += .035f; break;
           case Paris::TRACKS: m.st = S(0x6b6259, M_ROCK, .95f), lift += .03f; break;
           case 12: m.st = grass; break;
+          case 13: m.st = grass, lift += .02f; break;
         }
         drape(s, lift, true);
       }
+    if (nr)
+      for (int t : tiles)
+        for (auto &e : C.path[t]) {  // a gravel path round a lawn
+          const float L = len(e.b - e.a);
+          if (L < .05f) continue;
+          const vec2 u = (e.b - e.a) * (1 / L), out{u.y, -u.x}, h = (e.a + e.b) * .5f;
+          float w = 0;
+          for (float v : {3.6f, 2.4f, 1.4f}) {
+            bool ok = true;
+            for (float f : {-.5f, 0.f, .5f})
+              for (float g : {.5f, 1.f}) {
+                const vec2 q = h + u * (L * f) + out * (v * g + .8f);
+                ok &= P.zone(q.x, q.y) >= 0 && C.green(q.x, q.y);
+              }
+            if (ok) { w = v; break; }
+          }
+          if (w <= 0) continue;
+          m.st = sand;
+          const vec2 a = e.a - u * (w * .45f), b = e.b + u * (w * .45f);
+          quadOn(b, a, a + out * w, b + out * w, CURB + .035f);
+        }
   }
   void basins() {  // the rim of a pond, up to the level of its water
     for (int i = 0; i < (int)P.lake.size(); i++) {
@@ -673,7 +695,7 @@ struct CityKit {
     const float s0 = q.cut[0], s1 = L - q.cut[1];
     const bool z0_ = RoadMap::zebra(i, 0), z1_ = RoadMap::zebra(i, 1);
     const int n = q.nf + q.nb;
-    if (q.cls <= 4 && n > 1 && (!q.sett || q.cls <= 3))
+    if (q.cls <= 4 && n > 1 && (!q.sett || q.cls <= 3) && !q.ring && !RoadMap::inner(i))  // none in a roundabout or on a square: they would come and go with every street
       for (int e = 1; e < n; e++) {
         const float off = pl.left(e);
         const bool mid = e == q.nb;
@@ -704,6 +726,26 @@ struct CityKit {
         const vec2 p = q.at(s, &d), nn{-d.y, d.x};
         if (mine(p) && !over(s)) quadOn(p + nn * a - d * .15f, p + nn * a + d * .15f, p + nn * c + d * .15f, p + nn * c - d * .15f, .018f);
       }
+    }
+    // parking spaces
+    auto stripe = [&](vec2 a, vec2 c, float w) {
+      const vec2 d = norm(c - a), nn{-d.y, d.x};
+      quadOn(a - nn * w, a + nn * w, c + nn * w, c - nn * w, .018f);
+    };
+    const ParisBay *last = nullptr;
+    for (const ParisBay &p : parisBays()[i]) {
+      const vec2 c{p.p.x, p.p.z}, u{cosf(p.yaw), sinf(p.yaw)}, o = vec2{u.y, -u.x} * p.side;  // o: from the kerb to the road
+      const bool joined = last && last->side == p.side && len(vec2{last->p.x, last->p.z} - c) < ParisBay::L + .4f;
+      const float before = joined ? (dot(vec2{last->p.x, last->p.z} - c, u) < 0 ? -1.f : 1.f) : 0;
+      last = &p;
+      if (!mine(c)) continue;
+      const vec2 edge = c + o * ParisBay::OUT;
+      for (float e : {-1.f, 1.f}) {  // a line between two of them ends in a T
+        const vec2 z = u * (e * ParisBay::L * .5f);
+        if (e != before) stripe(c + z - o * ParisBay::IN, edge + z, .05f);
+        stripe(edge + z - u * (e * .7f), edge + z, .05f);
+      }
+      stripe(edge - u * .55f, edge + u * .55f, .05f);
     }
     // lamps by the kerb, trees along the broad ones
     if (q.sw < 1.3f || q.cls > 6) return;
@@ -782,9 +824,8 @@ struct CityKit {
     static const unsigned C[5] = {0xb8892c, 0x8f8a34, 0xa8632a, 0x74803a, 0xc79a36};
     return rgb(C[r.i(5)]) * r.r(.8f, 1.1f);
   }
-  void woods(int t) {  // trees on the open land outside the last streets
+  void woods(int t) {  // trees on the open land outside the last streets, and in the parks of which the plan says little
     const float bx = Paris::X0 + (t % City::TX) * City::TILE, bz = Paris::Z0 + (t / City::TX) * City::TILE;
-    if (bx > Paris::X0 + 1200 && bx < Paris::X1 - 1200 && bz > Paris::Z0 + 1200 && bz < Paris::Z1 - 1200) return;
     Rng r(t * 77 + 5);
     for (int i = 0; i < 25; i++) {
       const float x = bx + (i % 5 + r.r(.1f, .9f)) * City::TILE / 5, z = bz + (i / 5 + r.r(.1f, .9f)) * City::TILE / 5, h = r.r(7.5f, 11), w = r.r(2.6f, 3.8f), turn = r.r(0, 6);
@@ -793,7 +834,7 @@ struct CityKit {
       bool ok = x > Paris::X0 + WALLED + 5 && x < Paris::X1 - WALLED - 5 && z > Paris::Z0 + WALLED + 5 && z < Paris::Z1 - WALLED - 5;
       for (int k = 0; k < 9 && ok; k++) ok = C.soilAt(x + (k % 3 - 1) * 8, z + (k / 3 - 1) * 8) == City::COVER + Paris::LAWN;
       const int pad = ok ? P.zone(x, z) : -1;
-      if (pad < 0 || pad >= (int)C.outer.size() || !C.outer[pad]) continue;
+      if (pad < 0 || pad >= (int)C.outer.size() || (!C.outer[pad] && !C.lushAt(x, z))) continue;
       const vec3 p{x, P.land(x, z) + CURB, z};
       if (nr) k.prop(PR_TREE_A + kind, p, turn); else tree(p, w, h, leaf, turn);
     }
@@ -901,7 +942,7 @@ struct CityKit {
       if (const vec2 p = P.node[j].p; P.node[j].signal && p.x > x0 - 60 && p.x < x1 + 60 && p.y > z0 - 60 && p.y < z1 + 60) {
         gMap.posts(j, posts);
         for (auto &q : posts)
-          if (mine({q.p.x, q.p.z})) k.prop(PR_SIGPOLE, q.p, q.yaw);
+          if (mine({q.p.x, q.p.z})) k.prop(q.way == 2 ? PR_WALKPOLE : q.way > 0 ? PR_SIGNAL : q.way < 0 ? PR_SIGNAL_B : PR_SIGPOLE, q.p, q.yaw);
       }
   }
 };

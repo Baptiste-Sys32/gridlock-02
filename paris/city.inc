@@ -13,7 +13,7 @@ struct City {
   }
   struct Tri {
     vec2 a, b, c;
-    int16_t kind;  // -1 pavement, else Paris::Cover, 10 lower quay, 11 pond, 12 the open land outside the last streets
+    int16_t kind;  // -1 pavement, else Paris::Cover, 10 lower quay, 11 pond, 12 the open land outside the last streets, 13 a park that is mostly grass
     int of;
   };
   struct Edge {  // of a pavement, the land on the left hand walking from a to b
@@ -53,6 +53,8 @@ struct City {
   static const int SX = 5120, SZ = 4416;
   enum { ROADWAY, PAVED, STRAND, WET, COVER };
   std::vector<uint8_t> soil;
+  std::vector<char> lush;                // is this park (Paris::cover) mostly grass?
+  std::vector<std::vector<Edge>> path;   // edges of the lawns in those, with a path on the outside, per tile
   std::vector<char> outer;  // is this pavement the land all round the town, up to the edge of the map?
   int soilAt(float x, float z) const {
     const int i = (int)floorf((x - Paris::X0) / SOIL), j = (int)floorf((z - Paris::Z0) / SOIL);
@@ -65,6 +67,11 @@ struct City {
       case COVER + Paris::PARK: case COVER + Paris::GRAVES: case COVER + Paris::TRACKS: return 6;
       default: return 1;
     }
+  }
+  bool lushAt(float x, float z) const {
+    for (size_t i = 0; i < lush.size(); i++)
+      if (const auto &a = paris().cover[i]; lush[i] && x > a.lo.x && x < a.hi.x && z > a.lo.y && z < a.hi.y && Paris::inside(a.p, {x, z})) return true;
+    return false;
   }
   bool green(float x, float z) const {
     const int k = soilAt(x, z);
@@ -389,9 +396,41 @@ struct City {
       std::vector<std::array<int, 3>> t;
     };
     std::vector<Job> job;
+    std::vector<int> hedged;  // lawns with a path round them
     for (auto &a : P.pad) outer.push_back(a.lo.x < Paris::X0 + 2 || a.hi.x > Paris::X1 - 2 || a.lo.y < Paris::Z0 + 2 || a.hi.y > Paris::Z1 - 2);
     for (size_t i = 0; i < P.pad.size(); i++) job.push_back({&P.pad[i].p, outer[i] ? 12 : -1, (int)i, {}});
-    for (auto &c : P.cover) job.push_back({&c.p, c.kind, 0, {}});
+    {  // The plan shows every lawn of some parks and hardly any of others. Where little is known the ground is grass; the old formal gardens are gravel.
+      static const vec2 FORMAL[] = {{-757, -1242}, {-46, 643}, {60, -1390}, {1665, 940}};  // Tuileries, Luxembourg, Palais-Royal, Jardin des Plantes
+      std::vector<int> park, in(P.cover.size(), -1);
+      std::vector<float> green_(P.cover.size(), 0);
+      for (int i = 0; i < (int)P.cover.size(); i++)
+        if (P.cover[i].kind == Paris::PARK) park.push_back(i);
+      for (int i = 0; i < (int)P.cover.size(); i++) {
+        const auto &a = P.cover[i];
+        if (a.kind != Paris::LAWN && a.kind != Paris::WOOD) continue;
+        for (int k : park) {
+          const auto &b = P.cover[k];
+          if (a.lo.x > b.hi.x || a.hi.x < b.lo.x || a.lo.y > b.hi.y || a.hi.y < b.lo.y) continue;
+          int n = 0;
+          for (vec2 v : a.p) n += Paris::inside(b.p, v);
+          if (n * 2 <= (int)a.p.size()) continue;
+          green_[k] += fabsf(Paris::size(a.p));
+          in[i] = k;
+          break;
+        }
+      }
+      lush.assign(P.cover.size(), 0);
+      for (int k : park) {
+        const auto &b = P.cover[k];
+        bool f = green_[k] > .45f * fabsf(Paris::size(b.p));
+        for (vec2 v : FORMAL) f |= v.x > b.lo.x && v.x < b.hi.x && v.y > b.lo.y && v.y < b.hi.y && Paris::inside(b.p, v);
+        lush[k] = !f;
+      }
+      for (int i = 0; i < (int)P.cover.size(); i++) {
+        if (in[i] >= 0 && lush[in[i]] && P.cover[i].kind == Paris::LAWN) hedged.push_back(i);
+        job.push_back({&P.cover[i].p, lush[i] ? 13 : P.cover[i].kind, 0, {}});
+      }
+    }
     for (auto &c : P.quay) job.push_back({&c.p, 10, 0, {}});
     for (int k = 0; k < (int)P.lake.size(); k++) job.push_back({&P.lake[k].p, 11, k, {}});
     {
@@ -421,7 +460,7 @@ struct City {
     }
     for (int pass = 0; pass < 2; pass++)  // first the parks, then what lies in them
       for (auto &j : job) {
-        if (j.kind < 0 || (j.kind > 9 && j.kind != 12) || (j.kind == Paris::PARK || j.kind == Paris::GRAVES || j.kind == 12) != !pass) continue;
+        if (j.kind < 0 || (j.kind > 9 && j.kind < 12) || (j.kind == Paris::PARK || j.kind == Paris::GRAVES || j.kind >= 12) != !pass) continue;
         for (auto &t : j.t) {
           const vec2 a = (*j.p)[t[0]], b = (*j.p)[t[1]], c = (*j.p)[t[2]];
           for (int r = std::max(0, (int)ceilf((std::min({a.y, b.y, c.y}) - Paris::Z0) / SOIL - .5f)); r < SZ; r++) {
@@ -435,7 +474,7 @@ struct City {
               x0 = std::min(x0, x), x1 = std::max(x1, x);
             }
             for (int q = std::max(0, (int)ceilf((x0 - Paris::X0) / SOIL - .5f)); q < SX && Paris::X0 + (q + .5f) * SOIL < x1; q++)
-              if (uint8_t &g = soil[(size_t)r * SX + q]; g == PAVED || g >= COVER) g = (uint8_t)(COVER + (j.kind == 12 ? (int)Paris::LAWN : j.kind));
+              if (uint8_t &g = soil[(size_t)r * SX + q]; g == PAVED || g >= COVER) g = (uint8_t)(COVER + (j.kind >= 12 ? (int)Paris::LAWN : j.kind));
           }
         }
       }
@@ -465,6 +504,8 @@ struct City {
         }
       }
     };
+    path.resize(n);
+    for (int i : hedged) lines(P.cover[i].p, i, path, false);
     for (size_t i = 0; i < P.pad.size(); i++) lines(P.pad[i].p, (int)i, kerb, true);
     for (auto &a : P.trench) lines(a.p, 0, wall, false);
     for (auto &a : P.river) lines(a.p, 0, shore, false);

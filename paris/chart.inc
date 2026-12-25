@@ -8,7 +8,8 @@ inline void Chart::build() {
   auto C = [](unsigned h, float a = 1) { return Ink::C(h, a); };
   const float FAR = 9000, SQ = 512;
   const int NX = 20, NZ = 18;
-  rect(-FAR, -FAR, FAR, FAR, C(0x3f3d44));
+  static const unsigned LAND = 0x2c3a2c, BEYOND = 0x232b25;  // woods and meadows round the city; past the wall
+  rect(-FAR, -FAR, FAR, FAR, C(BEYOND));
   rect(Paris::X0, Paris::Z0, Paris::X1, Paris::Z1, C(WALK));
   cut({0, 0}, 1e9f);
   std::vector<std::array<int, 3>> t;
@@ -39,6 +40,11 @@ inline void Chart::build() {
       if (!v.empty()) cut((lo + hi) * .5f, len(hi - lo) * .5f + 5);
     }
   };
+  for (size_t i = 0; i < P.pad.size(); i++)
+    if (city().outer[i]) {
+      flatOf(P.pad[i].p, C(LAND), false);
+      cut({0, 0}, 1e9f);
+    }
   // water with its quays; an outline inside another one is an island
   auto nested = [&](const std::vector<Paris::Area> &from, unsigned in, unsigned out) {
     for (int pass = 0; pass < 2; pass++)
@@ -61,7 +67,7 @@ inline void Chart::build() {
   }
   squares(P.cover, [&](const Paris::Area &a) {
     switch (a.kind) {
-      case Paris::PARK: return C(GREEN);
+      case Paris::PARK: return C(city().lush[&a - &P.cover[0]] ? GREEN : 0x5c5f48);  // grass, or gravel with lawns in it
       case Paris::GRAVES: return C(0x44603f);
       case Paris::LAWN: return C(0x4c7a40);
       case Paris::WOOD: return C(0x345a2e);
@@ -71,6 +77,14 @@ inline void Chart::build() {
   });
   squares(P.lake, [&](const Paris::Area &) { return C(WATER); });
   squares(P.front, [&](const Paris::Area &) { return C(0x2d2b33); });
+  {  // the wall round the map
+    const float w = 24;
+    std::vector<vec2> o{{Paris::X0 + w, Paris::Z0 + w}, {Paris::X1 - w, Paris::Z0 + w}, {Paris::X1 - w, Paris::Z1 - w}, {Paris::X0 + w, Paris::Z1 - w}, {Paris::X0 + w, Paris::Z0 + w}};
+    rect(Paris::X0, Paris::Z0, Paris::X1, Paris::Z0 + w, C(BEYOND)), rect(Paris::X0, Paris::Z1 - w, Paris::X1, Paris::Z1, C(BEYOND));
+    rect(Paris::X0, Paris::Z0, Paris::X0 + w, Paris::Z1, C(BEYOND)), rect(Paris::X1 - w, Paris::Z0, Paris::X1, Paris::Z1, C(BEYOND));
+    band(o, 3, 1.6f, C(0x9a917c));
+    cut({0, 0}, 1e9f);
+  }
   // streets, the narrow ones first; the bridges over all
   for (int pass = 0; pass < 3; pass++) {
     std::vector<std::vector<int>> of(NX * NZ);
