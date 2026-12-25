@@ -119,4 +119,21 @@ Three car parks lie under Manhattan. Drive in and out by the ramps, or walk in t
 
 A bar over each ramp keeps out trucks and buses.
 
+## Graphics
+
+The Graphics page is in the title and pause menus. **Auto** chooses a level for the computer; Low, Medium, High and Ultra set everything at once, and changing a single row turns the level to Custom.
+
+| | Low | Medium | High | Ultra |
+| --- | --- | --- | --- | --- |
+| Picture width | up to 1280 | up to 1700 | full window | up to 1.35 times the window, scaled down |
+| Shadow maps | 1024 | 2048 | 4096 | 4096, softer edges |
+| Edge smoothing | 2x | 4x | 4x | 8x |
+| Reflections | wet streets only | puddles, rivers, streets at night | sharper puddles | everything at full size |
+| Buildings in full detail | 110 m | 150 m | 250 m | 400 m |
+
+With Auto, Low and Medium the picture gets smaller when the computer cannot keep up. High and Ultra give way much less, so on a slow computer they run slowly.
+
+- **Traffic** takes cars off the streets: 100, 75, 50 or 25 percent.
+- **Benchmark** (from the title page) flies through five places at every level, shows the frame rates and writes them to `benchmark.txt` beside the saved game. Auto then uses the result.
+
 Progress is saved in `~/Library/Application Support/GRIDLOCK 02/save.txt` on macOS, or `$XDG_DATA_HOME/GRIDLOCK 02/save.txt` on Linux when `XDG_DATA_HOME` is an absolute path (otherwise `~/.local/share/GRIDLOCK 02/save.txt`).

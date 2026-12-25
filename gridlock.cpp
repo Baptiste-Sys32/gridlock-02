@@ -1336,13 +1336,18 @@ float ns(vec2 p){return texture(uNoise,p).r;}
 
 float shadowTap(vec3 t,float c,mat2 R){
   const vec2 K[8]=vec2[8](vec2(-.32,-.94),vec2(.52,-.68),vec2(.96,-.1),vec2(.46,.52),vec2(-.15,.95),vec2(-.72,.45),vec2(-.85,-.32),vec2(.08,-.12));
-  float r=0.; const float px=1./2048.; for(int i=0;i<8;i++) r+=texture(uShadow,vec4(t.xy+R*K[i]*px,c,t.z)); return r/8.;
+  float r=0.,px=uRainP.y;
+#ifdef SOFT
+  for(int i=0;i<16;i++){ float a=float(i)*2.39996; r+=texture(uShadow,vec4(t.xy+R*(vec2(cos(a),sin(a))*sqrt((float(i)+.5)/16.))*px*2.4,c,t.z)); } return r/16.;
+#else
+  for(int i=0;i<8;i++) r+=texture(uShadow,vec4(t.xy+R*K[i]*px,c,t.z)); return r/8.;
+#endif
 }
 float shadowAt(vec3 p,vec3 n){                     // four cascades, each fading into the next near its edge
   float an=h21(gl_FragCoord.xy)*6.283,r=1.,k=1.; mat2 R=mat2(cos(an),sin(an),-sin(an),cos(an));
   for(int c=0;c<4;c++){
-    vec3 q=p+n*(c==0?.025:c==1?.06:c==2?.20:.80),t=(uSh[c]*vec4(q,1.)).xyz*.5+.5; vec2 e=abs(t.xy-.5); float m=max(e.x,e.y); if(m>.49||t.z>=1.) continue;
-    float s=shadowTap(vec3(t.xy,t.z-(c<3?.0005:.0002)),float(c),R*(c==0?1.8:c==1?1.3:1.1)); r=k<1.?mix(s,r,k):s; if(k<1.||m<.44) return r; k=1.-smoothstep(.44,.49,m);
+    vec3 q=p+n*(c==0?.025:c==1?.06:c==2?.20:.80)*uRainP.z,t=(uSh[c]*vec4(q,1.)).xyz*.5+.5; vec2 e=abs(t.xy-.5); float m=max(e.x,e.y); if(m>.49||t.z>=1.) continue;
+    float s=shadowTap(vec3(t.xy,t.z-(c<3?.0005:.0002)*uRainP.z),float(c),R*(c==0?1.8:c==1?1.3:1.1)); r=k<1.?mix(s,r,k):s; if(k<1.||m<.44) return r; k=1.-smoothstep(.44,.49,m);
   }
   return r;
 }
@@ -1809,21 +1814,21 @@ in vec2 vQ; in vec3 vC; out vec4 o; void main(){ float a=(1.-abs(vQ.x))*smoothst
 )GLSL";
 
 static const char *FS_LINZ = R"GLSL(
-out vec4 o; uniform sampler2DMS uDepth; uniform mat4 uP; void main(){ o=vec4(uP[3][2]/(texelFetch(uDepth,ivec2(gl_FragCoord.xy)*2,0).r*2.-1.+uP[2][2])); }        // half-size view depth
+out vec4 o; uniform sampler2DMS uDepth; uniform mat4 uP; uniform int uDiv; void main(){ o=vec4(uP[3][2]/(texelFetch(uDepth,ivec2(gl_FragCoord.xy)*uDiv,0).r*2.-1.+uP[2][2])); }        // view depth, half size or, at uDiv 1, whole
 )GLSL";
 // Reflections on wet streets and water: follows the mirrored ray through the picture itself, half size. What it cannot find there comes from the sky and the
 // stand-in canyon.
 static const char *FS_SSR = R"GLSL(
-in vec2 q; out vec4 o; uniform sampler2D uTex,uZ; uniform mat4 uVP; uniform vec3 uRight,uUp,uFwd;
+in vec2 q; out vec4 o; uniform sampler2D uTex,uZ; uniform mat4 uVP; uniform vec3 uRight,uUp,uFwd; uniform float uK,uGrow; uniform int uSteps;
 vec3 at(vec2 u,float z){ return uCam+(uFwd+uRight*(u.x*2.-1.)+uUp*(u.y*2.-1.))*z; }
 void main(){ float m=textureLod(uTex,q,0.).a; if(m<.012){ o=vec4(0.); return; } float z=texelFetch(uZ,ivec2(gl_FragCoord.xy),0).r; vec3 p=at(q,z),V=normalize(uCam-p); float d=length(uCam-p); ivec2 t4=ivec2(gl_FragCoord.xy)&3; int b4=(t4.x^t4.y)&1,c4=t4.y&1,d4=((t4.x^t4.y)>>1)&1,e4=t4.y>>1; vec2 r=(vec2(b4*8+c4*4+d4*2+e4,e4*8+d4*4+c4*2+b4)+h21(gl_FragCoord.xy+7.))/16.;      // sixteen directions in every 4 x 4 pixels, which the pass that adds the reflections averages
   vec3 n; float rg;
   if(p.y<-1.2){ vec4 w=river(p.xz,.55+.25*uRain); n=normalize(vec3(-w.x,1.,-w.y)); rg=sqrt(w.z)*.8; }      // open water
   else { vec3 k=pools(p.xz); float g=nsl(p.xz*1.7,0.); vec2 b=(vec2(texture(uNoise,p.xz*2.3).b,texture(uNoise,p.zx*2.3+.4).b)-.5)*.16*(1.-k.y)/(1.+d*.05); if(uRain>.02) b+=dropRings(p.xz,.42,1.7)*.07*uRain*k.y/(1.+d*.12); n=normalize(vec3(b.x,1.,b.y)); rg=mix(mix(.20,.10+.05*g,min(k.x*1.6,1.)),.006,k.y); }
   vec3 f=normalize(vec3(-V.x,0.,-V.z)+1e-5); n=normalize(n+f*(r.x-.5)*rg*1.2+cross(f,vec3(0,1,0))*(r.y-.5)*rg*.22);                   // roughness smears along the line of sight, which is what draws lamps out into long streaks
-  vec3 R=reflect(-V,n); if(R.y<.01) R=normalize(vec3(R.x,.01,R.z)); vec3 c=envAt(R,.12,p.y+1.); float t=.12+z*.012,s0=0.,L=0.; bool hit=false,hid=false; float grow=1.32+.06*r.x;
-  for(int i=0;i<20;i++){ vec3 w=p+R*t; vec4 h=uVP*vec4(w,1.); if(h.w<.1) break; vec2 u=h.xy/h.w*.5+.5; if(min(u.x,u.y)<0.||max(u.x,u.y)>1.) break; float zz=textureLod(uZ,u,0.).r,dz=h.w-zz; if(dz>0.&&dz<.6+(t-s0)*1.5){ hit=true; L=t; break; } hid=hid||dz>0.; s0=t; t=t*grow+.10; if(t>900.) break; }
-  if(hit){ float a=s0,b=L; for(int i=0;i<5;i++){ float mt=(a+b)*.5; vec4 h=uVP*vec4(p+R*mt,1.); vec2 u=h.xy/h.w*.5+.5; if(h.w>textureLod(uZ,u,0.).r) b=mt; else a=mt; } vec4 h=uVP*vec4(p+R*b,1.); vec2 u=h.xy/h.w*.5+.5; vec2 e=smoothstep(vec2(0.),vec2(.06,.10),min(u,1.-u)); float sp=rg*b/(z+b*.6)*uRes.y*1.5; float ml=clamp(log2(max(sp,1.)),0.,5.); vec3 k=textureLod(uTex,u+(r.yx-.5)*exp2(ml)*.6/uRes,ml).rgb; float l=lum(k)*uExp; k*=min(1.+uNight*4.5*smoothstep(.06,.5,l),mix(6.,1.5,smoothstep(.01,.10,rg))/max(l,1e-3)); c=mix(c,k,e.x*e.y); }        // signs are far brighter than a picture can show: their reflections say so
+  vec3 R=reflect(-V,n); if(R.y<.01) R=normalize(vec3(R.x,.01,R.z)); vec3 c=envAt(R,.12,p.y+1.); float t=.12+z*.012,s0=0.,L=0.; bool hit=false,hid=false; float grow=uGrow+.06*r.x;
+  for(int i=0;i<uSteps;i++){ vec3 w=p+R*t; vec4 h=uVP*vec4(w,1.); if(h.w<.1) break; vec2 u=h.xy/h.w*.5+.5; if(min(u.x,u.y)<0.||max(u.x,u.y)>1.) break; float zz=textureLod(uZ,u,0.).r,dz=h.w-zz; if(dz>0.&&dz<.6+(t-s0)*1.5){ hit=true; L=t; break; } hid=hid||dz>0.; s0=t; t=t*grow+.10; if(t>900.) break; }
+  if(hit){ float a=s0,b=L; for(int i=0;i<5;i++){ float mt=(a+b)*.5; vec4 h=uVP*vec4(p+R*mt,1.); vec2 u=h.xy/h.w*.5+.5; if(h.w>textureLod(uZ,u,0.).r) b=mt; else a=mt; } vec4 h=uVP*vec4(p+R*b,1.); vec2 u=h.xy/h.w*.5+.5; vec2 e=smoothstep(vec2(0.),vec2(.06,.10),min(u,1.-u)); float sp=rg*b/(z+b*.6)*uRes.y*1.5/uK; float ml=clamp(log2(max(sp,1.)),0.,5.); vec3 k=textureLod(uTex,u+(r.yx-.5)*exp2(ml)*.6*uK/uRes,ml).rgb; float l=lum(k)*uExp; k*=min(1.+uNight*4.5*smoothstep(.06,.5,l),mix(6.,1.5,smoothstep(.01,.10,rg))/max(l,1e-3)); c=mix(c,k,e.x*e.y); }        // signs are far brighter than a picture can show: their reflections say so
   else if(hid) c*=mix(.85,.40,uNight);           // lost behind something close: most likely a dark wall, not open sky
   o=vec4(c*m,m); }
 )GLSL";
@@ -1848,8 +1853,8 @@ in vec2 q; out vec4 o; uniform sampler2D uTex,uZ; uniform float uRate; void main
   float want=exp2(clamp((log2(mix(.185,.074,uNight))-s/w)*mix(.42,.30,uNight),-.55,mix(.55,.70,uNight))); if(!(want>.05&&want<20.)) want=1.; float m=s/w; if(!(abs(m)<50.)) m=0.; o=vec4(want,m,0.,clamp(uRate,0.,1.)); }
 )GLSL";
 static const char *FS_AO = R"GLSL(
-in vec2 q; out vec4 o; uniform sampler2D uZ; uniform mat4 uP;
-vec3 pos(vec2 u){ u=floor(u*uRes); float z=texture(uZ,(u+.5)/uRes).r; u=(u+.25)/uRes; return vec3((u*2.-1.)*z/vec2(uP[0][0],uP[1][1]),-z); }      // rebuilt where the depth was taken, else flat ground shades itself in bands
+in vec2 q; out vec4 o; uniform sampler2D uZ; uniform mat4 uP; uniform float uOff;
+vec3 pos(vec2 u){ u=floor(u*uRes); float z=texture(uZ,(u+.5)/uRes).r; u=(u+uOff)/uRes; return vec3((u*2.-1.)*z/vec2(uP[0][0],uP[1][1]),-z); }      // rebuilt where the depth was taken, else flat ground shades itself in bands
 void main(){ vec3 p=pos(q); if(-p.z>120.){ o=vec4(1); return; } vec2 e=1./uRes; vec3 a=pos(q+vec2(e.x,0))-p,b=p-pos(q-vec2(e.x,0)),c=pos(q+vec2(0,e.y))-p,d=p-pos(q-vec2(0,e.y)); vec3 dx=abs(a.z)<abs(b.z)?a:b,dy=abs(c.z)<abs(d.z)?c:d; vec3 n=normalize(cross(dx,dy));
   float R=.80, occ=0.; vec2 g=mod(gl_FragCoord.xy,4.); float ph=(g.x+g.y*4.)*.3927+mod(g.x*7.+g.y*3.,5.); float sr=min(R*uP[1][1]*.5/max(-p.z,.3),.16);
   for(int i=0;i<12;i++){ float t=(float(i)+.5)/12.; float an=ph+float(i)*2.39996; vec2 u=q+vec2(cos(an)*uRes.y/uRes.x,sin(an))*sr*sqrt(t); vec3 v=pos(u)-p; float l=length(v); occ+=max(dot(n,v)/(l+1e-4)-.09,0.)*smoothstep(R*1.6,R*.2,l); }
@@ -1867,7 +1872,7 @@ static const char *FS_UP = R"GLSL(
 in vec2 q; out vec4 o; uniform sampler2D uTex; void main(){ vec2 e=1./vec2(textureSize(uTex,0)); vec3 c=texture(uTex,q).rgb*4.; c+=(texture(uTex,q+vec2(e.x,0)).rgb+texture(uTex,q-vec2(e.x,0)).rgb+texture(uTex,q+vec2(0,e.y)).rgb+texture(uTex,q-vec2(0,e.y)).rgb)*2.; c+=texture(uTex,q+e).rgb+texture(uTex,q-e).rgb+texture(uTex,q+vec2(e.x,-e.y)).rgb+texture(uTex,q+vec2(-e.x,e.y)).rgb; o=vec4(c/16.,1.); }
 )GLSL";
 static const char *FS_POST = R"GLSL(
-in vec2 q; out vec4 o; uniform sampler2D uTex,uBloom,uAO,uZ,uMeter; uniform sampler2DMS uDepth; uniform vec3 uSunS; uniform float uVhs,uDof,uFocus,uFade,uSat,uNear,uFar;
+in vec2 q; out vec4 o; uniform sampler2D uTex,uBloom,uAO,uZ,uMeter; uniform sampler2DMS uDepth; uniform vec3 uSunS; uniform float uVhs,uDof,uFocus,uFade,uSat,uNear,uFar,uGlow;
 float lin(vec2 u){ ivec2 sz=textureSize(uDepth); float z=texelFetch(uDepth,clamp(ivec2(u*vec2(sz)),ivec2(0),sz-1),0).r*2.-1.; return 2.*uNear*uFar/(uFar+uNear-z*(uFar-uNear)); }
 vec3 scene(vec2 u){ vec3 c=textureLod(uTex,u,0.).rgb; return c*mix(1.,texture(uAO,u).r,.90-.55*smoothstep(.35,1.4,lum(c)*uExp)); }        // occlusion mostly dims ambient light
 vec3 aces(vec3 x){ return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.); }
@@ -1877,7 +1882,7 @@ void main(){ vec2 u=q; float t=uTime;
   if(uDof>.01){ float z=lin(u),coc=clamp((z-uFocus)/z*uDof,-1.,1.); float mr=.012; vec3 s=vec3(0); float w=0.; float ph=h21(gl_FragCoord.xy)*6.28; for(int i=0;i<36;i++){ float r=sqrt((float(i)+.5)/36.),a=float(i)*2.39996+ph; vec2 v=u+vec2(cos(a)*uRes.y/uRes.x,sin(a))*r*mr; float zz=texture(uZ,v).r; float cc=clamp((zz-uFocus)/zz*uDof,-1.,1.); if(zz>z+.3) cc=min(abs(cc),abs(coc)); float k=smoothstep(r-.15,r+.15,abs(cc))+.004; s+=min(scene(v),vec3(12.))*k; w+=k; } c=s/w; c=mix(scene(u),c,smoothstep(.02,.10,max(abs(coc),.0)+.02)); }
   else c=scene(u);
   if(uVhs>.01){ vec2 e=vec2(.0015*uVhs,0.); c.r=mix(c.r,scene(u+e).r,.8); c.b=mix(c.b,scene(u-e).b,.8); }
-  c+=texture(uBloom,u).rgb*.065*(1.+.7*uVhs)*mix(1.,1.5,uNight);
+  c+=texture(uBloom,u).rgb*.065*uGlow*(1.+.7*uVhs)*mix(1.,1.5,uNight);
   c+=min(uSunCol*vec3(.35,.34,.31),vec3(1.))*texture(uAO,u).g*.24*uSunS.z;
   c=aces(c*uExp*texelFetch(uMeter,ivec2(0),0).r*(1.+.16*uVhs)); c=pow(c,vec3(1./2.2));
   float l=dot(c,vec3(.299,.587,.114)); c=mix(vec3(l),c,uSat*mix(1.,.45+.55*smoothstep(.02,.32,l),uNight)); c=mix(c,c*c*(3.-2.*c),.24*(1.-.45*uNight)); c*=mix(mix(vec3(1.005,1.,.995),vec3(.97,1.,1.05),uNight),vec3(1.035,1.0,.945),smoothstep(.12,.80,l)); c+=vec3(.012,.008,.004)*(1.-l)*(1.-uNight);
@@ -2688,10 +2693,55 @@ struct FrameU {
   vec4 under;
 };  // the shaders' Frame block, std140
 
+// ---- how much the picture may cost ---------------------------------------------
+// The graphics page. A level sets every row at once and CUSTOM leaves them to the player; MEDIUM is what the game was made for. AUTO takes the level that was
+// found for this computer. traffic is a matter of the processor and stands apart: it can only take cars away from what the streets are planned for.
+struct Gfx {
+  enum Level { AUTO, LOW, MEDIUM, HIGH, ULTRA, CUSTOM, LEVELS };
+  enum Row { PICTURE, SHADOW, SMOOTH, MIRROR, REACH, ROWS };
+  int level = AUTO, found = MEDIUM, own[ROWS] = {1, 1, 1, 1, 1}, traffic = 3;
+  bool rate = false;  // the frame rate in a corner
+  std::string card;   // the graphics chip that `found` was found for
+  static int last(int row) { return row == SMOOTH ? 2 : 3; }
+  int now() const { return level == AUTO ? found : level; }
+  static int preset(int lv, int row) { return std::min(lv - LOW, last(row) - (row == SMOOTH && lv == HIGH)); }
+  int at(int row) const { return now() == CUSTOM ? own[row] : preset(now(), row); }
+  float picture(int wide) const {  // times the width of the window
+    static const float W[] = {1280, 1700};
+    const int k = at(PICTURE);
+    return k < 2 ? std::min(1.f, W[k] / wide) : k == 2 ? 1.f : std::max(1.f, std::min(1.35f, 3840.f / wide));
+  }
+  int shadow() const { return 1024 << std::min(at(SHADOW), 2); }
+  bool soft() const { return at(SHADOW) == 3; }
+  int samples() const { return 2 << at(SMOOTH); }
+  float reach() const {  // metres within which buildings stand in full
+    static const float R[] = {110, 150, 250, 400};
+    return R[at(REACH)];
+  }
+  float fine() const {  // pixels: detail smaller than this is left out
+    static const float F[] = {2.2f, 1.6f, 1.2f, .9f};
+    return F[at(REACH)];
+  }
+  float cars() const { return .25f * (traffic + 1); }
+  float slack() const { return level == HIGH ? 1.5f : level >= ULTRA ? 2.3f : 1; }  // who asks for more by hand gets it, and pays with frames
+  float least(float wide) const {  // how far the size of the picture may give way, wide: pixels across at its full size
+    return level == HIGH ? std::min(.73f, 1280 / wide) : level >= ULTRA ? std::min(.73f, 1700 / wide) : at(PICTURE) ? std::min(.55f, 935 / wide) : .73f;
+  }
+  static int guess(std::string c) {  // from the name of the chip, until something has been measured
+    for (char &q : c) q = (char)tolower((unsigned char)q);
+    auto has = [&](const char *w) { return c.find(w) != std::string::npos; };
+    if (has("llvmpipe") || has("softpipe") || has("swiftshader") || (has("intel") && !has("arc"))) return LOW;
+    if (has("rtx") || has("gtx 10") || has("gtx 16") || has("radeon rx") || (has("apple") && (has("max") || has("ultra")))) return HIGH;
+    return MEDIUM;
+  }
+};
+static Gfx gfx;
+
 struct Renderer {
-  static const int SM = 2048, CASC = 4, GRID = 96, LMAX = 480 /* at most 511, see lamps() */, DMAX = 80;
+  int SM = 0;
+  static const int CASC = 4, GRID = 96, LMAX = 480 /* at most 511, see lamps() */, DMAX = 80;
   static constexpr float CELL = 7;  // shadow map size and cascades, light grid cells and their size in metres, lights and bent vehicles per frame
-  Prog scene[FM_N], low[FM_N], depth, depthCut, pre, sky, part, rainP, linz, ssr, ssrMix, air, copy, meter, ao, blur, down, up, post, ui;
+  Prog scene[FM_N], hard[FM_N], soft[FM_N], low[FM_N], depth, depthCut, pre, sky, part, rainP, linz, ssr, ssrMix, air, copy, meter, ao, blur, down, up, post, ui;
   GpuMesh dyn;
   std::vector<const GpuMesh *> statics, glassy;
   struct Fade {
@@ -2706,7 +2756,8 @@ struct Renderer {
          smFb[CASC] = {}, keepTex = 0, keepFb[2] = {}, roofTex = 0, roofFb = 0;
   int W = 0, H = 0;
   GLuint msFb = 0, msCol = 0, msDep = 0;
-  static const int BL = 5;
+  static const int BL = 6;
+  int bl = 5, half = 2, made = 0;  // bl: sizes the glow is made of; half: 2 while reflections and shade in corners are worked out in half size; made: what the targets were made for
   Target hdr, refl, zT, ssrT, aoT, aoB, airT, eyeT, bloom[BL];
   vec3 lastEye{1e9f, 0, 0};
   float lastHour = -9, lastT = 0;
@@ -2753,13 +2804,63 @@ struct Renderer {
       if (float k = smooth(185, 125, len(flat(p - eye))) * smooth(.22f, .60f, gEnv.night()); k > 0) light(p, vec3{2.5f, 1.43f, .60f} * k, 22, {0, -1, 0}, .26f);
     bulbs.clear();
   }  // farther away lampGlow in the shaders takes over
+  static Prog family(int f, const char *defs) {
+    static const char *fam[FM_N] = {"P_BASE", "P_GROUND", "P_WALL", "P_RICH", "P_CUT", "P_PANE"};
+    return makeProg(fam[f], VS_SCENE, FS_SCENE, std::string("#define COLOUR\n#define ") + fam[f] + "\n" + (f == FM_CUT ? LEAF_GLSL : "") + defs);
+  }
+  // The shadow maps and the programs that read them follow the settings.
+  void shadows() {
+    const bool s = gfx.soft();
+    Prog *want = s ? soft : hard;
+    if (!want[0].id)
+      for (int f = 0; f < FM_N; f++) want[f] = family(f, s ? "#define SOFT\n" : "");
+    if (scene[0].id != want[0].id) std::copy(want, want + FM_N, scene);
+    if (SM == gfx.shadow()) return;
+    SM = gfx.shadow();
+    depthArray(smTex, smFb, CASC, true);
+    depthArray(keepTex, keepFb, 2, false);
+    for (auto &c : cs) c = Casc();
+  }
+  void depthArray(GLuint &t, GLuint *fb, int n, bool cmp) const {
+    if (t) {
+      glDeleteFramebuffers(n, fb);
+      glDeleteTextures(1, &t);
+    }
+    glGenTextures(1, &t);
+    glActiveTexture(GL_TEXTURE0 + TU_SHADOW);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, t);
+    glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_DEPTH_COMPONENT32F, SM, SM, n, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+    GLenum f = cmp ? GL_LINEAR : GL_NEAREST;
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, f);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, f);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    if (cmp) {
+      glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+      glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+    }
+    glGenFramebuffers(n, fb);
+    for (int i = 0; i < n; i++) {
+      glBindFramebuffer(GL_FRAMEBUFFER, fb[i]);
+      glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, t, 0, i);
+      glDrawBuffer(GL_NONE);
+      glReadBuffer(GL_NONE);
+      glClear(GL_DEPTH_BUFFER_BIT);
+    }
+  }
+  // As if nothing had been measured yet: after another level was chosen.
+  void anew() {
+    scale = 1;
+    lite = false;
+    gpuMs = 0;
+    calm = 0;
+    for (bool &q : tqOn) q = false;
+  }
 
   void init(const std::function<void(float)> &show) {  // show: told now and then how far it has come, 0 .. 1 of the whole start
-    static const char *fam[FM_N] = {"P_BASE", "P_GROUND", "P_WALL", "P_RICH", "P_CUT", "P_PANE"};
     for (int f = 0; f < FM_N; f++) {
-      std::string d = std::string("#define COLOUR\n#define ") + fam[f] + "\n" + (f == FM_CUT ? LEAF_GLSL : "");
-      scene[f] = makeProg(fam[f], VS_SCENE, FS_SCENE, d);
-      if (f != FM_PANE) low[f] = makeProg(fam[f], VS_SCENE, FS_SCENE, d + "#define LOW\n#define MIRROR\n");
+      scene[f] = (gfx.soft() ? soft : hard)[f] = family(f, gfx.soft() ? "#define SOFT\n" : "");
+      if (f != FM_PANE) low[f] = family(f, "#define LOW\n#define MIRROR\n");
       show(.1f + .05f * (f + 1));
     }
     depth = makeProg("depth", VS_SCENE, "void main(){}", "", false, false);
@@ -2786,30 +2887,8 @@ struct Renderer {
     makeLeaves();
     glGenBuffers(1, &ubo);
     glGenBuffers(1, &ivb);
-    auto depthArray = [&](GLuint &t, GLuint *fb, int n, bool cmp) {
-      glGenTextures(1, &t);
-      glBindTexture(GL_TEXTURE_2D_ARRAY, t);
-      glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_DEPTH_COMPONENT32F, SM, SM, n, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
-      GLenum f = cmp ? GL_LINEAR : GL_NEAREST;
-      glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, f);
-      glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, f);
-      glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-      glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-      if (cmp) {
-        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
-        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
-      }
-      glGenFramebuffers(n, fb);
-      for (int i = 0; i < n; i++) {
-        glBindFramebuffer(GL_FRAMEBUFFER, fb[i]);
-        glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, t, 0, i);
-        glDrawBuffer(GL_NONE);
-        glReadBuffer(GL_NONE);
-        glClear(GL_DEPTH_BUFFER_BIT);
-      }
-    };
-    depthArray(smTex, smFb, CASC, true);
-    depthArray(keepTex, keepFb, 2, false);
+    shadows();
+    glActiveTexture(GL_TEXTURE0);
     roofTex = makeTex(512, 512, GL_DEPTH_COMPONENT24, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr, false);
     glGenFramebuffers(1, &roofFb);
     glBindFramebuffer(GL_FRAMEBUFFER, roofFb);
@@ -3185,10 +3264,21 @@ struct Renderer {
     t = Target();
   }
   void resize(int w, int h) {
-    const int smp = lite ? liteSamples : 4;
-    if (w == W && h == H && smp == samples) return;
+    static int most = 0;
+    if (!most) {
+      GLint a = 4, b = 4;
+      glGetIntegerv(GL_MAX_SAMPLES, &a);
+      glGetIntegerv(GL_MAX_DEPTH_TEXTURE_SAMPLES, &b);
+      most = std::max(1, std::min(a, b));
+    }
+    shadows();
+    const int smp = std::min(most, lite ? liteSamples : gfx.samples()), mir = gfx.at(Gfx::MIRROR), want = 1 + (lite ? 0 : std::max(0, mir - 1));
+    if (w == W && h == H && smp == samples && want == made) return;
     W = w;
     H = h;
+    made = want;
+    half = want == 3 ? 1 : 2;
+    bl = w > 2400 ? 6 : 5;
     samples = smp;
     if (msFb) {
       glDeleteFramebuffers(1, &msFb);
@@ -3208,14 +3298,14 @@ struct Renderer {
                            0);  // a texture, so the post passes can read depth without a resolve
     for (Target *t : {&hdr, &refl, &zT, &ssrT, &aoT, &aoB, &airT}) freeTarget(*t);
     for (auto &b : bloom) freeTarget(b);
-    int hw = std::max(1, w / 2), hh = std::max(1, h / 2);
+    const int hw = std::max(1, w / half), hh = std::max(1, h / half), rd = want > 1 ? 1 : 2;
     hdr = makeTarget(w, h, GL_RGBA16F, false);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 5);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
     glGenerateMipmap(GL_TEXTURE_2D);
     airT = makeTarget(std::max(1, w / 3), std::max(1, h / 3), GL_R11F_G11F_B10F, false);
     if (!eyeT.fb) eyeT = makeTarget(1, 1, GL_RGBA16F, false), lastHour = -9;
-    refl = makeTarget(hw, hh, GL_RGBA16F, true);
+    refl = makeTarget(std::max(1, w / rd), std::max(1, h / rd), GL_RGBA16F, true);
     zT = makeTarget(hw, hh, GL_R32F, false);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -3338,7 +3428,7 @@ struct Renderer {
     top.assign((size_t)GRID * GRID, -1e9f);
     cell.resize((size_t)GRID * GRID * 16);
     cnt.assign((size_t)GRID * GRID, 0);
-    const int most = lite ? liteLamps : 16;  // each lamp costs time in every pixel it may reach
+    const int most = lite || !gfx.at(Gfx::SHADOW) ? liteLamps : 16;  // each lamp costs time in every pixel it may reach
     for (int n = 0; n < (int)ord.size(); n++) {
       const Light &l = lights[ord[n].i];
       bool spot = l.cone > 0;
@@ -3595,7 +3685,7 @@ struct Renderer {
     int ver = -1, age = 0;
   };
   Casc cs[CASC];
-  static mat4 sunView(vec3 ctr, vec3 sn, float r) {  // orthographic, snapped to whole texels so that edges hold still while the camera moves
+  mat4 sunView(vec3 ctr, vec3 sn, float r) const {  // orthographic, snapped to whole texels so that edges hold still while the camera moves
     const float D = r > 300 ? 2200.f : 420.f;
     mat4 L = mLook(ctr + sn * D, ctr, {0, 1, 0});
     float tx = 2 * r / SM;
@@ -3638,7 +3728,7 @@ struct Renderer {
   bool dozing = false;  // dozing: only a few pictures a second are made and the chip runs at its slowest, which says nothing about what it can do
   int tqTurn = 0;       // only one picture in four is timed: asking costs a break in the GPU's work
   void clockStart() {
-    if (tqTurn = (tqTurn + 1) & 3; tqTurn) return;
+    if (tqTurn = (tqTurn + 1) & (gpuMs > 40 ? 0 : 3); tqTurn) return;
     if (!tq[0]) glGenQueries(4, tq);
     if (tqOn[tqAt]) {
       GLint ok = 0;
@@ -3663,20 +3753,25 @@ struct Renderer {
   }
   bool lite =
       false;  // the last resort for slow graphics: coarser meshes sooner, no mirrored scene, no beams of light, no reflections of the screen on dry ground
+  int over = 0;       // pictures in a row that took far too long: then the size goes down in one step, for small ones would take many seconds
+  bool held = false;  // the benchmark wants to see what a level costs as it is
   void pace() {
     if (dozing) calm = 0;
-    if (++calm < 12) return;
+    const float budget = std::min(30.f, this->budget * gfx.slack());
+    over = gpuMs > budget * 1.6f ? over + 1 : 0;
+    if ((++calm < 12 && over < 7) || held) return;
     float s = scale;
     if (gpuMs > budget) {
-      const float least = lite && gpuMs > 28 ? .40f : .55f;  // smaller still only where it would otherwise fall below thirty pictures a second
+      const float narrow = gfx.least(W / scale), least = lite && gpuMs > 28 ? narrow * .73f : narrow;  // smaller still only where it would otherwise fall below thirty pictures a second
       if (scale > least)
-        s = std::max(least, scale * .88f);
-      else if (!lite && gpuMs > budget * 1.1f) {
+        s = std::max(least, scale * (over > 6 ? clampf(sqrtf(budget / gpuMs) * 1.05f, .5f, .88f) : .88f));
+      else if (!lite && gfx.slack() <= 1 && gpuMs > budget * 1.1f) {  // never where the player has asked for more: he shall see it
         lite = true;
-        calm = 0;
+        calm = over = 0;
       }
     }
-    if (scale < .55f && gpuMs < 20 && calm > 45) s = std::min(.55f, scale / .88f);
+    const float fair = gfx.least(W / scale);
+    if (scale < fair && gpuMs < 20 && calm > 45) s = std::min(fair, scale / .88f);
     else if (gpuMs < budget * .62f && calm > 60) {
       if (scale < 1)
         s = std::min(1.f, scale / .88f);
@@ -3688,7 +3783,7 @@ struct Renderer {
     if (s != scale) {
       gpuMs *= s * s / (scale * scale);
       scale = s;
-      calm = 0;
+      calm = over = 0;
     }
   }
 
@@ -3736,17 +3831,18 @@ struct Renderer {
     const bool raining = (gEnv.rain > .02f || gEnv.wet > .02f) && !deep;
     vec3 ra{floorf(v.eye.x / 10) * 10, 0, floorf(v.eye.z / 10) * 10};
     fr.rainM = mOrtho(-45, 45, -45, 45, 1, 460) * mLook(ra + vec3{0, 420, 0}, ra, {0, 0, -1});
-    fr.rainP = {fr.envA.x * smooth(.2f, .45f, v.vhs) * .9f, 0, 0, 0};
-    const float plane = mirrorPlane(v.eye, fwd);
+    fr.rainP = {fr.envA.x * smooth(.2f, .45f, v.vhs) * .9f, 1.f / SM, std::max(1.f, 2048.f / SM), 0};  // y, z: the shadow maps, see shadowAt
     int rc[4];
-    const bool mirror = mirrorRect(VP, v.eye, rc) && !lite;
+    const int mir = lite ? 0 : gfx.at(Gfx::MIRROR);
+    const bool mirror = mirrorRect(VP, v.eye, rc) && mir;
+    const float plane = mirror ? mirrorPlane(v.eye, fwd) : -99.f, far_ = mir == 3 ? 1.6f : 1.f, rough = mir == 3 ? 1.5f : mir == 2 ? 2.f : 3.f;
     mat4 M;
     M.m[5] = -1;
     M.m[13] = 2 * plane;
     mat4 RVP = P * Vm * M;
     vec3 rcam{v.eye.x, 2 * plane - v.eye.y, v.eye.z};
-    const float px = 2 * tanf(v.fov * .5f) / H * (lite ? 2.8f : 1.6f), crude = lite ? 6.f : 3.f;
-    auto TX = [crude](int c) { return R[c] / SM * crude; };
+    const float px = 2 * tanf(v.fov * .5f) / H * (lite ? 2.8f : gfx.fine()), crude = lite ? 6.f : 3.f;
+    auto TX = [crude, this](int c) { return R[c] / SM * crude; };
     const Cull view(VP, true);
     hang(view, VP, v.eye);
     std::vector<Batch> inMain = pick(view, v.eye, px, 0, 1e9f, &veil, 0), inMirror, inSh[3], inThin[3];
@@ -3754,7 +3850,7 @@ struct Renderer {
     for (auto &q : insts) any |= q.thin > 0;
     if (any)
       for (int k = 0; k < 3; k++) inThin[k] = pick(view, v.eye, px, 0, 1e9f, nullptr, k + 1);
-    if (mirror) inMirror = pick(Cull(RVP, true), rcam, px * 3, 0, 130);
+    if (mirror) inMirror = pick(Cull(RVP, true), rcam, px * rough, 0, 130 * far_);
     if (lit)
       for (int c = 0; c < 3; c++) inSh[c] = pick(Cull(fr.sh[c], false), v.eye, c ? .004f : 0.f, TX(c));
     glBindBuffer(GL_ARRAY_BUFFER, ivb);
@@ -3873,7 +3969,7 @@ struct Renderer {
       glClearColor(0, 0, 0, 0);
       glClear(GL_DEPTH_BUFFER_BIT | GL_COLOR_BUFFER_BIT);
       glEnable(GL_CLIP_DISTANCE0);
-      see(Cull(RVP, true), all, rcam, px * 3, 0, 260);
+      see(Cull(RVP, true), all, rcam, px * rough, 0, 260 * far_);
       float w = (float)refl.w, h = (float)refl.h;
       opaque(low, RVP, rcam, w, h, inMirror);
       glDisable(GL_CLIP_DISTANCE0);
@@ -3913,7 +4009,7 @@ struct Renderer {
       glEnable(GL_SAMPLE_MASK);
       for (auto &q : fades) {
         const GLbitfield b = some[(int)(q.k * 4 + .5f)];
-        glSampleMaski(0, q.rest ? 15 & ~b : b);
+        glSampleMaski(0, q.rest ? 255 & ~(b | b << 4) : b | b << 4);
         see(view, {q.m}, v.eye, px, 0, 1e9f, &veil);
         opaque(scene, NVP, v.eye, fw, fh, {});
       }
@@ -3925,7 +4021,7 @@ struct Renderer {
       glEnable(GL_SAMPLE_MASK);
       for (int k = 0; k < 3; k++)
         if (!inThin[k].empty()) {
-          glSampleMaski(0, some[k]);
+          glSampleMaski(0, some[k] | some[k] << 4);
           draw(inThin[k]);
         }
       glDisable(GL_SAMPLE_MASK);
@@ -3971,6 +4067,7 @@ struct Renderer {
     linz.use();
     tex(TU_C, GL_TEXTURE_2D_MULTISAMPLE, msDep);
     linz.m("uP", P);
+    linz.i("uDiv", half);
     tri();
     tex(TU_B, GL_TEXTURE_2D, zT.tex);
     tex(TU_A, GL_TEXTURE_2D, hdr.tex);
@@ -3982,12 +4079,15 @@ struct Renderer {
       p.v3("uRight", rgt);
       p.v3("uUp", top);
     };
-    if (raining || ((river || fr.envA.x > .05f) && !lite && !deep)) {  // wet streets, open water and, after dark, polished asphalt mirror what is on the screen
+    if (raining || ((river || fr.envA.x > .05f) && mir && !deep)) {  // wet streets, open water and, after dark, polished asphalt mirror what is on the screen
       tex(TU_A, GL_TEXTURE_2D, hdr.tex);
       glGenerateMipmap(GL_TEXTURE_2D);
       full(ssrT);
       common(ssr, v.eye, (float)ssrT.w, (float)ssrT.h);
       ssr.m("uVP", VP);
+      ssr.f("uK", 2.f / half);
+      ssr.f("uGrow", mir == 3 ? 1.19f : 1.32f);
+      ssr.i("uSteps", mir == 3 ? 34 : 20);
       rays(ssr);
       tri();
       glBindFramebuffer(GL_FRAMEBUFFER, hdr.fb);
@@ -4038,6 +4138,7 @@ struct Renderer {
     full(aoT);
     common(ao, v.eye, (float)aoT.w, (float)aoT.h);
     ao.m("uP", P);
+    ao.f("uOff", .5f / half);
     tri();
     full(aoB);
     common(blur, v.eye, (float)aoT.w, (float)aoT.h);
@@ -4045,7 +4146,7 @@ struct Renderer {
     blur.v3("uSunS", ss);
     tri();
     down.use();
-    for (int i = 0; i < BL; i++) {
+    for (int i = 0; i < bl; i++) {
       full(bloom[i]);
       tex(TU_A, GL_TEXTURE_2D, i ? bloom[i - 1].tex : hdr.tex);
       down.f("uFirst", i ? 0 : 1);
@@ -4054,7 +4155,7 @@ struct Renderer {
     up.use();
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE);
-    for (int i = BL - 1; i > 0; i--) {
+    for (int i = bl - 1; i > 0; i--) {
       full(bloom[i - 1]);
       tex(TU_A, GL_TEXTURE_2D, bloom[i].tex);
       tri();
@@ -4075,6 +4176,7 @@ struct Renderer {
     post.f("uSat", v.sat);
     post.f("uNear", nearZ);
     post.f("uFar", farZ);
+    post.f("uGlow", 5.f / bl);
     tri();
     clockStop();
   }
@@ -39320,9 +39422,9 @@ struct Slots {
 
 struct World {
   std::vector<Kit::Stand> stand;  // cars parked off the street, see Kit::Stand
-  static constexpr float GC = 8, PAD = 1.3f, NEAR_R = 150, DROP_R = 230, SWAP = .7f;
-  static const int GX = 677, GZ = 340;  // collision cells; NEAR_R: tiles closer than this are built in full, and dropped beyond DROP_R; SWAP: seconds in which
-                                        // one look melts into the other
+  static constexpr float GC = 8, PAD = 1.3f, SWAP = .7f;
+  static const int GX = 677, GZ = 340;  // collision cells; SWAP: seconds in which one look of a tile melts into the other. How near a tile is built in full
+                                        // says Gfx::reach, and 80 m farther out it is dropped
   std::vector<Solid> sol;
   std::vector<Rail> rails;
   std::vector<Prop> props;
@@ -39924,13 +40026,14 @@ struct World {
     for (;;) {
       std::vector<Tile *> want;
       int busy = 0;
+      const float near_ = gfx.reach();
       vec3 q = p + v * 1.6f;
       // Under the street only the metro is needed, until a way out is near; up there only what one can see of it down its stairs, or soon will.
       const bool in = gMetro.under(p);
       const float foot = std::min(gMetro.toMouth(p.x, p.z), gMetro.toMouth(q.x, q.z)), sky = std::min(gMetro.toSky(p.x, p.z), gMetro.toSky(q.x, q.z)), way = std::min(foot, std::max(0.f, sky - 130)),
                   dug = in ? 140 : foot < 70 ? 60 : 0;
       const bool lot = gPark.in(p) >= 0;
-      auto needs = [&](const Tile &t) { return t.kind == TK_GARAGE && t.b ? t.d < 60 && !in : t.kind == TK_METRO ? t.d < dug || (sky < 320 && t.sky < 90) : t.d < NEAR_R && (!in || way < 90); };
+      auto needs = [&](const Tile &t) { return t.kind == TK_GARAGE && t.b ? t.d < 60 && !in : t.kind == TK_METRO ? t.d < dug || (sky < 320 && t.sky < 90) : t.d < near_ && (!in || way < 90); };
       auto must = [&](const Tile &t) { return t.d < 1 && (t.kind == TK_GARAGE && t.b ? lot : t.kind == TK_METRO ? in || foot < 2 : !in || foot < 10); };
       for (auto &t : tile) {
         if (t->kind == TK_WATER) continue;
@@ -39938,7 +40041,7 @@ struct World {
         int s = t->state;
         if (s == Tile::QUEUED) busy++;
         if (s == Tile::LIVE) {
-          const bool out = !hold && (t->kind == TK_GARAGE && t->b ? t->d > 110 || in : t->kind == TK_METRO ? t->d > (in ? 190 : foot < 110 ? 90 : 0) && !(sky < 360 && t->sky < 90) : t->d > DROP_R || (in && way > 130));
+          const bool out = !hold && (t->kind == TK_GARAGE && t->b ? t->d > 110 || in : t->kind == TK_METRO ? t->d > (in ? 190 : foot < 110 ? 90 : 0) && !(sky < 360 && t->sky < 90) : t->d > near_ + 80 || (in && way > 130));
           if (out != t->going) {
             t->going = out;
             t->swap = gTime - std::max(0.f, SWAP - (gTime - t->swap));
@@ -39989,6 +40092,7 @@ struct World {
     R.deep = in && way > 14 && sky > 150 && eye.y < land - 1.5f;
     R.under = {far_ ? 1000 : in ? land : eye.x < NJ_SHORE + 300 ? NJ_Y : 0, in || way < 75 || hole ? 1.f : 0.f, 1, far_ || (in && eye.y < land - 3 && sky > 150) ? 1.f : 0.f};
     const int lot = gPark.in(eye);
+    const float far_p = std::max(210.f, gfx.reach() + 60);  // how far things on the pavement show
     const bool shut = lot >= 0 && !gPark.sky(eye);  // in a car park, with no way out in sight
     const float ramp = gPark.toMouth(eye.x, eye.z);
     if (lot >= 0) {
@@ -40031,7 +40135,7 @@ struct World {
         if (q.broken && gTime >= q.brokenAt) continue;
         vec3 d = q.p - eye;
         float L = len(d);
-        if (L > 210 || (PROPS[q.kind].h < 1.6f && L > 110) || (dot(d, fwd) < -30)) continue;
+        if (L > far_p || (PROPS[q.kind].h < 1.6f && L > far_p * .524f) || (dot(d, fwd) < -30)) continue;
         mat4 X = mAt(q.p, q.yaw);
         if (propMesh[q.kind].n) R.inst(&propMesh[q.kind], X);
         if (propGlass[q.kind].n) R.inst(&propGlass[q.kind], X);
@@ -81663,7 +81767,7 @@ inline void Traffic::refill(vec3 c) {
   // limit for all of them together too. A chase empties the streets: people hear it coming
   coverage(c);
   if (act.empty()) return;
-  const float few = ease * (1 - .6f * sat(jam * 8 - .1f)) * (hero.heat > 2 ? .38f : hero.heat > 1 ? .55f : 1.f), soon = 1 + 2.5f * sat(jam * 8 - .1f);
+  const float few = ease * gfx.cars() * (1 - .6f * sat(jam * 8 - .1f)) * (hero.heat > 2 ? .38f : hero.heat > 1 ? .55f : 1.f), soon = 1 + 2.5f * sat(jam * 8 - .1f);
   float all = 0;
   for (auto &q : act) all += q.want * gMap.lane[q.lane].len;
   all = (all * 1.2f + 60) * few;
@@ -91537,6 +91641,7 @@ struct Saves {
   // The last word, on every way out. A new game that has hardly begun leaves the old one alone.
   void quit() {
     if (off) return;
+    keepGraphics();
     if (pen.joinable()) pen.join();
     if (result.exchange(0) == 2) last.clear();
     SaveData d = held;
@@ -91546,6 +91651,35 @@ struct Saves {
     if (s != last && write(dir, "save.txt", s)) last = s;
     off = true;
   }
+
+  // ---- the graphics page, which belongs to the computer and not to a game: a file of its own ----
+  void keepGraphics() const {
+    if (off) return;
+    std::string s = "GRIDLOCK 02 GRAPHICS 1\n# The graphics page. Without this file the game looks at the computer again.\n";
+    s += fmt("level %d\nrows %d %d %d %d %d\ntraffic %d\nrate %d\n", gfx.level, gfx.own[0], gfx.own[1], gfx.own[2], gfx.own[3], gfx.own[4], gfx.traffic, (int)gfx.rate);
+    s += fmt("found %d ", gfx.found) + gfx.card + "\n";
+    write(dir, "graphics.txt", s);
+  }
+  void openGraphics() {  // once there is something to draw with
+    const char *c = (const char *)glGetString(GL_RENDERER);
+    gfx = Gfx();
+    gfx.card = c ? c : "";
+    gfx.found = Gfx::guess(gfx.card);
+    FILE *f = dir.empty() ? nullptr : fopen((dir + "/graphics.txt").c_str(), "rb");
+    if (!f) return;
+    char l[512], w[256];
+    while (fgets(l, sizeof l, f)) {
+      int v[5] = {};
+      if (sscanf(l, "level %d", v) == 1) gfx.level = clampi(v[0], 0, Gfx::LEVELS - 1);
+      if (sscanf(l, "rows %d %d %d %d %d", v, v + 1, v + 2, v + 3, v + 4) == 5)
+        for (int i = 0; i < Gfx::ROWS; i++) gfx.own[i] = clampi(v[i], 0, Gfx::last(i));
+      if (sscanf(l, "traffic %d", v) == 1) gfx.traffic = clampi(v[0], 0, 3);
+      if (sscanf(l, "rate %d", v) == 1) gfx.rate = v[0] != 0;
+      if (sscanf(l, "found %d %255[^\r\n]", v, w) == 2 && gfx.card == w) gfx.found = clampi(v[0], Gfx::LOW, Gfx::ULTRA);
+    }
+    fclose(f);
+  }
+  static int clampi(int v, int a, int b) { return std::max(a, std::min(b, v)); }
 
   // ---- what the player sees of it ----
   static std::string line(const SaveData &d) {
@@ -91573,6 +91707,191 @@ static Saves saves;
 //      pages, the options and the count of what the player has been up to.
 //      Everything works from the keyboard and with the mouse.
 // ============================================================================
+
+// The benchmark: five places, each seen at every level while the same few seconds of a flight go by and nothing waits for the screen. It runs from the title
+// page, where nothing of a game is under way.
+struct Bench {
+  static const int N = 5, LV = 4;
+  struct Scene {
+    const char *name;
+    float hour, rain;
+    vec3 e0, e1, a0, a1;
+    float fov;
+  };
+  struct Got {
+    float fps = 0, low = 0, cpu = 0, gpu = 0;
+  };  // low: what the slowest twentieth of the pictures would make; cpu, gpu: milliseconds a picture
+  std::vector<Scene> scene;
+  Got got[N][LV];
+  bool on = false, ready = false;  // ready: a table waits to be shown
+  int at = 0, lv = 0, best = 0;
+  float t = 0, work = 0;
+  double last = 0, t0 = 0, clock0 = 0;
+  std::vector<float> ms;
+  Gfx kept;
+  Env sky;
+  static constexpr float RUN = 3.2f;
+  float settle() const { return lv ? .9f : 2.2f; }  // the first look at a place takes longer: people and cars have to come first
+
+  static double clock() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+  void places() {
+    scene = {{"Broadway at night", 21.3f, 0, {bwayX(352) + 5, 3.1f, 352}, {bwayX(330) + 4, 3.4f, 330}, {bwayX(60), 15, 96}, {bwayX(60) - 2, 15, 60}, 1.05f},
+             {"Rain in the evening", 19.3f, .85f, {-34, 2.2f, 3}, {-24, 2.0f, 4}, {20, 2.6f, 8}, {30, 2.6f, 4}, 1.05f},
+             {"Over the river", 18.95f, 0, {-900, 58, -760}, {-960, 60, -760}, {-1500, 40, -500}, {-1500, 44, -560}, .95f}};
+    const auto &l = gMetro.line[0];
+    const MetroStation &q = gMetro.stn[l.stop[1].station];
+    auto in = [&](float u, float v, float h) {
+      const vec2 p = MetroMap::place(q, u * q.half, v);
+      return vec3{p.x, q.y + h, p.y};
+    };
+    scene.push_back({"In the metro", 14, 0, in(-.75f, 4.6f, 1.75f), in(-.6f, 4.6f, 1.75f), in(.6f, .6f, 1.5f), in(.7f, .6f, 1.5f), 1.1f});
+    const auto &g = gPark.site[0];
+    const float y = g.y(0) + 1.8f, z = g.hall.z0 + 27;
+    scene.push_back({"In a car park", 14, 0, {640, y, z}, {656, y, z}, {760, y - 1, z + 8}, {765, y - 1, z + 6}, 1.05f});
+  }
+  void begin() {
+    if (scene.empty()) places();
+    kept = gfx;
+    sky = gEnv;
+    clock0 = gTrains.clock;
+    for (auto &a : got)
+      for (Got &b : a) b = Got();
+    on = true;
+    ready = false;
+    at = lv = 0;
+    R.held = true;
+    enter();
+  }
+  void enter() {
+    gfx.level = Gfx::LOW + lv;
+    R.anew();
+    R.shadows();  // now, and not while the clock runs
+    const Scene &s = scene[at];
+    gEnv.hour = s.hour;
+    W.stream(s.e0, {0, 0, 0}, true);
+    ms.clear();
+    t = work = 0;
+    last = 0;
+  }
+  // The camera of this picture; focus: where the city lives meanwhile.
+  View fly(vec3 &focus) {
+    const double now_ = clock();
+    if (last > 0) {
+      const float d = (float)(now_ - last);
+      t += d;
+      if (t > settle()) ms.push_back(d * 1000);
+      if (t > settle() + RUN && ms.size() > 12) next();
+    }
+    if (!on) return View();
+    last = clock();
+    const Scene &s = scene[at];
+    const float u = sat((t - settle()) / RUN);
+    View v;
+    v.eye = lerp(s.e0, s.e1, u);
+    v.at = lerp(s.a0, s.a1, u);
+    v.fov = s.fov;
+    focus = s.e0.y < 0 ? v.eye : flat(v.eye) + norm(flat(v.at - v.eye)) * 25;
+    gEnv.hour = s.hour;
+    gEnv.rain = s.rain;
+    gEnv.wet = s.rain > 0 ? 1.f : 0.f;
+    gEnv.fog = 0;
+    if (at == 3) gTrains.clock = gMetro.line[0].stop[1].came - 1.5 + std::max(0.f, t - settle());  // a train comes in
+    return v;
+  }
+  void drew(float cpu) { work = work <= 0 ? cpu : lerp(work, cpu, .08f); }  // cpu: milliseconds the picture took before it was handed over
+  void next() {
+    Got &g = got[at][lv];
+    float sum = 0;
+    for (float q : ms) sum += q;
+    std::sort(ms.begin(), ms.end());
+    g.fps = 1000 * ms.size() / sum;
+    g.low = 1000 / ms[std::min(ms.size() - 1, ms.size() * 19 / 20)];
+    g.cpu = work;
+    g.gpu = R.gpuMs;
+    if (++lv >= LV || g.fps < 9) {  // too much for this computer, and what comes next is more
+      lv = 0;
+      if (++at >= N) {
+        end(true);
+        return;
+      }
+    }
+    enter();
+  }
+  void end(bool full) {
+    on = false;
+    ready = full;
+    R.held = false;
+    gTrains.clock = std::max(clock0, gTrains.clock);
+    gEnv = sky;
+    gfx = kept;
+    if (full) {
+      best = 0;
+      for (int l = 0; l < LV; l++) {
+        bool ok = true;
+        for (auto &g : got) ok &= g[l].fps > 45;  // the size of the picture gives way a little where it is close
+        if (!ok) break;
+        best = l;
+      }
+      gfx.found = Gfx::LOW + best;
+      report();
+    }
+    R.anew();
+  }
+  static const char *level(int l) {
+    static const char *L[] = {"LOW", "MEDIUM", "HIGH", "ULTRA"};
+    return L[l];
+  }
+  void report() const {
+    if (saves.off) return;
+    std::string s = fmt("GRIDLOCK '02 BENCHMARK\n%s\nwindow %d x %d, %d threads, traffic %d%%\n", gfx.card.c_str(), ink.pw, ink.ph, (int)std::thread::hardware_concurrency(), 25 * (gfx.traffic + 1));
+    s += "frames per second, in the slowest twentieth, processor ms, graphics ms\n";
+    for (int l = 0; l < LV; l++) {
+      s += fmt("\n%s\n", level(l));
+      for (int i = 0; i < N; i++) {
+        const Got &g = got[i][l];
+        s += g.fps > 0 ? fmt("  %-22s %6.1f %6.1f %6.1f %6.1f\n", scene[i].name, g.fps, g.low, g.cpu, g.gpu) : fmt("  %-22s too slow to try\n", scene[i].name);
+      }
+    }
+    s += fmt("\nAUTO takes %s\n", level(best));
+    Saves::write(saves.dir, "benchmark.txt", s);
+    saves.keepGraphics();
+  }
+  void draw() const {  // while it runs
+    const float y = ink.H - 104;
+    ink.plate(44, y, 520, 46, .80f, 8);
+    ink.text(FN_STEN, 20, 62, y + 23, Ink::C(Ink::CAB), fmt("%d OF %d", at * LV + lv + 1, N * LV));
+    ink.text(FN_BODY, 18, 150, y + 23, Ink::C(Ink::PAPER), scene[at].name);
+    ink.text(FN_CAPS, 16, 370, y + 23, Ink::C(Ink::PAPER), level(lv));
+    if (ms.size() > 5) {
+      float sum = 0;
+      for (float q : ms) sum += q;
+      ink.text(FN_STEN, 20, 546, y + 23, Ink::C(0xffffff), fmt("%.0f FPS", 1000 * ms.size() / sum), 1);
+    }
+  }
+  void table(float x, float y, float w) const {
+    ink.text(FN_STEN, 25, x + 28, y + 32, Ink::C(Ink::CAB), "FRAMES PER SECOND");
+    ink.checkRow(x + 22, y + 56, w - 44, 3.6f, .85f);
+    const float x0 = x + 260, dx = (w - 280) / LV;
+    for (int l = 0; l < LV; l++) ink.text(FN_CAPS, 16, x0 + dx * (l + .5f), y + 84, Ink::C(l == best ? Ink::CAB : Ink::PAPER), level(l), 0);
+    for (int i = 0; i < N; i++) {
+      const float yy = y + 128 + i * 48;
+      if (i % 2 == 0) ink.box(x + 18, yy - 22, w - 36, 46, 7, Ink::C(0x24222a, .8f));
+      ink.fit(FN_BODY, 19, x + 34, yy, Ink::C(Ink::PAPER), scene.empty() ? "" : scene[i].name, 220);
+      for (int l = 0; l < LV; l++) {
+        const Got &g = got[i][l];
+        const float cx = x0 + dx * (l + .5f);
+        if (g.fps <= 0) {
+          ink.text(FN_BODY, 18, cx, yy, Ink::C(Ink::DUST), "-", 0);
+          continue;
+        }
+        ink.text(FN_STEN, 24, cx, yy - 5, Ink::C(g.fps >= 59 ? Ink::GO : g.fps >= 30 ? 0xffffff : Ink::STOP), fmt("%.0f", g.fps), 0);
+        ink.text(FN_BODY, 12.5f, cx, yy + 13, Ink::C(Ink::DUST), fmt("slowest %.0f", g.low), 0);
+      }
+    }
+    ink.fit(FN_BODY, 16, x + 28, y + 128 + N * 48 + 8, Ink::C(Ink::PAPER), fmt("AUTO now takes %s on this computer. The table is kept in benchmark.txt, beside the saved game.", level(best)), w - 56);
+  }
+};
+static Bench bench;
 
 struct Tally {  // since the game was started
   double way[4] = {};
@@ -91626,7 +91945,7 @@ struct Tally {  // since the game was started
 };
 
 struct Front {
-  enum Page { HOME, KEYS, OPTIONS, STATS, CHART } page = HOME;
+  enum Page { HOME, KEYS, OPTIONS, STATS, CHART, GRAPHICS, BENCH } page = HOME;
   int sel = 0, opt = 0, tab = GU_FOOT;
   float t = 0, pageT = 0;
   bool quit = false, title = true, direct = false, asked = false;
@@ -91672,6 +91991,7 @@ struct Front {
     const auto &L = legs();
     legT += dt;
     if (leg < 0 || legT >= L[leg].len) {
+      if (leg >= 0) learn();
       leg = (leg + 1) % (int)L.size();
       legT = 0;
       const Leg &l = L[leg];
@@ -91691,6 +92011,20 @@ struct Front {
     focus = flat(v.eye) + d * std::min(70.f, len(flat(v.at - v.eye)) * .5f);
     gEnv.hour = l.hour;
     return v;
+  }
+  // What the flight says about the computer, while the level is left to the game: one step up when there is far more time than it needs, one down when even the
+  // last resort was called on. After a step down it stays there.
+  int most = Gfx::HIGH;
+  void learn() {
+    if (gfx.level != Gfx::AUTO || R.gpuMs <= 0 || R.dozing) return;
+    const int was = gfx.found;
+    if (R.lite && gfx.found > Gfx::LOW)
+      most = --gfx.found;
+    else if (!R.lite && R.scale >= 1 && R.gpuMs < R.budget * .28f && gfx.found < most)
+      gfx.found++;
+    if (gfx.found == was) return;
+    R.anew();
+    saves.keepGraphics();
   }
   void leave() {
     title = false;
@@ -91741,6 +92075,43 @@ struct Front {
     }
   }
   static const int OPT_N = 6;
+  // The graphics page: the level, the rows it sets, then what stands apart.
+  enum { GR_LEVEL, GR_ROWS, GR_CARS = GR_ROWS + Gfx::ROWS, GR_RATE, GR_BENCH, GR_N };
+  void graphic(int i, int d, bool press) {
+    if (!d) d = 1;
+    if (i == GR_BENCH) {
+      if (!title || !press) return;
+      snd.play(SX_TAPE, .35f, 0, 1.5f);
+      bench.begin();
+      return;
+    }
+    tick_(d > 0 ? 1.8f : 1.5f);
+    if (i == GR_LEVEL)
+      gfx.level = (gfx.level + d + Gfx::LEVELS) % Gfx::LEVELS;
+    else if (i < GR_CARS) {
+      const int k = i - GR_ROWS, n = Gfx::last(k) + 1;
+      for (int r = 0; r < Gfx::ROWS; r++) gfx.own[r] = gfx.at(r);  // from the level that was on
+      gfx.level = Gfx::CUSTOM;
+      gfx.own[k] = (gfx.own[k] + d + n) % n;
+    } else if (i == GR_CARS)
+      gfx.traffic = (gfx.traffic + d + 4) % 4;
+    else
+      gfx.rate = !gfx.rate;
+    if (i < GR_CARS) R.anew();
+  }
+  std::string graphicValue(int i) const {
+    static const char *L[] = {"LOW", "MEDIUM", "HIGH", "ULTRA", "CUSTOM"};
+    if (i == GR_LEVEL) return gfx.level == Gfx::AUTO ? std::string("AUTO: ") + L[gfx.found - 1] : L[gfx.level - 1];
+    if (i == GR_CARS) return fmt("%d%%", 25 * (gfx.traffic + 1));
+    if (i == GR_RATE) return gfx.rate ? "ON" : "OFF";
+    if (i == GR_BENCH) return title ? "START" : "ON THE TITLE PAGE";
+    const int k = i - GR_ROWS, v = gfx.at(k);
+    const float z = gfx.picture(std::max(1, ink.pw));
+    return k == Gfx::PICTURE  ? fmt("%d X %d", (int)(ink.pw * z), (int)(ink.ph * z))
+           : k == Gfx::SMOOTH ? fmt("%dX", gfx.samples())
+           : k == Gfx::REACH  ? fmt("%.0f M", gfx.reach())
+                              : L[v];
+  }
   std::string optValue(int i) const {
     static const char *D[] = {"DAWN", "MORNING", "NOON", "AFTERNOON", "GOLDEN HOUR", "NIGHT", "MIDNIGHT"}, *S[] = {"AS IT COMES", "CLEAR", "RAIN", "FOG"},
                       *G[] = {"SLOW", "EASY", "NORMAL", "QUICK", "FAST"};
@@ -91762,9 +92133,9 @@ struct Front {
   std::vector<std::pair<const char *, int>> items() const {
     if (!title)
       return {{"RESUME", 0}, {"MAP", 1},     {"CONTROLS", 2},
-              {"STATS", 3},  {"OPTIONS", 4}, {!asked ? "QUIT" : saves.lost ? "QUIT AND LOSE IT?" : "SAVE AND QUIT?", 5}};
-    if (saves.held.begun()) return {{"CONTINUE", 6}, {asked ? "START OVER?" : "NEW GAME", 7}, {"CONTROLS", 2}, {"OPTIONS", 4}, {"QUIT", 5}};
-    return {{"PLAY", 0}, {"CONTROLS", 2}, {"OPTIONS", 4}, {"QUIT", 5}};
+              {"STATS", 3},  {"OPTIONS", 4}, {"GRAPHICS", 8}, {!asked ? "QUIT" : saves.lost ? "QUIT AND LOSE IT?" : "SAVE AND QUIT?", 5}};
+    if (saves.held.begun()) return {{"CONTINUE", 6}, {asked ? "START OVER?" : "NEW GAME", 7}, {"CONTROLS", 2}, {"OPTIONS", 4}, {"GRAPHICS", 8}, {"QUIT", 5}};
+    return {{"PLAY", 0}, {"CONTROLS", 2}, {"OPTIONS", 4}, {"GRAPHICS", 8}, {"QUIT", 5}};
   }
   // The small print under an entry of the column.
   std::string note(int id) const {
@@ -91779,6 +92150,7 @@ struct Front {
     return "";
   }
   void go(Page p) {
+    if (page == GRAPHICS && p != GRAPHICS) saves.keepGraphics();
     page = p;
     pageT = 0;
     opt = 0;
@@ -91807,6 +92179,18 @@ struct Front {
   }
   Act steer(Input &in, float dt) {
     pageT += dt;
+    if (bench.on || bench.ready) {  // it needs no hands, only a way to stop it
+      moved = click = false;
+      wheel = 0;
+      if (bench.on && in.hit[K_PAUSE]) bench.end(false);
+      if (!bench.on) {
+        leg = -1;
+        go(bench.ready ? BENCH : GRAPHICS);
+        opt = GR_BENCH;
+        bench.ready = false;
+      }
+      return NOTHING;
+    }
     const bool mv = moved, ck = click;
     const float wh = wheel;
     moved = click = false;
@@ -91883,6 +92267,9 @@ struct Front {
           case 4:
             go(OPTIONS);
             break;
+          case 8:
+            go(GRAPHICS);
+            break;
           case 6:
             saves.resume();
             act = RESUME;
@@ -91925,6 +92312,29 @@ struct Front {
         opt = at - 200;
         option(opt, mouse.x < valueX ? -1 : 1);
       }
+    }
+    if (page == GRAPHICS) {
+      if (dy) {
+        opt = (opt + dy + GR_N) % GR_N;
+        tick_();
+      }
+      if (mv && at >= 300 && at < 300 + GR_N) opt = at - 300;
+      if (dx)
+        graphic(opt, dx, false);
+      else if (ok)
+        graphic(opt, 1, true);
+      else if (ck && at >= 300 && at < 300 + GR_N) {
+        opt = at - 300;
+        graphic(opt, mouse.x < valueX ? -1 : 1, true);
+      }
+      ok = false;
+      if (bench.on) return NOTHING;
+    }
+    if (page == BENCH && (esc || ok || (ck && at == 99))) {
+      go(GRAPHICS);
+      opt = GR_BENCH;
+      tick_(1.3f);
+      return NOTHING;
     }
     if (esc || (ck && at == 99) || (page != OPTIONS && ok)) {
       go(HOME);
@@ -92004,6 +92414,11 @@ struct Front {
       chart.big(s, dt);
       return;
     }
+    if (bench.on) {
+      bench.draw();
+      foot({{"ESC", "Stop"}});
+      return;
+    }
     if (title) {
       float a = smooth(0, .8f, t);
       ink.side(0, 0, W_ * .62f, H, C(Ink::NIGHT, .66f * a), C(Ink::NIGHT, 0));
@@ -92012,10 +92427,13 @@ struct Front {
       ink.box(0, 0, W_, H, 0, C(Ink::NIGHT, .40f));
       ink.side(0, 0, W_ * .75f, H, C(Ink::NIGHT, .72f), C(Ink::NIGHT, 0));
     }
-    const float bx = 392, bw = std::min(W_ - bx - 44, 900.f), by = title ? 262 : 160,
-                bh = std::min(H - by - 74, page == OPTIONS ? 98 + OPT_N * 48 - 14.f
-                                           : page == STATS ? 404.f
-                                                           : 999.f);
+    const bool tall = page == GRAPHICS || page == BENCH;
+    const float bx = 392, bw = std::min(W_ - bx - 44, 900.f), by = title ? tall ? 184 : 262 : 160,
+                bh = std::min(H - by - 74, page == OPTIONS    ? 98 + OPT_N * 48 - 14.f
+                                           : page == GRAPHICS ? 98 + GR_N * 42 - 10.f
+                                           : page == BENCH    ? 426.f
+                                           : page == STATS    ? 404.f
+                                                              : 999.f);
     if (title) {
       float z = std::min(142.f, W_ * .105f);
       if (page == HOME) {
@@ -92025,9 +92443,9 @@ struct Front {
         ink.text(FN_CAPS, 19, 70, 152 + z * .60f + 42, C(Ink::PAPER, smooth(.9f, 1.3f, t)), "MIDTOWN MANHATTAN.  ANY SET OF WHEELS.", -1, f);
       } else
         logo(66, 104, z * .72f, 9);
-      column(74, page == HOME ? 356 : 300, 1);
+      column(74, page == HOME ? saves.held.begun() ? 330 : 356 : 300, 1);
     } else {
-      header(page == HOME ? "PAUSED" : page == KEYS ? "CONTROLS" : page == STATS ? "STATS" : "OPTIONS", 66, 88);
+      header(page == HOME ? "PAUSED" : page == KEYS ? "CONTROLS" : page == STATS ? "STATS" : page == GRAPHICS ? "GRAPHICS" : page == BENCH ? "BENCHMARK" : "OPTIONS", 66, 88);
       column(74, 200, 1);
     }
     if (page == HOME) {
@@ -92045,6 +92463,8 @@ struct Front {
     ink.plate(bx, by, bw, bh, .88f, 12);
     if (page == KEYS) keys(bx, by, bw, bh);
     if (page == OPTIONS) options(bx, by, bw);
+    if (page == GRAPHICS) graphics(bx, by, bw, bh);
+    if (page == BENCH) bench.table(bx, by, bw);
     if (page == STATS) stats(bx, by, bw);
     const float ex = bx + bw - 96;
     ink.text(FN_BODY, 15, ex + 40, by + 24, C(Ink::PAPER, .8f), "Back");
@@ -92052,7 +92472,7 @@ struct Front {
     spots.push_back({ex - 8, by + 6, 84, 36, 99});
     if (page == KEYS)
       foot({{"A D", "Other vehicles"}, {"ESC", "Back"}});
-    else if (page == OPTIONS)
+    else if (page == OPTIONS || page == GRAPHICS)
       foot({{"W S", "Choose"}, {"A D", "Change"}, {"ESC", "Back"}});
     else
       foot({{"ESC", "Back"}});
@@ -92091,6 +92511,36 @@ struct Front {
       for (float s : {-1.f, 1.f}) ink.icon(IC_CHEV, vx + vw * .5f + s * (vw * .5f - 15), yy, 12, C(on ? Ink::NIGHT : Ink::DUST), Ink::Fx(), s * PI / 2);
       spots.push_back({x + 18, yy - 23, w - 36, 46, 200 + i});
     }
+  }
+  void graphics(float x, float y, float w, float h) {
+    static const char *N[GR_N] = {"Level", "Picture", "Shadows and lamps", "Edge smoothing", "Reflections", "Buildings in full detail", "Traffic", "Show the frame rate", "Benchmark"};
+    ink.fit(FN_STEN, 25, x + 28, y + 32, C(Ink::CAB), "FOR THIS COMPUTER", w * .5f);
+    ink.checkRow(x + 22, y + 56, w - 44, 3.6f, .85f);
+    const float vw = 236, vx = x + w - vw - 30, dy = std::min(42.f, (h - 88) / GR_N);
+    valueX = vx + vw * .5f;
+    for (int i = 0; i < GR_N; i++) {
+      const float yy = y + 90 + i * dy;
+      const bool on = i == opt, set = i >= GR_ROWS && i < GR_CARS, act = i == GR_BENCH;
+      if (on) ink.box(x + 18, yy - dy * .5f + 1, w - 36, dy - 2, 7, C(0x34313b));
+      ink.text(FN_BODY, 20, x + (set ? 58 : 36), yy, C(on ? Ink::CAB : Ink::PAPER, set && gfx.now() != Gfx::CUSTOM && !on ? .74f : 1), N[i]);
+      ink.box(vx, yy - 14, vw, 28, 6, C(on ? Ink::CAB : 0x24222a));
+      ink.text(FN_CAPS, act && !title ? 14 : 16.5f, vx + vw * .5f, yy + .5f, C(on ? Ink::NIGHT : Ink::PAPER), graphicValue(i), 0);
+      if (!act)
+        for (float s : {-1.f, 1.f}) ink.icon(IC_CHEV, vx + vw * .5f + s * (vw * .5f - 15), yy, 12, C(on ? Ink::NIGHT : Ink::DUST), Ink::Fx(), s * PI / 2);
+      spots.push_back({x + 18, yy - dy * .5f, w - 36, dy, 300 + i});
+    }
+  }
+  // The frame rate in the corner, evened out over the last pictures.
+  void rate() {
+    static double was = 0;
+    static float ms = 0, shown = 0, wait = 0;
+    const double t_ = Bench::clock();
+    const float d = (float)(t_ - was) * 1000;
+    was = t_;
+    if (!(d > 0 && d < 500)) return;
+    ms = ms <= 0 ? d : lerp(ms, d, .06f);
+    if ((wait -= d) <= 0) shown = 1000 / ms, wait = 250;
+    if (gfx.rate && !bench.on) ink.text(FN_CAPS, 15, ink.W * .5f, 15, C(Ink::PAPER, .9f), fmt("%.0f FPS", shown), 0, Hud::ol(2));
   }
   static std::string miles(double m) { return m * 6.2137e-4 < 10 ? fmt("%.2f mi", m * 6.2137e-4) : fmt("%.1f mi", m * 6.2137e-4); }
   std::vector<std::pair<const char *, std::string>> figures() const {
@@ -92276,6 +92726,7 @@ struct Front {
     }
     if (tape) hud.tape(replay, dt);
     if (!play && !tape) draw(s, dt);
+    rate();
     ink.flush();
   }
 };
@@ -92910,7 +93361,7 @@ struct Game {
         v = mcam.update(shown, cd);
         cam.yaw = mcam.yaw;
       }
-      if (mode == TITLE) v = front.fly(dt);
+      if (mode == TITLE) v = bench.on ? bench.fly(front.focus) : front.fly(dt);
       if (mode == PLAY) {
         missions.film(v);
         saves.step(dt);
@@ -93449,7 +93900,7 @@ struct Window {
     pw = w;
     ph = h;
     msg<void>(ctx, "update");
-    scale = std::min(1.f, 1700.f / pw);
+    scale = gfx.picture(pw);
     id s = msg<id>(win, "screen");
     double hz = 0;
     if (can(s, "maximumFramesPerSecond")) hz = (double)msg<long>(s, "maximumFramesPerSecond");
@@ -93463,8 +93914,17 @@ struct Window {
     pace.screen(hz);
     R.budget = (float)std::min(13.5, 1000 / pace.hz * (pace.hz > 90 ? 1.62 : .82));
   }
+  int beat = 1;
   void show() {
     double t = now();
+    if (const int n = bench.on ? 0 : 1; n != beat) {
+      beat = n;
+      msg<void>(ctx, "setValues:forParameter:", &beat, (long)222 /*swap interval*/);
+    }
+    if (bench.on) {  // as many pictures as it can
+      msg<void>(ctx, "flushBuffer");
+      return;
+    }
     const double due = t + pace.wait(t);
     if (due > t) {
       glFlush();
@@ -93481,8 +93941,10 @@ struct Window {
     const double t0 = now();
     const float dt = pace.step(t0);
     place();
+    scale = gfx.picture(pw);
     game.frame(dt, 0, pw, ph, scale * R.scale);
     pace.cost(std::max((float)(now() - t0) * 1000, R.gpuMs));
+    if (bench.on) bench.drew((float)(now() - t0) * 1000);
     show();
     msg<void>(fp, "drain");
     busy = false;
@@ -93505,6 +93967,7 @@ struct Window {
   void run() {
     open();
     saves.open(Saves::folder());
+    saves.openGraphics();
     game.init([this](float k) { loading(k); });
     game.warm(0, pw, ph, scale, [this](float k) { loading(.95f + .05f * k); });
     game.in = Input();
@@ -93531,7 +93994,7 @@ struct Window {
       const bool here = active(), see = seen();
       ears.away = !here || (hidden > 0 && now() - hidden > 1);
       if (!here) away();
-      R.dozing = !see || !here ||
+      R.dozing = bench.on ? false : !see || !here ||
                  (game.mode == Game::PAUSE &&
                   now() - touched >
                       15);  // in the background and behind a locked screen there is no sound, and a menu that nobody touches needs no sixty pictures a second
@@ -93875,11 +94338,9 @@ struct Window {
     XFlush(dpy);
     glXMakeCurrent(dpy, win, ctx);
 
-    if (auto siExt = (glXSwapIntervalEXTProc)glXGetProcAddressARB((const GLubyte *)"glXSwapIntervalEXT")) {
-      siExt(dpy, win, 1);
-    } else if (auto siMesa = (glXSwapIntervalMESAProc)glXGetProcAddressARB((const GLubyte *)"glXSwapIntervalMESA")) {
-      siMesa(1);
-    }
+    siExt = (glXSwapIntervalEXTProc)glXGetProcAddressARB((const GLubyte *)"glXSwapIntervalEXT");
+    siMesa = (glXSwapIntervalMESAProc)glXGetProcAddressARB((const GLubyte *)"glXSwapIntervalMESA");
+    every(1);
     labels();
   }
   // What is printed on the letter keys, for the keycaps on the screen: the layout in use is asked again whenever the window gets the keyboard.
@@ -94010,15 +94471,31 @@ struct Window {
   void place() {
     if (!fresh) return;
     fresh = false;
-    scale = std::min(1.f, 1700.f / pw);
+    scale = gfx.picture(pw);
     int x = 0, y = 0;
     X11Window child;
     XTranslateCoordinates(dpy, win, DefaultRootWindow(dpy), 0, 0, &x, &y, &child);
     pace.screen(screens.hz(x, y, pw, ph));
     R.budget = (float)std::min(13.5, 1000 / pace.hz * (pace.hz > 90 ? 1.62 : .82));
   }
+  glXSwapIntervalEXTProc siExt = nullptr;
+  glXSwapIntervalMESAProc siMesa = nullptr;
+  int beat = -1;
+  void every(int n) {  // pictures wait for that many beats of the screen
+    if (n == beat) return;
+    beat = n;
+    if (siExt)
+      siExt(dpy, win, n);
+    else if (siMesa)
+      siMesa((unsigned)n);
+  }
   void show() {
     double t = now();
+    every(bench.on ? 0 : 1);
+    if (bench.on) {  // as many pictures as it can
+      glXSwapBuffers(dpy, win);
+      return;
+    }
     const double due = t + pace.wait(t);
     if (due > t) {
       glFlush();
@@ -94034,8 +94511,10 @@ struct Window {
     const double t0 = now();
     const float dt = pace.step(t0);
     place();
+    scale = gfx.picture(pw);
     game.frame(dt, 0, pw, ph, scale * R.scale);
     pace.cost(std::max((float)(now() - t0) * 1000, R.gpuMs));
+    if (bench.on) bench.drew((float)(now() - t0) * 1000);
     show();
     busy = false;
   }
@@ -94053,6 +94532,7 @@ struct Window {
   void run() {
     open();
     saves.open(Saves::folder());
+    saves.openGraphics();
     game.init([this](float k) { loading(k); });
     game.warm(0, pw, ph, scale, [this](float k) { loading(.95f + .05f * k); });
     game.in = Input();
@@ -94071,7 +94551,7 @@ struct Window {
         if (isFocused) grab(true);
       }
       ears.away = !isFocused;
-      R.dozing = !isFocused || (game.mode == Game::PAUSE && now() - touched > 15);
+      R.dozing = !bench.on && (!isFocused || (game.mode == Game::PAUSE && now() - touched > 15));
       if (R.dozing) usleep(40000);
       picture();
     }
