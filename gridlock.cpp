@@ -90256,7 +90256,7 @@ struct Chart {
       for (auto &q : l.stop) fixed.push_back({l.place(q.at, 0), l.col, BI_METRO, false, q.name, l.name, l.ink});
     for (auto &q : gLift.stop) fixed.push_back({q.p, LiftMap::COL, BI_METRO, false, q.name, "C1", 0xffffff});
     for (auto &q : gPark.site)
-      for (auto &w : q.way) fixed.push_back({{w.a.x, 0, w.a.y}, 0x1c4fa0, BI_METRO, false, q.name, "P", 0xffffff});
+      for (auto &w : q.way) fixed.push_back({{w.a.x, 0, w.a.y}, PARK, BI_METRO, false, q.name, "P", 0xffffff});
     layPlan();
   }
 
@@ -90397,6 +90397,7 @@ struct Chart {
   }
 
   // ---- blips ----
+  static constexpr unsigned PARK = 0x1f63d6;  // the blue of a car park
   static int iconOf(int b) {
     static const int k[] = {IC_DOT,    IC_FLAG, IC_PHONE, IC_COP,  IC_CAR,   IC_SPRAY, IC_PISTOL, IC_CROSS,
                             IC_SHIELD, IC_JOB,  IC_RAMP,  IC_CASH, IC_SKULL, IC_SMILE, IC_BOARD, IC_METRO};
@@ -90424,9 +90425,11 @@ struct Chart {
     vec4 dark = Ink::C(Ink::NIGHT, a), c = Ink::C(b.col, a);
     if (b.tag) {  // as on the signs in the street: metro round, RER square, tram long
       const size_t n = strlen(b.tag);
+      const bool park = b.tag[0] == 'P';  // a parking sign: a white edge, and a little larger
+      if (park) sz *= 1.14f, ink.box(x - sz * .66f, y - sz * .66f, sz * 1.32f, sz * 1.32f, sz * .30f, dark);
       const float w = isdigit(b.tag[0]) || b.tag[0] == 'M' ? 0 : n > 1 ? sz * 1.72f : sz * 1.12f, h = sz * 1.12f;
       if (w > 0)
-        ink.box(x - w * .5f, y - h * .5f, w, h, n > 1 ? h * .5f : sz * .22f, c, {0, 0, 0, -1}, sz * .09f, dark);
+        ink.box(x - w * .5f, y - h * .5f, w, h, n > 1 ? h * .5f : sz * .22f, c, {0, 0, 0, -1}, sz * .09f, park ? Ink::C(0xffffff, a) : dark);
       else
         ink.disc(x, y, sz * .60f, c, sz * .09f, dark);
       ink.text(FN_CAPS, sz * (n > 1 && !w ? .70f : .80f), x, y, Ink::C(b.ink, a), b.tag, 0);
@@ -90966,11 +90969,11 @@ struct Chart {
     bool rails[3] = {};  // metro, trams, the cable line: one line each below
     static constexpr unsigned HALT[3] = {0x2457c5, 0x00a88f, LiftMap::COL};
     static const char *HALT_[3] = {"M", "T", "C"};
-    auto sort_ = [](const char *tag) { return tag[0] == 'T' ? 1 : tag[0] == 'C' ? 2 : 0; };
+    auto sort_ = [](const char *tag) { return tag[0] == 'T' ? 1 : tag[0] == 'C' ? 2 : tag[0] == 'P' ? 3 : 0; };  // 3: car parks
     auto note = [&](const Blip &b) {
       if (b.icon <= 0 || b.icon >= 16) return;
       if (b.tag) {
-        rails[sort_(b.tag)] = true;
+        if (sort_(b.tag) < 3) rails[sort_(b.tag)] = true;
         return;
       }
       for (auto &q : leg)
@@ -90983,7 +90986,7 @@ struct Chart {
     for (auto &b : fixed) note(b);
     // one mark for a whole station; from close by one for each way in, with the number of its line
     std::vector<Blip> halts;
-    if (k < 1.15f)
+    if (k < 1.15f) {
       for (auto &q : stop) {
         const int kind = sort_(q.tag);
         vec3 m{0, 0, 0};
@@ -90994,7 +90997,8 @@ struct Chart {
         for (auto &h : halts) had |= h.name == q.name && sort_(h.tag) == kind;
         if (!had) halts.push_back({m * (1.f / n), HALT[kind], BI_METRO, false, q.name, HALT_[kind], 0xffffff});
       }
-    else
+      for (auto &q : gPark.site) halts.push_back({{q.way[0].a.x, 0, q.way[0].a.y}, PARK, BI_METRO, false, q.name, "P", 0xffffff});  // where one drives in
+    } else
       for (auto &b : fixed)
         if (b.tag) halts.push_back(b);
     const float lh = 62 + (leg.size() + 2 + rails[0] + rails[1] + rails[2]) * 23.f, ly = 24;
@@ -91006,7 +91010,7 @@ struct Chart {
       used.push_back({q.x - 11, q.y - 11, 22, 22});
     }
     if (k > .42f && k < 1.15f)
-      for (auto &b : halts) name(FN_CAPS, 12, {b.p.x, b.p.z + 19 / k}, Ink::C(b.tag[0] == 'T' ? 0x8fe6d6 : b.tag[0] == 'C' ? 0xd9c4ff : 0xb9d0ff), b.name, 0, .01f, 2);
+      for (auto &b : halts) name(FN_CAPS, 12, {b.p.x, b.p.z + 19 / k}, Ink::C(b.tag[0] == 'T' ? 0x8fe6d6 : b.tag[0] == 'C' ? 0xd9c4ff : b.tag[0] == 'P' ? 0x8fb8ff : 0xb9d0ff), b.name, 0, .01f, 2);
     for (auto &b : fixed) {
       if (b.tag) continue;
       vec2 q = eye.to({b.p.x, b.p.z});
@@ -91108,7 +91112,10 @@ struct Chart {
       ink.line(cur + d * 8.f, cur + d * 19.f, 2, Ink::C(0xffffff));
     }
     if (hover) {
-      const std::string what_ = !hover->tag ? hover->name : std::string(hover->name) + ": " + linesAt(hover->name, outside(hover->tag));
+      std::string what_ = hover->name;
+      if (hover->tag && sort_(hover->tag) < 3) what_ += ": " + linesAt(hover->name, outside(hover->tag));
+      for (auto &q : gPark.site)
+        if (hover->tag && hover->name == q.name) what_ += std::string(": car park, ") + q.street;
       float hw = ink.width(FN_CAPS, 14, what_) + 22, hx = clampf(cur.x + 18, 8, W_ - hw - 8);
       ink.box(hx, cur.y - 38, hw, 25, 5, Ink::C(Ink::CAB));
       ink.text(FN_CAPS, 14, hx + 11, cur.y - 25.5f, Ink::C(Ink::NIGHT), what_);
@@ -91146,7 +91153,7 @@ struct Chart {
       ink.text(FN_BODY, 15.5f, lx + 48, yy, Ink::C(Ink::PAPER), i == 2 ? "Cable line" : i ? "Tram stop" : "Metro or RER");
     }
     yy += 23;
-    blip(lx + 27, yy, {{0, 0, 0}, 0x1c4fa0, BI_METRO, false, nullptr, "P", 0xffffff}, t, 15);
+    blip(lx + 27, yy, {{0, 0, 0}, PARK, BI_METRO, false, nullptr, "P", 0xffffff}, t, 15);
     ink.text(FN_BODY, 15.5f, lx + 48, yy, Ink::C(Ink::PAPER), "Car park");
     float x = 28, y = H - 27;
     struct K {
