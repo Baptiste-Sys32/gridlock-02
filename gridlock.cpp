@@ -1213,7 +1213,7 @@ vec3 skyCol(vec3 d){
   return c+uPal[5].rgb*(pow(s,7.)*.42+pow(s,80.)*1.1);
 }
 // Below the street. uUnder: level of the land, 1 when any of the metro is in sight, strength of the light there, 1 when the camera itself is far down
-float ugAt(vec3 p){ return uUnder.y<.5?0.:(1.-smoothstep(uUnder.x-2.4,uUnder.x-.15,p.y))*mix(uUnder.x>20.?1.-step(-1370.,p.x):1.-step(1192.9,abs(p.x-715.)),1.,uUnder.w); }
+float ugAt(vec3 p){ return uUnder.y<.5||(p.x<-1370.&&p.x>-1850.&&(p.z>447.||(p.x>-1662.4&&p.z>424.))&&p.z<770.)?0.:(1.-smoothstep(uUnder.x-2.4,uUnder.x-.15,p.y))*mix(uUnder.x>20.?1.-step(-1370.,p.x):1.-step(1192.9,abs(p.x-715.)),1.,uUnder.w); }
 vec3 envIn(vec3 d,float r){ vec3 c=mix(vec3(.13,.125,.12),vec3(.36,.35,.33),smoothstep(-.35,.5,d.y)); float s=smoothstep(.34-r*.5,.44+r*.2,d.y)*(1.-smoothstep(.60-r*.2,.74+r*.4,d.y)); return (c+vec3(1.25,1.2,1.1)*s*(1.-r*.75))*uGain*uUnder.z; }
 vec3 ambIn(vec3 n){ return mix(vec3(.25,.235,.215),vec3(.40,.39,.365),n.y*.5+.5)*uGain*uUnder.z; }
 // What a shiny surface at height y sees: sky, plus a believable street canyon near the horizon with its windows lit at night.
@@ -5690,6 +5690,43 @@ struct CablePark {
   }
   static bool in(float x, float z) { return x > X0 && x < X1 && z > Z0 && z < Z1 && bump(x, z) > .01f; }
 };
+// The hollow in which Line 8 comes up into the daylight south of the cable station: a ramp between walls, the terminus, and behind it banks of grass along
+// the tracks and round the loop. Filled in when the metro is laid out.
+struct Cutting {
+  static constexpr float X0 = -1662.4f, X1 = -1505, XW = -1514, XE = -1440, Z = 432, HW = 3.3f, Z0 = 424, ZM = 440, Z1 = 596;  // X0..X1: walls, HW to either side of Z; east of that the banks
+  static constexpr float FLAT = 2.6f, BANK = 1.5f, FENCE = 4.2f;                                                               // from the middle of a track: the level floor, the slope beyond it, the fence
+  static const int NX = 74, NZ = 172;
+  std::vector<float> h, ramp;  // of the banks at every metre; of the floor between the walls, along x
+  float bank(float x, float z) const {  // as ground_mesh draws it: every square in two triangles
+    const float a = clampf(x - XW, 0, NX), b = clampf(z - Z0, 0, NZ);
+    const int i = std::min((int)a, NX - 1), j = std::min((int)b, NZ - 1);
+    const float u = a - i, v = b - j, *q = &h[j * (NX + 1) + i], h0 = q[0], h1 = q[1], h2 = q[NX + 1], h3 = q[NX + 2];
+    return u > v ? h0 + u * (h1 - h0) + v * (h3 - h1) : h0 + v * (h2 - h0) + u * (h3 - h2);
+  }
+  float y(float x, float z) const {
+    if (h.empty() || x <= X0 || x >= XE || z <= Z0 || z >= Z1) return NJ_Y;
+    if (x < X1 && z < ZM) {
+      if (fabsf(z - Z) > HW) return NJ_Y;
+      const float u = x - X0;
+      const int i = std::min((int)u, (int)ramp.size() - 2);
+      return lerp(ramp[i], ramp[i + 1], u - i);
+    }
+    return x < XW ? NJ_Y : bank(x, z);
+  }
+  bool in(float x, float z) const { return y(x, z) < NJ_Y - .001f; }
+  bool near(float x, float z) const { return x > X0 - 5 && x < XE + 5 && z > Z0 - 5 && z < Z1 + 5; }
+  bool taken(float x, float z) const {  // nothing grows here: the tracks, the platforms, the square before them
+    if (h.empty()) return false;
+    if (x > -1580 && x < -1450 && z > 405 && z < 430) return true;
+    if (!near(x, z)) return false;
+    if (x < X1 + 12 && fabsf(z - Z) < 10.5f) return true;
+    for (float a : {-3.4f, 0.f, 3.4f})
+      for (float b : {-3.4f, 0.f, 3.4f})
+        if (in(x + a, z + b)) return true;
+    return false;
+  }
+};
+static Cutting gCut;
 static float njY(float x, float z) {
   if (x > NJ_SHORE) return onFill(x, z) ? NJ_LOW : RIVERBED;
   if (x > -1308) return NJ_LOW;
@@ -5697,7 +5734,7 @@ static float njY(float x, float z) {
   if (x > NjLand::CX0) return njLand().cliffY(x, z);
   if (UnionHill::in(x, z)) return unionHill().y(x, z);
   if (CablePark::in(x, z)) return NJ_Y + CURB + .03f + CablePark::bump(x, z);
-  return inPit(x, z) ? njLand().pitY(x, z) : NJ_Y;
+  return inPit(x, z) ? njLand().pitY(x, z) : gCut.y(x, z);
 }
 
 // ---- car parks under the city ----
@@ -5993,7 +6030,7 @@ static float terrainY(float x, float z) {
   if (x >= SHORE_W && x <= SHORE_E) return inPark(x, z) ? parkHill(x, z) : gPark.land(x, z);
   return x > SHORE_E ? RIVERBED : njY(x, z);
 }
-static inline bool terrainFlat(float x, float z) { return x >= SHORE_W && x <= SHORE_E ? !inPark(x, z) && !gPark.over(x, z) : x < NjLand::CX0 && !inPit(x, z) && !UnionHill::in(x, z) && !CablePark::in(x, z); }
+static inline bool terrainFlat(float x, float z) { return x >= SHORE_W && x <= SHORE_E ? !inPark(x, z) && !gPark.over(x, z) : x < NjLand::CX0 && !inPit(x, z) && !UnionHill::in(x, z) && !CablePark::in(x, z) && !gCut.in(x, z); }
 static vec3 terrainN(float x, float z) {
   if (terrainFlat(x, z)) return {0, 1, 0};
   const float e = .4f;
@@ -6812,14 +6849,15 @@ struct Rolling {
   float door(int i) const { return (i - (doors - 1) * .5f) * pitch; }  // the middle of a doorway along the car
   float nearest(float x) const { return door(std::max(0, std::min(doors - 1, (int)roundf(x / pitch + (doors - 1) * .5f)))); }
 };
-enum CarKind { CK_MP05, CK_MF67, CK_MF19, CK_MP73, CK_MI09, CK_N };
+enum CarKind { CK_MP05, CK_MF67, CK_MF19, CK_MP73, CK_MI09, CK_MF77, CK_N };
 static bool oldCar(int kind) { return kind == CK_MF67 || kind == CK_MP73; }  // built the way it was done around 1970
 static const Rolling MP05{6, 15, 1.2f, 1.05f, 3.47f, 3, 5, 1.65f, true, .84f, 7.2f, 6.75f, 7.45f, CK_MP05, true};
 static const Rolling MF67{5, 15, 1.2f, 1.05f, 3.50f, 4, 3.4f, 1.30f, false, .66f, 7.1f, 5.95f, 7.45f, CK_MF67, false};     // the classic: separate cars, a driver
 static const Rolling MF19{5, 15.4f, 1.2f, 1.05f, 3.47f, 3, 5, 1.65f, true, .84f, 7.4f, 6.10f, 7.65f, CK_MF19, false};  // the newest
 static const Rolling MP73{5, 15, 1.2f, 1.05f, 3.50f, 4, 3.4f, 1.30f, false, .66f, 7.1f, 5.95f, 7.45f, CK_MP73, true};      // on tyres, for the lines in the open air
 static const Rolling MI09{5, 22.4f, 1.45f, 1.05f, 4.42f, 3, 7.9f, 1.9f, true, 1.0f, 10.95f, 9.45f, 11.2f, CK_MI09, false, 1.45f, 1.32f};  // two decks, for the RER
-static const Rolling &rollingOf(int kind) { return kind == CK_MI09 ? MI09 : kind == CK_MP05 ? MP05 : kind == CK_MF67 ? MF67 : kind == CK_MP73 ? MP73 : MF19; }
+static const Rolling MF77{5, 15.48f, 1.23f, 1.05f, 3.47f, 3, 5, 1.575f, false, .80f, 7.3f, 6.05f, 7.62f, CK_MF77, false, 1.25f, 1.13f};  // the white one with round flanks: separate cars, glass in their ends
+static const Rolling &rollingOf(int kind) { return kind == CK_MF77 ? MF77 : kind == CK_MI09 ? MI09 : kind == CK_MP05 ? MP05 : kind == CK_MF67 ? MF67 : kind == CK_MP73 ? MP73 : MF19; }
 
 // Inside the double-deck train. A vestibule at every door on the level of the platform, and between two of them a deck above and one below: on the side z > 0
 // stairs lead up from either end, on the other side down.
@@ -6875,7 +6913,7 @@ struct MetroStation {
   float land = 0, lead = 0;  // height of the street above it; how much longer than usual the way up is
   static const int NONE = 9;
   bool deep() const { return land - y > 12; }
-  bool outside() const { return look == 6; }                      // LK_IRON: it stands in the open
+  bool outside() const { return look == 6 || look == 9; }         // LK_IRON, LK_OPEN: it stands in the open
   bool rer() const { return look == 7; }                          // LK_RER: a hall for the wide trains, reached by escalators
   bool esc() const { return rer() || look == 8; }                 // LK_DEEP: escalators to the hall here too
   float edge() const { return rer() ? 3.22f : 2.70f; }            // from the axis to the platforms
@@ -6884,7 +6922,7 @@ struct MetroStation {
   float hall0() const { return half + 1 + climb(); }
   bool exit(int e, int side) const { return exits[e] == side || exits[e] == 2; }
 };
-enum StationLook { LK_ONE, LK_NORDSUD, LK_NORDSUD_X, LK_NEW, LK_COPPER, LK_HONEY, LK_IRON, LK_RER, LK_DEEP };
+enum StationLook { LK_ONE, LK_NORDSUD, LK_NORDSUD_X, LK_NEW, LK_COPPER, LK_HONEY, LK_IRON, LK_RER, LK_DEEP, LK_OPEN };
 struct MetroWalk {  // from the hall of a station on a line running east and west to one of a line running north and south
   int a, ea, b, eb;
   float x0, x1, z0, z1, za, xb;  // the leg along z lies between x0 and x1 and starts at za, the other between z0 and z1 and ends at xb
@@ -7043,7 +7081,7 @@ struct MetroPart {
   int kind, a, b;
   float x0, x1, z0, z1, s0, s1;
 };  // one tile. kind: 0 platforms of station a; 3 the hall at its end b, 4 the ways from there to the street; 5 the way a between two lines; 1 tunnel for two tracks and 2 for one, of line a,
-    // from s0 to s1 along its track; 8 the last of it before daylight. In the open: 6 the viaduct, 7 the station a on it
+    // from s0 to s1 along its track; 8 the last of it before daylight. In the open: 6 the viaduct, 7 the station a on it, 9 two tracks in a hollow and 10 one
 struct MetroPortal {
   vec3 p;
   float out;
@@ -7056,6 +7094,7 @@ struct MetroMap {
   std::vector<MetroWalk> walk;
   std::vector<MetroPortal> portal;
   std::vector<Escalator> moving;
+  vec2 open8{0, 0};  // from where to where Line 8 lies in daylight, along its axis
   static constexpr float MC = 8;
   static const int MX = 677, MZ = 340;
   std::vector<uint8_t> mask;  // per 8 m cell: 1 something of the metro lies below, 2 a stair opening
@@ -7104,7 +7143,7 @@ struct MetroMap {
   bool onHigh(vec3 p) const {  // on the platforms of a station in the open?
     for (auto &s : stn)
       if (s.outside() && fabsf(p.y - s.y) < 9 && len(vec2{p.x - s.x, p.z - s.z}) < s.half + 45) return true;
-    return false;
+    return gCut.near(p.x, p.z);
   }
   static vec2 place(const MetroStation &s, float u, float v) { return {s.x + cosf(s.yaw) * u - sinf(s.yaw) * v, s.z + sinf(s.yaw) * u + cosf(s.yaw) * v}; }
   static StairMouth boxOf(const MetroStation &s, float u0, float u1, float v0, float v1) {
@@ -7184,7 +7223,7 @@ struct MetroMap {
     auto two = [&](float s0, float s1) {
       const float a = clampf(air0, s0, s1), b = clampf(air1, s0, s1), c = b > a ? std::min(s1, b + 16) : b;
       run(s0, a, 1);
-      run(a, b, 6);
+      run(a, b, halt[0].look == LK_OPEN ? 9 : 6);
       run(b, c, 8);
       run(c, s1, 1);
     };
@@ -7195,14 +7234,14 @@ struct MetroMap {
     }
     for (float s0 : {along(axis.total, 1), back + T}) {
       const float e = s0 < back ? back : l.tr.total;
-      for (int i = 0; i < 3; i++) addPart(2, k, lerp(s0, e, i / 3.f), lerp(s0, e, (i + 1) / 3.f));
+      for (int i = 0; i < 3; i++) addPart(air0 <= 0 && s0 >= back ? 10 : 2, k, lerp(s0, e, i / 3.f), lerp(s0, e, (i + 1) / 3.f));
     }
   }
   void addRooms(int i) {  // platforms, halls and stairs of a station
     const MetroStation &s = stn[i];
     auto tile = [&](int kind, int e, const StairMouth &q) { part.push_back({kind, i, e, q.x0, q.x1, q.z0, q.z1, 0, 0}); };
     const float side_ = s.rer() ? 9.4f : 8;
-    tile(s.outside() ? 7 : 0, 0, boxOf(s, -s.half - .3f, s.half + .3f, -side_, side_));
+    tile(s.outside() ? 7 : 0, 0, s.look == LK_OPEN ? boxOf(s, -s.half - 41, s.half + .3f, -side_, 25) : boxOf(s, -s.half - .3f, s.half + .3f, -side_, side_));
     for (int e = 0; e < 2; e++) {
       if (s.exits[e] == MetroStation::NONE) continue;
       const float g = e ? -1.f : 1.f;
@@ -7273,6 +7312,29 @@ struct MetroMap {
     std::string o;
     for (size_t k = 0; k < all.size(); k++) o += (k ? k + 1 == all.size() ? " and " : ", " : "") + lineName(all[k]);
     return o;
+  }
+  static void hollow(const RailPath &t) {  // digs the bed of the tracks where they lie in daylight
+    typedef Cutting C;
+    std::vector<vec3> way;
+    std::vector<float> h((C::NX + 1) * (C::NZ + 1), NJ_Y), ramp;
+    for (float s = 0; s < t.total; s += .5f)
+      if (const vec3 p = t.at(s); p.x > C::XW - 6 && p.z > C::Z0) way.push_back(p);
+    for (int j = 0; j <= C::NZ; j++)
+      for (int i = 0; i <= C::NX; i++) {
+        const float x = C::XW + i, z = C::Z0 + j;
+        float d = 1e9f, y = 0;
+        for (auto &p : way)
+          if (const float e = (p.x - x) * (p.x - x) + (p.z - z) * (p.z - z); e < d) d = e, y = p.y;
+        h[j * (C::NX + 1) + i] = lerp(y + Dug::RAIL + 1.05f - .36f, NJ_Y, sat((sqrtf(d) - C::FLAT) / C::BANK));
+      }
+    for (float x = C::X0; x < C::X1 + 1.5f; x += 1) {
+      float d = 1e9f, y = 0;
+      for (float s = 0; s < 400; s += .5f)
+        if (const vec3 p = t.at(s); fabsf(p.x - x) < d && fabsf(p.z - C::Z) < 3) d = fabsf(p.x - x), y = p.y;
+      ramp.push_back(y - .36f);
+    }
+    gCut.h.swap(h);
+    gCut.ramp.swap(ramp);
   }
   void addPart(int kind, int a, float s0, float s1) {
     const RailPath &t = line[a].tr;
@@ -7365,8 +7427,10 @@ struct MetroMap {
       w.a.run(78.5f).turn(PI / 2, 110).jog(106.5f, -26, 85).jog(106.5f, 26, 85).turn(PI / 2, 110).jog(99.25f, 16, 85).jog(99.25f, -16, 85);
       w.level(33, 330);
       w.stop("Union Hill", UnionHill::LEVEL - 16.5f, MetroStation::NONE, 2, LK_NORDSUD, AVE, UnionHill::LEVEL);
-      w.a.run(98).turn(-PI / 2, 110).jog(124.5f, 20, 95).jog(124.5f, -20, 95).turn(-PI / 2, 90);
-      w.level(31, 420);
+      w.a.run(98).turn(-PI / 2, 110);
+      w.level(34.6f, 105);  // out from under the hill
+      w.a.jog(124.5f, 20, 95).jog(124.5f, -20, 95).turn(-PI / 2, 90);
+      w.level(34.9f, 330).level(34.9f, 250).level(31, 90);  // high where Line 8 passes below, under Bergenline Avenue
       w.stop("Bergenline", 31, MetroStation::NONE, 0, LK_HONEY, 0, NJ_Y);
       w.a.jog(141, 20, 110).jog(141.5f, -20, 110).turn(PI / 2, 100).run(43);
       const float W0 = w.a.total;  // the cliff's end of all that
@@ -7448,11 +7512,41 @@ struct MetroMap {
       q.stop("Hilltop", top, MetroStation::NONE, 2, LK_DEEP, 0, unionHill().NTOP);
       q.a.turn(PI / 2, 75);
       q.jog(200, 131, 80);
-      q.stop("Pleasant Av", y, MetroStation::NONE, -1, LK_DEEP, 0, NJ_Y).run(16);
+      q.stop("Pleasant Av", y, 0, -1, LK_DEEP, 0, NJ_Y).run(16);
       MetroLine l{"14", 0x62259d, 0xffffff, MP05, 18, 1.3f, 11, {}, {}, {}, 0};
       l.gates = true;
       addBent(l, q.a, 30, NAR, q.halt, 1e9f, -1e9f);
     }
+    {  // Line 8: from the open air beside the cable line at Pershing Road down under Bergenline Avenue and up along it, to Line 14
+      const float half = 38.7f, y = 31, X = NJ_AV[2], th = 2.0f, R = 45, xa = -1492, za = 432;  // xa, za: where its track is straight for the terminus
+      Route q(half);
+      const float h0 = PI + th;  // out of the wood, round the south of the cable station
+      q.a.from(xa + R * sinf(th) - cosf(h0) * 16, za + R - R * cosf(th) - sinf(h0) * 16, h0).run(16).turn(-th, R);
+      q.stop("Pershing Road", NJ_Y + .15f, MetroStation::NONE, MetroStation::NONE, LK_OPEN, 0, NJ_Y);
+      const float r = 70, x1 = xa - 2 * (half + 14), z1 = za - r, z2 = 125 + half + 14;
+      q.a.run(x1 - (X + r)).turn(PI / 2, r);
+      q.a.lev.push_back({q.a.total - r * PI / 2, NJ_Y + .15f + Dug::RAIL - .065f * (x1 - X - r)});
+      q.a.run(z1 - 344);
+      q.level(28.8f);
+      q.a.run(14);
+      q.level(28.8f);
+      q.a.run(330 - z2);
+      q.stop("Bergenline", y, 2, 1, LK_NEW, NAR, NJ_Y);
+      const float g1 = 325 - 2 * (half + 14), g2 = 480 - 2 * (half + 14), g3 = 300 - 2 * (half + 14);
+      q.jog(g1 * .5f, 24, 85).level(25).jog(g1 * .5f, -24, 85);
+      q.stop("Liberty Pl", y, 2, 2, LK_NEW, NAR, NJ_Y);
+      q.jog(g2 * .5f, 62, 95).level(22.5f).jog(g2 * .5f, -62, 95);
+      q.stop("Bridge Plaza", y, 2, 2, LK_NEW, NAR, NJ_Y);
+      q.jog(g3 * .5f, 16, 85).level(27.5f).jog(g3 * .5f, -16, 85);
+      q.stop("Pleasant Av", y, 1, 2, LK_NEW, NAR, NJ_Y).run(16);
+      open8 = {0, q.halt[0].at + half + 14 + 65};
+      addBent({"8", 0xcdaccf, 0x101010, MF77, 16.5f, 1.15f, 8, {}, {}, {}, 0}, q.a, 30, NAR, q.halt, open8.x, open8.y);
+      const vec3 p = q.a.at(open8.y);
+      portal.push_back({{p.x, p.y, p.z}, 1});
+      hollow(line.back().tr);
+    }
+    join(find(4, "Bergenline"), 1, find(6, "Bergenline"), 1);
+    join(find(5, "Pleasant Av"), 0, find(6, "Pleasant Av"), 0);
     join(find(5, "Rampart St"), 1, find(3, "Rampart St"), 1);
     join(find(5, "Airport"), 1, find(4, "Airport"), 1);
     moving.clear();
@@ -7471,7 +7565,7 @@ struct MetroMap {
         for (int w : {1, -1})
           if (s.exit(e, w)) mouth.push_back(mouthOf(s, e, w));
     for (auto &p : part)
-      if (p.kind != 6 && p.kind != 7) stamp(p.x0 - 1, p.x1 + 1, p.z0 - 1, p.z1 + 1, 1);
+      if (p.kind != 6 && p.kind != 7 && p.kind != 9 && p.kind != 10) stamp(p.x0 - 1, p.x1 + 1, p.z0 - 1, p.z1 + 1, 1);
     for (auto &m : mouth) stamp(m.x0 - 1, m.x1 + 1, m.z0 - 1, m.z1 + 1, 3);
   }
 };
@@ -28290,7 +28384,7 @@ struct Kit {
   }
   static void sheet(MB &b, vec3 p, vec3 q, vec3 r, vec3 s, vec3 n, Finish f) {  // four corners in order; n: the side it is seen from
     b.st = f;
-    if (dot(cross(q - p, r - p) + cross(r - p, s - p), n) < 0) std::swap(q, s);
+    if (dot(cross(q - p, r - p) + cross(r - p, s - p), n) < 0) std::swap(q, len(s - p) < 1e-5f ? r : s);  // of a triangle, given with its first corner again as the last, the other two
     b.quad(p, q, r, s);
   }
   // A station of the cable line. The cabins come in at the height of the platform, creep round its middle and leave; all of it is laid out along that line: u goes along
@@ -29597,7 +29691,7 @@ struct Kit {
         Rng r((int)(x * 31) * 1009 + (int)(z * 17));
         float a = x + r.r(0, k), b = z + r.r(0, k);
         const float wild = landNoise(a * .035f + 7, b * .035f);
-        if (!t.has(a, b) || a >= x1 || b >= z1 || inPit(a, b)) continue;
+        if (!t.has(a, b) || a >= x1 || b >= z1 || inPit(a, b) || gCut.taken(a, b)) continue;
         if (wild < .36f) {
           if (fine) {
             MB m = mb();
@@ -29607,6 +29701,16 @@ struct Kit {
         }
         grove(a, y, b, r.r(5.5f, 9) + wild * 6, fall(r), (int)(a * 3 + b * 5) & 4095, fine);
       }
+  }
+  // ---- the banks along Line 8 where it lies in the open ----
+  void hollow(const Rect &t, bool fine) {
+    typedef Cutting C;
+    const float a = std::max(t.x0, C::XW), b = std::min(t.x1, C::XE), c = std::max(t.z0, C::Z0), d = std::min(t.z1, C::Z1), g = fine ? 1.f : 3.f;
+    if (b - a < .5f || d - c < .5f) return;
+    ground_mesh(
+        a, b, c, d, std::max(1, (int)roundf((b - a) / g)), std::max(1, (int)roundf((d - c) / g)), [](float x, float z) { return gCut.bank(x, z); },
+        [](vec3 p, vec3 n) { return p.y < NJ_Y - 1.0f ? S(rgb(0x7a7062) * (.85f + .3f * landNoise(p.x * .9f, p.z * .9f)), M_ROOF, .95f) : earth(p, n); },
+        [](float x, float z) { return x < C::X1 && z < C::ZM; });
   }
   // ---- the quarry with its dirt track ----
   void quarry(const Rect &t, bool fine) {
@@ -33979,7 +34083,28 @@ struct Kit {
     MB m = mb();
     const Finish pave = S(0xb0a99c, M_SIDEWALK, .92f);
     // open country north and south of the town, and round the quarry
-    auto land = [&](float a, float b, float c, float d) { grass(std::max(a, t.x0), std::min(b, px1), std::max(c, t.z0), std::min(d, t.z1), Y); };
+    auto land = [&](float a, float b, float c, float d) {  // all but the hollow of Line 8
+      typedef Cutting C;
+      static const float hole[3][4] = {{C::X0, C::X1, C::Z - C::HW, C::Z + C::HW}, {C::X1, C::XE, C::Z0, C::ZM}, {C::XW, C::XE, C::ZM, C::Z1}};
+      std::vector<Rect> r{{std::max(a, t.x0), std::min(b, px1), std::max(c, t.z0), std::min(d, t.z1)}}, o;
+      if (r[0].x0 >= r[0].x1 || r[0].z0 >= r[0].z1) return;
+      for (auto &h : hole) {
+        o.clear();
+        for (auto &q : r) {
+          if (h[1] <= q.x0 || h[0] >= q.x1 || h[3] <= q.z0 || h[2] >= q.z1) {
+            o.push_back(q);
+            continue;
+          }
+          const float z0 = std::max(q.z0, h[2]), z1 = std::min(q.z1, h[3]);
+          if (q.z0 < z0) o.push_back({q.x0, q.x1, q.z0, z0});
+          if (z1 < q.z1) o.push_back({q.x0, q.x1, z1, q.z1});
+          if (q.x0 < h[0]) o.push_back({q.x0, h[0], z0, z1});
+          if (h[1] < q.x1) o.push_back({h[1], q.x1, z0, z1});
+        }
+        r.swap(o);
+      }
+      for (auto &q : r) grass(q.x0, q.x1, q.z0, q.z1, Y);
+    };
     land(-1960, xe, -1500, UnionHill::Z0);
     land(UnionHill::NE, xe, UnionHill::Z0, ZN);
     land(UnionHill::NE, NJ_AV[2] - HW, ZN, NJ_ST[0] - UnionHill::HW - UnionHill::WALK);
@@ -33991,6 +34116,7 @@ struct Kit {
       land(PIT_X1, xe, PIT_Z0, PIT_Z1);
       land(-1960, xe, PIT_Z1, 1200);
       quarry(t, fine);
+      hollow(t, fine);
       m.st = S(0x9a7448, M_ROOF, .95f);
       if (t.has(-1790, 425)) {
         m.quad({-1806, Y + .02f, 454}, {-1794, Y + .02f, 454}, {-1794, Y + .02f, Airport::RD + 6}, {-1806, Y + .02f, Airport::RD + 6});
@@ -35365,7 +35491,7 @@ struct MetroSigns {
   inline static std::vector<vec4> change;  // per end of a station: which lines one changes to there, with an arrow up (straight on) and down (behind)
   inline static vec4 metropolitain, hublot[3], nogo, train;
   inline static vec4 shop[5], wallArt[3], menu;  // over the shops in the halls; big pictures in glazed tiles
-  inline static vec4 out, way, metro, digit[10], mn, board, step_, mind, plan, tick, cloth;
+  inline static vec4 out, way, metro, digit[10], mn, board, step_, mind, plan, tick, cloth, weave;
   static void arrow(Paint &p, unsigned c, float x, float y, float r, float a) {
     auto q = [&](float u, float v) { return vec2{x + (u * cosf(a) - v * sinf(a)) * r, y + (u * sinf(a) + v * cosf(a)) * r}; };
     p.poly(c, {q(1, 0), q(0, .8f), q(0, .28f), q(-1, .28f), q(-1, -.28f), q(0, -.28f), q(0, -.8f)});
@@ -35657,6 +35783,12 @@ struct MetroSigns {
       const unsigned c[] = {0xb3262e, 0x2f8f58, 0x2c55a8, 0x7a3d94, 0xc9543a, 0x27967f, 0x3f3a86, 0xa32d62};
       for (int i = 0; i < 20; i++) p.fill(c[(i * 5 + i / 3) % 8], i * 6.f, 0, i % 3 ? 4.f : 5.f, 120);
     });
+    weave = A.add(120, 120, [](Paint &p) {  // the seats of Line 8: purple, with fine lines of blue and red across
+      p.all(0x3c2350);
+      const unsigned c[] = {0x2f3f8a, 0x6a2350, 0x4a2a66, 0x26386e, 0x8a2a48};
+      for (int i = 0; i < 15; i++) p.fill(c[(i * 3 + i / 4) % 5], 0, i * 8.f + 2, 120, i % 3 ? 2.f : 4.f);
+      for (float x = 29; x < 120; x += 30) p.fill(0x1e1230, x, 0, 2, 120, .6f);
+    });
     tick = A.add(200, 300, [](Paint &p) {  // the face of a ticket machine
       p.all(0x1d4f9c);
       p.fill(0xe8ecf0, 20, 150, 120, 120);
@@ -35676,7 +35808,7 @@ struct Dig {  // a corner of the metro in its own frame: x is u, z is v
   Dig(Kit &k_, vec3 o, float yaw_) : k(k_), m(&k_.mesh), g(&k_.glass), yaw(yaw_) { m.X = g.X = mAt(o, yaw_); }
   static void face(MB &b, vec3 p, vec3 q, vec3 r, vec3 s, vec3 n, Finish f) {  // four corners in order; n: the side it is seen from
     b.st = f;
-    if (dot(cross(q - p, r - p) + cross(r - p, s - p), n) < 0) std::swap(q, s);
+    if (dot(cross(q - p, r - p) + cross(r - p, s - p), n) < 0) std::swap(q, len(s - p) < 1e-5f ? r : s);  // of a triangle, given with its first corner again as the last, the other two
     b.quad(p, q, r, s);
   }
   void face(vec3 p, vec3 q, vec3 r, vec3 s, vec3 n, Finish f) { face(m, p, q, r, s, n, f); }
@@ -35794,8 +35926,8 @@ static void metroWay(MB &m, const RailPath &t, float s0, float s1, float step, f
   }
   if (!tyres) strip(1.18f, -.12f, .05f, .16f, dull);
 }
-static void metroBed(MB &m, const RailPath &t, float s0, float s1, float step, float off, float v0, float v1) {
-  drawn(m, t, s0, s1, step, off, {{v0, -.34f}, {v1, -.34f}}, {(v0 + v1) * .5f, 2}, false, tiles(TI_BORE, 0x3a342d, .95f));
+static void metroBed(MB &m, const RailPath &t, float s0, float s1, float step, float off, float v0, float v1, unsigned col = 0x3a342d) {
+  drawn(m, t, s0, s1, step, off, {{v0, -.34f}, {v1, -.34f}}, {(v0 + v1) * .5f, 2}, false, tiles(TI_BORE, col, .95f));
   const int n = (int)((s1 - s0) / .9f);
   m.st = tiles(TI_BORE, 0x2c2520, .9f);
   for (int i = 0; i < n; i++) {
@@ -35944,7 +36076,7 @@ static const MetroStyle &styleOf(int look) {
       copper{S(0xb5653a, M_METAL, .34f, 0, .82f), tiles(TI_FLOOR, 0x6e625a, .32f), tiles(TI_BITUME, 0xb9b6ae, .5f), S(0x6f3a20, M_METAL, .45f, 0, .7f), S(0x7c4325, M_METAL, .4f, 0, .8f), flat_, false};
   static const MetroStyle deep{S(0x2b3038, M_PLAIN, .30f), tiles(TI_FLOOR, 0x565a60, .08f), tiles(TI_BITUME, 0xd6d6d0, .5f), S(0xe3051c, M_PLAIN, .3f), S(0xb9bec2, M_METAL, .3f, 0, .8f), tiles(TI_FLAT, 0xe3e6e8, .10f), false};
   static const MetroStyle modern{tiles(TI_FLAT, 0xd9d6cf, .16f), tiles(TI_FLOOR, 0x6d6f73, .12f), tiles(TI_BITUME, 0xd6d6d0, .5f), S(0x62259d, M_PLAIN, .3f), S(0xb9bec2, M_METAL, .3f, 0, .8f), tiles(TI_FLAT, 0xe4e2dc, .14f), false};
-  const MetroStyle *all[] = {&one, &brown, &green, &fresh, &copper, &honey, &green_iron, &deep, &modern};
+  const MetroStyle *all[] = {&one, &brown, &green, &fresh, &copper, &honey, &green_iron, &deep, &modern, &fresh};
   return *all[look];
 }
 // The barrier with doors along the platforms of Line 1. w: which side; doors stand every 5 m.
@@ -37450,10 +37582,387 @@ static void metroHigh(Kit &k, const MetroPart &q, bool fine) {
       if ((int)((u + half) / 7.5f) % 2 == 0) d.lamp(p - vec3{0, .3f, 0}, vec3{1.3f, 1.12f, .85f} * 1.6f, 10);
     }
 }
+// ---- Line 8 in the open ----
+static const Finish DUSK = S(0x3a475c, M_METAL, .45f, 0, .35f), DUSK_L = S(0x5b6a80, M_METAL, .45f, 0, .3f), PALE8 = S(0xcdc2ab, M_STONE, .88f, 0, .6f), CONC8 = S(0xaeaca4, M_STONE, .86f, 0, .35f),
+                    TERRA = S(0xb9552e, M_PLAIN, .55f);
+static void trackFence(Kit &k, vec3 a, vec3 b, float h) {  // welded mesh between dark posts
+  MB m = k.mb();
+  const vec3 d = flat(b - a);
+  const float L = len(d), yaw = atan2f(d.z, d.x);
+  if (L < .05f) return;
+  m.st = DUSK;
+  const int n = std::max(1, (int)roundf(L / 2.5f));
+  for (int i = 0; i <= n; i++) {
+    const vec3 p = lerp(a, b, (float)i / n);
+    m.cyl(p - vec3{0, .3f, 0}, p + vec3{0, h + .04f, 0}, .032f, .032f, 6);
+  }
+  Kit::strut(m, a + vec3{0, h, 0}, b + vec3{0, h, 0}, .04f, .04f);
+  Kit::strut(m, a + vec3{0, .06f, 0}, b + vec3{0, .06f, 0}, .03f, .03f);
+  m.st = S(0x5a6676, M_FENCE);
+  m.quadUV(a, b, b + vec3{0, h, 0}, a + vec3{0, h, 0}, {0, 0, L, h});
+  k.solid(SOL_BOX, (a + b) * .5f, {L * .5f, 0, .05f}, yaw, std::min(a.y, b.y) - .4f, std::max(a.y, b.y) + h, std::max(a.y, b.y) + h, SF_METAL, true);
+}
+// The ramp between its walls and the mouth of the tunnel at its foot; east of the platforms the tracks on their bed between banks of grass, and the loop.
+static void metroOpen(Kit &k, const MetroPart &q, bool fine) {
+  typedef Cutting C;
+  const MetroLine &l = gMetro.line[q.a];
+  const RailPath &t = l.tr;
+  const bool two = q.kind == 9, ramp = two && t.at((q.s0 + q.s1) * .5f).x < -1590;
+  MB m = k.mb();
+  const float off = two ? -l.gap() * .5f : 0, W = ramp ? C::HW : two ? 2.95f : 2.05f, step = t.even(q.s0, q.s1) ? q.s1 - q.s0 : fine ? 2.5f : 6;
+  if (fine)
+    metroBed(m, t, q.s0, q.s1, step, off, -W, W, 0x6a6055);
+  else
+    drawn(m, t, q.s0, q.s1, step, off, {{-W, -.34f}, {W, -.34f}}, {0, 2}, false, tiles(TI_BORE, 0x6a6055, .95f));
+  metroWay(m, t, q.s0, q.s1, step, 0, l.car.tyres);
+  if (two) metroWay(m, t, q.s0, q.s1, step, -l.gap(), l.car.tyres);
+  if (!ramp) {
+    if (!fine) return;
+    const float end = l.stop[0].s - gMetro.stn[l.stop[0].station].half - 10.5f, s1 = q.s0 < end ? std::min(q.s1, end) : q.s1;  // up to the piers of the footbridge
+    for (float o : two ? std::vector<float>{C::FENCE, -l.gap() - C::FENCE} : std::vector<float>{C::FENCE}) {
+      const int n = std::max(1, (int)ceilf((s1 - q.s0) / 5));
+      auto P = [&](int i) {
+        float a;
+        const vec3 p = t.at(lerp(q.s0, s1, (float)i / n), &a);
+        return vec3{p.x - sinf(a) * o, NJ_Y, p.z + cosf(a) * o};
+      };
+      for (int i = 0; i < n; i++) trackFence(k, P(i), P(i + 1), 1.8f);
+    }
+    return;
+  }
+  Dig d(k, {0, 0, 0}, 0);  // u is x, v is z
+  const float x0 = C::X0, x1 = t.at(q.s0).x, top = NJ_Y + .34f, HW = C::HW;
+  auto rail = [&](float x) { return t.rail(q.s0 + (x1 - x)); };
+  const int n = fine ? 20 : 5;
+  for (float w : {-1.f, 1.f}) {
+    const float z = C::Z + w * HW;
+    for (int i = 0; i < n; i++) {
+      const float a = lerp(x0, x1, (float)i / n), b = lerp(x0, x1, (i + 1.f) / n), ya = rail(a) - .4f, yb = rail(b) - .4f;
+      d.face({a, ya, z}, {b, yb, z}, {b, top, z}, {a, top, z}, {0, 0, -w}, CONC8);
+      if (!fine) continue;
+      d.hard({a, std::min(ya, yb) - .8f, z}, {b, top + .1f, z + w * .36f}, SF_CONCRETE);
+      if (i) d.block({a - .02f, ya, z - w * .004f}, {a + .02f, top, z + w * .02f}, S(0x77756e, M_STONE, .9f));  // joints
+      if (i && i % 4 == 0) d.block({a - .28f, ya, z - w * .10f}, {a + .28f, top, z + w * .02f}, CONC8);
+    }
+    d.along(x0, x1, z + w * .42f, NJ_Y - .1f, top, w, CONC8);
+    d.block({x0, top, z - w * .08f}, {x1, top + .11f, z + w * .50f}, S(0xc6c2b8, M_STONE, .8f, 0, .2f));
+    if (!fine) continue;
+    for (float a = x0; a < x1 - .1f; a += 20) trackFence(k, {a, top + .11f, z + w * .22f}, {std::min(x1, a + 20), top + .11f, z + w * .22f}, 1.45f);
+    const int c = 16;
+    for (int j = 0; j < 3; j++)
+      for (int i = 0; i < c; i++) {  // cables along the walls
+        const float a = lerp(x0, x1, (float)i / c), b = lerp(x0, x1, (i + 1.f) / c), h = .75f + j * .15f;
+        if (rail(b) + h > NJ_Y) continue;
+        d.m.st = S(j == 1 ? 0x4a2a20 : 0x1c1c1e, M_PLAIN, .8f);
+        Kit::strut(d.m, {a, rail(a) + h, z - w * .14f}, {b, rail(b) + h, z - w * .14f}, .05f, .07f);
+      }
+  }
+  // the mouth
+  const float ry = t.rail(q.s1), o = ry - Dug::RAIL, cap = NJ_Y + .95f, side = 4.3f;
+  const int N = fine ? 26 : 10;
+  for (int i = 0; i < N; i++) {
+    const float a = lerp(-side, side, (float)i / N), b = lerp(-side, side, (i + 1.f) / N);
+    std::vector<float> v{a};
+    for (float c : {-Dug::BORE, Dug::BORE})
+      if (c > a + 1e-4f && c < b - 1e-4f) v.push_back(c);
+    v.push_back(b);
+    for (size_t j = 0; j + 1 < v.size(); j++) {
+      const float c = fabsf(v[j] + v[j + 1]) * .5f;
+      auto lo = [&](float x) { return c < Dug::BORE ? o + boreTop(x) : c < HW ? ry - .4f : NJ_Y - .1f; };
+      d.face({x0, lo(v[j]), C::Z + v[j]}, {x0, lo(v[j + 1]), C::Z + v[j + 1]}, {x0, cap, C::Z + v[j + 1]}, {x0, cap, C::Z + v[j]}, {1, 0, 0}, CONC8);
+    }
+  }
+  d.block({x0 - .5f, NJ_Y - .1f, C::Z - side}, {x0 - .002f, cap, C::Z + side}, CONC8);
+  d.block({x0 - .58f, cap, C::Z - side - .1f}, {x0 + .1f, cap + .12f, C::Z + side + .1f}, S(0xc6c2b8, M_STONE, .8f, 0, .2f));
+  if (!fine) return;
+  for (int i = 0; i <= 14; i++) {  // the ring of the arch
+    const float a = PI * i / 14, v = (Dug::BORE + .20f) * cosf(a), y = Dug::SPRING + (Dug::CROWN - Dug::SPRING + .20f) * sinf(a);
+    d.m.X = mTrans({x0 + .04f, o + y, C::Z + v}) * mQuat(qaxis({1, 0, 0}, PI / 2 - a));
+    d.m.st = S(0xc6c2b8, M_STONE, .8f, 0, .2f);
+    d.m.box({0, 0, 0}, {.07f, .20f, .345f}, 1);
+  }
+  d.m.X = mAt({0, 0, 0}, 0);
+  d.hard({x0 - .5f, NJ_Y - .3f, C::Z - side}, {x0, cap + .12f, C::Z + side}, SF_CONCRETE);
+  trackFence(k, {x0 - .24f, cap + .12f, C::Z - side}, {x0 - .24f, cap + .12f, C::Z + side}, 1.1f);
+  d.sign({x0 + .07f, cap - .34f, C::Z}, .56f, .56f, {1, 0, 0}, MetroSigns::disc[q.a], .03f);
+}
+// The terminus beside the cable line: two platforms at the level of the ground under wide roofs of dark steel, a footbridge at the end where the trains come
+// round, and a square with trees between it and the street.
+static void metroTerminus(Kit &k, const MetroPart &q, bool fine) {
+  const MetroStation &s = gMetro.stn[q.a];
+  const MetroLine &l = gMetro.line[s.line];
+  const float half = s.half, E = Dug::EDGE, WL = Dug::WALL, XT = -half - 2.5f, BW = half / 5, LAND = NJ_Y - s.y, SQ = -.01f;  // XT: where the platforms end and the stairs begin; SQ: level of the square
+  const float ST = 5.2f, UP = 3.3f, DK = 3.0f, S0 = 4.3f, S1 = 6.2f, U0 = XT - ST, U1 = U0 - DK, B = 6.4f;               // the footbridge: length of the stairs, its floor, how wide it is, the stairs across
+  Dig d(k, {s.x, s.y, s.z}, s.yaw);  // u runs west, v north
+  const Finish slab = tiles(TI_BITUME, 0x57585c, .55f), edge = S(0xcfccc3, M_STONE, .7f, 0, .1f), touch = S(0xecebe4, M_STONE, .6f, 0, .15f), stone = PALE8, white = S(0xe9ebec, M_PLAIN, .4f),
+               pave = S(0xbdb4a4, M_SIDEWALK, .88f), glow = S(0xf6f8ff, M_GLOW, .4f, .16f), roof = S(0x707c8a, M_METAL, .6f, 0, .3f);
+  const vec4 name = MetroSigns::plate[q.a];
+  // tracks and platforms
+  if (fine) {
+    float mid = 0;
+    for (auto &p : l.stop)
+      if (p.station == q.a) {
+        mid = p.s;
+        break;
+      }
+    MB w_ = k.mb();
+    metroBed(w_, l.tr, mid - half, mid + half, 2 * half, -Dug::GAP * .5f, -E, E, 0x6a6055);
+    metroWay(w_, l.tr, mid - half, mid + half, 2 * half, 0, l.car.tyres);
+    metroWay(w_, l.tr, mid - half, mid + half, 2 * half, -Dug::GAP, l.car.tyres);
+  } else
+    d.deck(XT, half, -E, E, Dug::RAIL - .34f, tiles(TI_BORE, 0x6a6055, .95f));
+  for (float w : {-1.f, 1.f}) {
+    d.deck(XT, half, w * (E + .42f), w * (WL + .02f), 0, slab);
+    d.deck(XT, half, w * E, w * (E + .42f), 0, edge);
+    d.along(XT, half, w * E, -1.45f, 0, -w, S(0x9b978d, M_STONE, .9f, 0, .3f));
+    d.along(XT, half, w * (WL + .02f), -.3f, 0, w, CONC8);
+    for (float u : {XT, half}) d.across(w * E, w * WL, u, -1.45f, 0, u < 0 ? -1.f : 1.f, CONC8);
+    if (!fine) continue;
+    d.deck(XT, half, w * (E + .50f), w * (E + .92f), .004f, touch);
+    d.block({XT, -.11f, w * (E - .05f)}, {half, -.03f, w * E}, edge, 3);
+    d.hard({XT - .02f, -1.7f, w * E}, {half, 0, w * (WL + .3f)}, SF_CONCRETE);
+    for (float g : {-1.f, 1.f}) {  // the ends, and a word against going on along the track
+      const float u = g > 0 ? half - .06f : XT + .06f, v1 = g > 0 ? WL : S0;
+      for (float h : {.45f, .80f, 1.12f}) d.m.st = DUSK, d.m.cyl({u, h, w * (E + .22f)}, {u, h, w * v1}, .024f, .024f, 6, false);
+      for (int i = 0; i <= 3; i++) d.m.cyl({u, 0, w * lerp(E + .22f, v1, i / 3.f)}, {u, 1.14f, w * lerp(E + .22f, v1, i / 3.f)}, .03f, .03f, 6);
+      d.hard({u - .05f, 0, w * (E + .16f)}, {u + .05f, 1.9f, w * v1}, SF_METAL, true);
+      d.sign({u - g * .04f, 1.42f, w * (E + .52f)}, .42f, .42f, {-g, 0, 0}, MetroSigns::nogo, .03f);
+      d.block({u - .02f, 1.10f, w * (E + .50f)}, {u + .02f, 1.66f, w * (E + .54f)}, DUSK);
+    }
+  }
+  // the roofs: a row of columns near the back, and two wings that rise from them
+  const float c0 = -half + BW, c1 = half, BV = 7.35f, BY = 3.74f, KV = 5.75f, KY = 3.56f, FV = 2.80f, FY = 4.28f;
+  for (float w : {-1.f, 1.f}) {
+    const float a = c0 - .5f, b = c1 + .5f, T = .15f;
+    d.face({a, KY + T, w * KV}, {b, KY + T, w * KV}, {b, FY + T, w * FV}, {a, FY + T, w * FV}, {0, 1, 0}, roof);
+    d.face({a, KY + T, w * KV}, {b, KY + T, w * KV}, {b, BY + T, w * BV}, {a, BY + T, w * BV}, {0, 1, 0}, roof);
+    d.block({a - .05f, FY - .06f, w * (FV - .05f)}, {b + .05f, FY + T + .05f, w * (FV + .03f)}, DUSK);
+    d.block({a - .05f, BY - .06f, w * (BV - .03f)}, {b + .05f, BY + T + .05f, w * (BV + .05f)}, DUSK);
+    for (float u : {a, b}) {
+      const float g = u < 0 ? -1.f : 1.f;
+      d.face({u, KY, w * KV}, {u, FY, w * FV}, {u, FY + T, w * FV}, {u, KY + T, w * KV}, {g, 0, 0}, DUSK);
+      d.face({u, KY, w * KV}, {u, BY, w * BV}, {u, BY + T, w * BV}, {u, KY + T, w * KV}, {g, 0, 0}, DUSK);
+    }
+    if (!fine) {
+      d.face({a, KY, w * KV}, {b, KY, w * KV}, {b, FY, w * FV}, {a, FY, w * FV}, {0, -1, 0}, DUSK_L);
+      d.block({c0, 0, w * WL}, {c1, 2.7f, w * (WL + .28f)}, w < 0 ? stone : DUSK_L);
+      continue;
+    }
+    for (int i = 1; i < 10; i++) {
+      const float u0 = i == 1 ? a : -half + i * BW, u1 = i == 9 ? b : -half + (i + 1) * BW;
+      static const unsigned warm[] = {0xc2562c, 0x2b3340, 0xdba531, 0x2b3340};  // on the far side the panels are coloured
+      const Finish f = w > 0 ? white : S(warm[i & 3], M_PLAIN, .4f);
+      d.face({u0, KY, w * KV}, {u1, KY, w * KV}, {u1, FY, w * FV}, {u0, FY, w * FV}, {0, -1, 0}, f);
+      d.face({u0, KY, w * KV}, {u1, KY, w * KV}, {u1, BY, w * BV}, {u0, BY, w * BV}, {0, -1, 0}, f);
+    }
+    auto soffit = [&](float v) { return v < KV ? lerp(KY, FY, (KV - v) / (KV - FV)) : lerp(KY, BY, (v - KV) / (BV - KV)); };
+    for (int i = 1; i <= 10; i++) {
+      const float u = -half + i * BW - (i == 10 ? .25f : 0.f);
+      d.block({u - .07f, 0, w * (KV - .13f)}, {u + .07f, KY, w * (KV - .10f)}, DUSK);  // columns like an I
+      d.block({u - .07f, 0, w * (KV + .10f)}, {u + .07f, KY, w * (KV + .13f)}, DUSK);
+      d.block({u - .012f, 0, w * (KV - .11f)}, {u + .012f, KY, w * (KV + .11f)}, DUSK);
+      d.block({u - .17f, 0, w * (KV - .20f)}, {u + .17f, .03f, w * (KV + .20f)}, DUSK_L);
+      d.hard({u - .09f, 0, w * (KV - .14f)}, {u + .09f, KY, w * (KV + .14f)}, SF_METAL, true);
+      d.m.st = DUSK;
+      Kit::strut(d.m, {u, KY - .10f, w * KV}, {u, FY - .05f, w * (FV + .05f)}, .10f, .20f);
+      Kit::strut(d.m, {u, KY - .10f, w * KV}, {u, BY - .05f, w * (BV - .05f)}, .10f, .20f);
+      Kit::strut(d.m, {u, 2.75f, w * (KV - .1f)}, {u, soffit(4.75f) - .12f, w * 4.75f}, .06f, .08f);
+    }
+    for (float v : {4.15f, 6.9f}) {  // light under them
+      const float y = soffit(v) - .015f;
+      d.face({c0, y, w * (v - .06f)}, {c1, y, w * (v - .06f)}, {c1, y, w * (v + .06f)}, {c0, y, w * (v + .06f)}, {0, -1, 0}, glow);
+    }
+    for (float u = c0 + BW * .5f; u < c1; u += BW * 2) d.lamp({u, 3.6f, w * 4.6f}, vec3{1, .97f, .90f} * 1.5f, 11);
+    d.hard({a, 3.55f, w * FV}, {b, 4.5f, w * BV}, SF_METAL, true);
+    // the back, bay by bay. 0 open to the square, 1 stone, 2 glass
+    static const int north[] = {1, 0, 2, 1, 0, 0, 1, 2, 0, 1}, south[] = {1, 1, 2, 1, 2, 1, 2, 1, 2, 1};
+    for (int i = 0; i < 10; i++) {
+      const float u0 = -half + i * BW, u1 = u0 + BW, c = (u0 + u1) * .5f;
+      const int what = w > 0 ? north[i] : south[i];
+      if (what == 0) {
+        d.deck(u0, u1, w * (WL - .30f), w * (WL - .02f), .004f, touch);
+        for (float o : {-1.95f, 0.f, 1.95f}) {
+          d.m.st = DUSK;
+          d.m.cyl({c + o, 0, w * (WL + .55f)}, {c + o, .95f, w * (WL + .55f)}, .065f, .065f, 10);
+          d.hard({c + o - .06f, -.1f, w * (WL + .49f)}, {c + o + .06f, .95f, w * (WL + .61f)}, SF_METAL, true);
+        }
+        continue;
+      }
+      d.hard({u0, -.2f, w * WL}, {u1, 2.9f, w * (WL + .28f)}, what == 1 ? SF_BRICK : SF_METAL, true);
+      if (what == 1) {
+        d.block({u0 + .10f, -.2f, w * WL}, {u1 - .10f, 2.62f, w * (WL + .28f)}, stone);
+        d.block({u0 + .05f, 2.62f, w * (WL - .04f)}, {u1 - .05f, 2.70f, w * (WL + .32f)}, DUSK);
+        const int ad = (i * 3 + (w > 0 ? 1 : 4)) % 8;
+        d.block({c - 1.42f, 1.72f, w * (WL - .04f)}, {c + 1.42f, 2.34f, w * WL}, S(0xf2f4f8, M_PLAIN, .3f));
+        d.sign({c, 2.03f, w * (WL - .05f)}, 2.7f, .54f, {0, 0, -w}, name, .04f);
+        for (float o : {-2.6f, 2.6f}) {
+          d.block({c + o - .68f, .72f, w * (WL - .05f)}, {c + o + .68f, 2.28f, w * WL}, DUSK);
+          d.sign({c + o, 1.50f, w * (WL - .06f)}, 1.24f, 1.44f, {0, 0, -w}, o < 0 && (i & 1) ? MetroSigns::plan : Kit::tAds[(ad + (o > 0 ? 3 : 0)) % 8], .04f);
+        }
+        for (int j = 0; j < 4; j++) shellSeat(d, c - .9f + j * .6f, w, 0xd64a1e);
+        d.hard({c - 1.15f, 0, w * 5.95f}, {c + 1.15f, .46f, w * WL}, SF_METAL, true);
+      } else {
+        for (float h : {.10f, 1.05f, 2.62f}) d.block({u0 + .05f, h - .03f, w * (WL + .06f)}, {u1 - .05f, h + .03f, w * (WL + .14f)}, DUSK);
+        for (int j = 0; j <= 4; j++) d.block({lerp(u0, u1, j / 4.f) - .03f, 0, w * (WL + .05f)}, {lerp(u0, u1, j / 4.f) + .03f, 2.65f, w * (WL + .15f)}, DUSK);
+        d.g.st = S(0xb8ccd2, M_PANE, .1f, 0, .04f);
+        d.g.bbox({u0 + .1f, .13f, w > 0 ? WL + .095f : -WL - .105f}, {u1 - .1f, 2.6f, w > 0 ? WL + .105f : -WL - .095f}, 1 | 2 | 4 | 8);
+        for (int j = 0; j < 6; j++) shellSeat(d, c - 1.5f + j * .6f, w, 0xd64a1e);
+        d.hard({c - 1.75f, 0, w * 5.95f}, {c + 1.75f, .46f, w * WL}, SF_METAL, true);
+        d.m.st = DUSK;
+        for (float o : {-1.6f, 0.f, 1.6f}) d.m.cyl({c + o, 0, w * 6.2f}, {c + o, .36f, w * 6.2f}, .03f, .03f, 6, false);
+      }
+    }
+    for (float u : {-20.f, 20.f}) {  // where the trains go
+      const float v = w * 4.4f, y = 3.02f;
+      d.block({u - .05f, y - .235f, v - .92f}, {u + .05f, y + .235f, v + .92f}, S(0xd8dade, M_METAL, .4f));
+      for (float g : {-1.f, 1.f}) d.sign({u + g * .056f, y, v}, 1.8f, .43f, {g, 0, 0}, w > 0 ? MetroSigns::onto[s.line * 2] : MetroSigns::out, .05f);
+      d.m.st = DUSK;
+      for (float g : {-.7f, .7f}) d.m.cyl({u, y + .2f, v + g}, {u, soffit(fabsf(v + g)), v + g}, .016f, .016f, 5, false);
+    }
+    for (float u : {-22.6f, 8.3f, 30.4f}) k.prop(PR_TRASH, xform(d.m.X, {u, 0, w * 6.12f}), 0);
+  }
+  // the footbridge
+  for (float w : {-1.f, 1.f}) {
+    d.block({U1, LAND - 1.2f, w * S0}, {U0, UP - .30f, w * S1}, stone);
+    d.hard({U1, -1.6f, w * S0}, {U0, UP - .30f, w * S1}, SF_BRICK);
+    for (float v : {S0, S1}) {  // what the stairs stand on
+      const float n = v == S0 ? -w : w;
+      d.face({XT, 0, w * v}, {U0, 0, w * v}, {U0, UP - .02f, w * v}, {(XT + U0) * .5f, (UP - .02f) * .5f, w * v}, {0, 0, n}, stone);
+      d.along(U0, XT, w * v, -1.45f, 0, n, stone);
+      if (!fine) continue;
+      d.m.st = DUSK;
+      const vec3 lo{XT + .1f, 0, w * (v == S0 ? S0 + .05f : S1 - .05f)}, hi{U0, UP, lo.z};
+      for (float h : {.55f, 1.0f}) Kit::strut(d.m, lo + vec3{0, h, 0}, hi + vec3{0, h, 0}, .05f, .05f);
+      for (int j = 0; j <= 4; j++) d.m.cyl(lerp(lo, hi, j / 4.f), lerp(lo, hi, j / 4.f) + vec3{0, 1.02f, 0}, .025f, .025f, 6, false);
+      const int n_ = 5;
+      for (int j = 0; j < n_; j++) {
+        const vec3 a = lerp(lo, hi, (float)j / n_), b = lerp(lo, hi, (j + 1.f) / n_);
+        d.hard({a.x, a.y - .5f, a.z - .04f}, {b.x, b.y + 1.0f, a.z + .04f}, SF_METAL, true);
+      }
+    }
+    if (fine) d.flight(XT, U0, w * S0, w * S1, 0, UP, 18, S(0x8d8a84, M_STONE, .8f, 0, .15f), S(0xe9e6da, M_PLAIN, .6f));
+    else d.face({XT, 0, w * S0}, {U0, UP, w * S0}, {U0, UP, w * S1}, {XT, 0, w * S1}, {.5f, 1, 0}, CONC8);
+  }
+  {
+    const Finish floor_ = tiles(TI_FLOOR, 0x777b80, .3f);
+    const float RY = UP + 2.75f;
+    d.block({U1, UP - .30f, -B}, {U0, UP - .003f, B}, DUSK);
+    d.deck(U1, U0, -B, B, UP, floor_);
+    d.block({U1 - .35f, RY, -B - .35f}, {U0 + .35f, RY + .16f, B + .35f}, DUSK);
+    d.deck(U1 - .3f, U0 + .3f, -B - .3f, B + .3f, RY + .165f, roof);
+    if (fine) {
+      d.hard({U1, UP - .30f, -B}, {U0, UP, B}, SF_CONCRETE);
+      d.hard({U1, RY, -B}, {U0, RY + .2f, B}, SF_METAL, true);
+      d.deck(U1 + .1f, U0 - .1f, -B + .1f, B - .1f, RY - .004f, white, -1);
+      for (float v : {-3.4f, 0.f, 3.4f}) d.face({U1 + .4f, RY - .012f, v - .06f}, {U0 - .4f, RY - .012f, v - .06f}, {U0 - .4f, RY - .012f, v + .06f}, {U1 + .4f, RY - .012f, v + .06f}, {0, -1, 0}, glow);
+      d.lamp({(U0 + U1) * .5f, RY - .4f, 0}, vec3{1, .97f, .90f} * 1.6f, 9);
+    }
+    auto side = [&](vec3 a, vec3 b, bool slats) {  // a wall of glass on a low sill, slats of fired clay above it on the side the trains come from
+      const vec3 e = b - a;
+      const float L = len(e);
+      const int n = std::max(1, (int)roundf(L / 1.6f));
+      const vec3 lo{std::min(a.x, b.x), a.y, std::min(a.z, b.z)}, hi{std::max(a.x, b.x), a.y, std::max(a.z, b.z)};
+      auto beam = [&](float y0, float y1, float t, Finish f) { d.block({lo.x - (e.x == 0 ? t : 0), y0, lo.z - (e.z == 0 ? t : 0)}, {hi.x + (e.x == 0 ? t : 0), y1, hi.z + (e.z == 0 ? t : 0)}, f); };
+      beam(UP, UP + .14f, .05f, DUSK);
+      if (!fine) {
+        beam(UP + .14f, RY, .02f, slats ? TERRA : S(0x46525c, M_PLAIN, .15f));
+        return;
+      }
+      beam(UP + 1.06f, UP + 1.12f, .04f, DUSK);
+      for (int i = 0; i <= n; i++) {
+        const vec3 p = lerp(a, b, (float)i / n);
+        d.block(p - vec3{.05f, 0, .05f}, p + vec3{.05f, RY - UP, .05f}, DUSK);
+      }
+      d.g.st = S(0xb8ccd2, M_PANE, .1f, 0, .04f);
+      const vec3 t = e.x == 0 ? vec3{.006f, 0, 0} : vec3{0, 0, .006f};
+      d.g.bbox(vec3{lo.x, UP + .14f, lo.z} - t, vec3{hi.x, slats ? UP + 1.5f : RY, hi.z} + t, e.x == 0 ? 4 | 8 | 16 | 32 : 1 | 2 | 4 | 8);
+      if (slats)
+        for (float y = UP + 1.56f; y < RY - .06f; y += .125f) beam(y, y + .055f, .055f, TERRA);
+      d.hard(lo - vec3{e.x == 0 ? .07f : 0, .1f, e.z == 0 ? .07f : 0}, hi + vec3{e.x == 0 ? .07f : 0, 2.8f, e.z == 0 ? .07f : 0}, SF_METAL, true);
+    };
+    const float in = .10f;
+    side({U1 + in, UP, -B + in}, {U1 + in, UP, B - in}, true);
+    side({U0 - in, UP, -S0}, {U0 - in, UP, S0}, false);
+    for (float w : {-1.f, 1.f}) side({U1 + in, UP, w * (B - in)}, {U0 - in, UP, w * (B - in)}, false);
+    for (float w : {-1.f, 1.f}) d.sign({U0 + .02f, UP - .15f + .02f, w * 2.0f}, 1.2f, .24f, {1, 0, 0}, name, .05f);
+  }
+  // the square
+  const float a0 = -78.7f, a1 = 31.2f, v1 = 25.45f, v0 = WL + .02f, vb = 8.02f;
+  auto ground = [&](float u0, float u1, float w0, float w1) {
+    d.deck(u0, u1, w0, w1, SQ, pave);
+    if (fine) d.hard({u0, SQ - .5f, w0}, {u1, SQ, w1}, SF_CONCRETE);
+  };
+  ground(XT, a1, v0, v1);
+  ground(a0, XT, vb, v1);
+  d.across(vb, v1, a0, LAND - .05f, SQ, -1, CONC8);
+  d.across(v0, v1, a1, LAND - .05f, SQ, 1, CONC8);
+  d.along(a0, XT, vb, LAND - .05f, SQ, -1, CONC8);
+  {  // on to the cable station
+    const vec3 p = xform(mAt({s.x, s.y, s.z}, s.yaw), {a0, 0, 13.6f});
+    ground(a0 - 13.5f, a0, 12.0f, 14.6f);
+    (void)p;
+  }
+  if (!fine) return;
+  const Finish band = S(0x8f887b, M_SIDEWALK, .9f);
+  for (float u = -77.4f; u < a1; u += BW) d.deck(u - .16f, u + .16f, u < XT ? vb : v0, v1, SQ + .005f, band);
+  for (float v : {9.6f, 21.6f}) d.deck(a0, a1, v - .16f, v + .16f, SQ + .005f, band);
+  Rng r(808);
+  for (float u : {-69.7f, -54.2f, -38.7f, -23.2f, 23.2f}) {  // trees, with a bench round two of them
+    const vec3 p = xform(d.m.X, {u, SQ, 16.4f});
+    d.block({u - .95f, SQ, 15.45f}, {u + .95f, SQ + .05f, 17.35f}, S(0x4a4238, M_ROOF, .95f), 4);
+    d.block({u - 1.03f, SQ, 15.37f}, {u + 1.03f, SQ + .03f, 15.45f}, DUSK), d.block({u - 1.03f, SQ, 17.35f}, {u + 1.03f, SQ + .03f, 17.43f}, DUSK);
+    k.grove(p.x, p.y, p.z, r.r(6.5f, 8.5f), Kit::fall(r), (int)(u * 7) & 1023, true);
+    if (u < -30) k.prop(PR_BENCH, xform(d.m.X, {u + 3.9f, SQ, 16.4f}), PI);
+  }
+  for (float u : {-62.f, -46.5f, -31.f, 15.f, 29.f}) {  // lamps
+    const vec3 p{u, SQ, 11.6f};
+    d.m.st = DUSK;
+    d.m.cyl(p, p + vec3{0, .4f, 0}, .09f, .08f, 10);
+    d.m.cyl(p + vec3{0, .4f, 0}, p + vec3{0, 4.1f, 0}, .055f, .045f, 8);
+    d.m.cyl(p + vec3{0, 4.36f, 0}, p + vec3{0, 4.42f, 0}, .34f, .30f, 16);
+    d.m.st = S(0xfff2dc, M_GLOW, .4f, .15f);
+    d.m.cyl(p + vec3{0, 4.1f, 0}, p + vec3{0, 4.36f, 0}, .14f, .24f, 14);
+    d.hard(p - vec3{.08f, .1f, .08f}, p + vec3{.08f, 4, .08f}, SF_METAL, true);
+    d.lamp(p + vec3{0, 4.0f, 0}, vec3{1, .93f, .80f} * 2.0f, 13);
+  }
+  for (float u = -76; u < a1; u += 3.3f) {  // along the street, against cars
+    d.m.st = DUSK;
+    d.m.cyl({u, SQ, v1 - .55f}, {u, SQ + .92f, v1 - .55f}, .07f, .07f, 10);
+    d.m.ball({u, SQ + .94f, v1 - .55f}, {.075f, .05f, .075f}, 10, 5);
+    d.hard({u - .07f, SQ - .1f, v1 - .62f}, {u + .07f, SQ + .95f, v1 - .48f}, SF_METAL, true);
+  }
+  // the way in: the name over it, machines for tickets on either side, and a post with the number of the line
+  d.block({-4.6f, 3.98f, BV + .02f}, {4.6f, 4.98f, BV + .12f}, S(0x16357f, M_PLAIN, .35f));
+  d.sign({-2.95f, 4.48f, BV + .13f}, 2.9f, .80f, {0, 0, 1}, MetroSigns::metro, .12f);
+  d.sign({1.45f, 4.48f, BV + .13f}, 4.4f, .88f, {0, 0, 1}, name, .12f);
+  for (float g : {-1.f, 1.f})
+    for (int i = 0; i < 2; i++) {
+      const float u = g * (BW + 1.5f + i * 1.5f);
+      d.both({u - .42f, SQ, WL + .30f}, {u + .42f, 1.85f, WL + .85f}, S(0x1d4f9c, M_PLAIN, .35f), SF_METAL);
+      d.sign({u, 1.12f, WL + .862f}, .74f, 1.1f, {0, 0, 1}, MetroSigns::tick, .05f);
+    }
+  {
+    const vec3 p{-9.5f, SQ, 20.2f};
+    d.m.st = DUSK;
+    d.m.cyl(p, p + vec3{0, 4.2f, 0}, .08f, .07f, 12);
+    d.block(p + vec3{-.62f, 3.55f, -.07f}, p + vec3{.62f, 3.95f, .07f}, S(0x7a1418, M_METAL, .4f));
+    for (float w : {-1.f, 1.f}) {
+      d.sign(p + vec3{0, 3.75f, w * .076f}, 1.18f, .35f, {0, 0, w}, MetroSigns::metro, .12f);
+      d.sign(p + vec3{0, 3.05f, w * .076f}, .72f, .72f, {0, 0, w}, MetroSigns::disc[s.line], .08f);
+    }
+    d.block(p + vec3{-.38f, 2.67f, -.07f}, p + vec3{.38f, 3.43f, .07f}, S(0xf4f4f0, M_PLAIN, .4f));
+    d.hard(p - vec3{.09f, .1f, .09f}, p + vec3{.09f, 4.2f, .09f}, SF_METAL, true);
+    d.lamp(p + vec3{0, 3.4f, .8f}, vec3{1, .9f, .8f}, 8);
+  }
+  k.prop(PR_NEWSSTAND, xform(d.m.X, {-16.5f, SQ, 13.5f}), PI);
+  k.prop(PR_BIKERACK, xform(d.m.X, {12.6f, SQ, 18.6f}), 0);
+  for (float u : {-11.5f, 11.f}) k.prop(PR_TRASH, xform(d.m.X, {u, SQ, 9.0f}), 0);
+}
 static void metroFar(Kit &k, int i) {
   const MetroPart &q = gMetro.part[i];
   if (q.kind == 6) metroBridge(k, q, false);
-  if (q.kind == 7) metroHigh(k, q, false);
+  if (q.kind == 7) (gMetro.stn[q.a].look == LK_OPEN ? metroTerminus : metroHigh)(k, q, false);
+  if (q.kind == 9 || q.kind == 10) metroOpen(k, q, false);
 }
 static void metroNear(Kit &k, int i) {
   const MetroPart &q = gMetro.part[i];
@@ -37466,8 +37975,9 @@ static void metroNear(Kit &k, int i) {
       if (gMetro.stn[q.a].exit(q.b, w)) metroExit(k, gMetro.stn[q.a], q.b, (float)w);
   if (q.kind == 5) metroPassage(k, gMetro.walk[q.a]);
   if (q.kind == 6) metroBridge(k, q, true);
-  if (q.kind == 7) metroHigh(k, q, true);
-  if (q.kind == 8) metroGate(k, q);
+  if (q.kind == 7) (gMetro.stn[q.a].look == LK_OPEN ? metroTerminus : metroHigh)(k, q, true);
+  if (q.kind == 8) (gMetro.line[q.a].stop[0].s > 0 && gMetro.stn[gMetro.line[q.a].stop[0].station].look == LK_OPEN ? metroTunnel2 : metroGate)(k, q);
+  if (q.kind == 9 || q.kind == 10) metroOpen(k, q, true);
 }
 // What of the metro is around the player at this moment: cars one can stand in and bump into, and the doors along the platforms.
 struct MetroNow {
@@ -37589,6 +38099,18 @@ struct MetroNow {
         d.push_back({9.35f, 10.35f, w, w + .40f, 0});
         o[CK_MI09 * 2 + 1].push_back({-10.35f, -9.35f, w, w + .40f, 0});
       }
+      auto &r = o[CK_MF77 * 2];
+      for (float c : {-2.5f, 2.5f})
+        for (float w : {-1.12f, .34f}) {
+          r.push_back({c - 1.40f, c - .92f, w, w + .78f, -1});
+          r.push_back({c + .92f, c + 1.40f, w, w + .78f, 1});
+        }
+      o[CK_MF77 * 2 + 1] = r;
+      for (float w : {-1.12f, .72f}) {
+        r.push_back({-6.95f, -6.0f, w, w + .40f, 0});
+        r.push_back({6.0f, 6.95f, w, w + .40f, 0});
+        o[CK_MF77 * 2 + 1].push_back({-6.95f, -6.0f, w, w + .40f, 0});
+      }
       auto &n = o[CK_MF19 * 2];
       for (float c : {-2.5f, 2.5f}) {
         n.push_back({c - 1.42f, c - .92f, -1.10f, -.26f, -1});
@@ -37661,6 +38183,11 @@ struct MetroNow {
       d.y = 0;
       p += d;
       n += d;
+    }
+    if (ride < 0 && p.y < NJ_Y - 1 && p.y > NJ_Y - 9 && fabsf(p.z - Cutting::Z) < Cutting::HW && p.x > Cutting::X0 - 3 && p.x < Cutting::X0 + 1.2f) {  // nor by the ramp of Line 8
+      n.x += Cutting::X0 + 1.2f - p.x;
+      p.x = Cutting::X0 + 1.2f;
+      hit = true;
     }
     if (ride < 0)
       for (int i : open) {  // on the track nobody gets into the tunnels
@@ -37841,6 +38368,11 @@ struct MetroNow {
         if (fabsf(d.y) > 4 || fabsf(u) > s.half + 2 || fabsf(w) > s.edge() + 1) continue;
         const vec2 e = MetroMap::place(s, clampf(u, -s.half + 1.5f, s.half - 1.5f), sgn(w) * (s.edge() + 1.1f));
         to = {e.x, s.y + .12f, e.y};
+        return true;
+      }
+      if (gCut.in(p.x, p.z)) {  // the fence is on the right of every track
+        to = c.P.at({l.x, 0, 5.8f});
+        to.y = terrainY(to.x, to.z) + .15f;
         return true;
       }
     }
@@ -38745,6 +39277,8 @@ static bool onRails() { return gTrains.ride >= 0 || gTrams.ride >= 0 || gLifts.r
 // MP 05, the driverless train of Line 1: white below, a band of jade, all black around the windows, open from end to end. The frame of a car: x ahead, y up
 // from the rail, z to the right.
 static float mpSide(float y, int kind = CK_MP05) {  // how far out the side is at height y
+  static const std::vector<vec2> round{{.80f, 1.12f}, {1.05f, 1.17f}, {1.35f, 1.205f}, {1.65f, 1.225f}, {1.95f, 1.23f}, {2.25f, 1.215f}, {2.70f, 1.15f}, {2.98f, 1.07f}, {3.09f, 1.02f}, {3.24f, .87f}, {3.36f, .64f}, {3.44f, .34f}, {3.47f, 0}};
+  if (kind == CK_MF77) return Kit::tab(round, y);  // the flanks bulge out at the shoulders
   static const std::vector<vec2> t{{.80f, 1.12f}, {1.05f, 1.17f}, {1.45f, 1.20f}, {1.85f, 1.20f}, {2.70f, 1.13f}, {3.05f, 1.05f}, {3.24f, .88f}, {3.38f, .60f}, {3.45f, .30f}, {3.47f, 0}},
       old{{.80f, 1.17f}, {1.05f, 1.20f}, {2.00f, 1.20f}, {2.80f, 1.14f}, {3.05f, 1.06f}, {3.20f, .93f}, {3.34f, .70f}, {3.44f, .40f}, {3.50f, 0}};
   return Kit::tab(oldCar(kind) ? old : t, y);
@@ -38759,14 +39293,18 @@ static void mpBand(MB &m, float x0, float x1, float y0, float y1, float s, float
     Dig::face(m, {x0, a, za}, {x1, a, za}, {x1, b, zb}, {x0, b, zb}, {0, 0, in > 0 ? -s : s}, f);
   }
 }
+static void mpEdge(MB &m, float x, float y0, float y1, float s, float out, float in, float to, Finish f, int kind) {  // across the side at x, from out to in metres inside the outer skin
+  const int n = std::max(1, (int)ceilf((y1 - y0) / .32f));
+  for (int i = 0; i < n; i++) {
+    const float a = lerp(y0, y1, (float)i / n), b = lerp(y0, y1, (i + 1.f) / n), za = mpSide(a, kind), zb = mpSide(b, kind);
+    Dig::face(m, {x, a, s * (za - out)}, {x, a, s * (za - in)}, {x, b, s * (zb - in)}, {x, b, s * (zb - out)}, {to, 0, 0}, f);
+  }
+}
 static void mpHole(MB &m, float x0, float x1, float y0, float y1, float s, float in, Finish f, int kind = CK_MP05) {  // the four faces between the outer and the inner skin
   const float a = mpSide(y0, kind), b = mpSide(y1, kind);
   Dig::face(m, {x0, y0, s * a}, {x1, y0, s * a}, {x1, y0, s * (a - in)}, {x0, y0, s * (a - in)}, {0, 1, 0}, f);
   Dig::face(m, {x0, y1, s * b}, {x1, y1, s * b}, {x1, y1, s * (b - in)}, {x0, y1, s * (b - in)}, {0, -1, 0}, f);
-  for (float w : {0.f, 1.f}) {
-    const float x = w ? x1 : x0;
-    Dig::face(m, {x, y0, s * a}, {x, y0, s * (a - in)}, {x, y1, s * (b - in)}, {x, y1, s * b}, {w ? -1.f : 1.f, 0, 0}, f);
-  }
+  for (float w : {0.f, 1.f}) mpEdge(m, w ? x1 : x0, y0, y1, s, 0, in, w ? -1.f : 1.f, f, kind);
 }
 static void mpWall(MB &m, MB &g, float x0, float x1, float w0, float w1, float s) {  // a stretch of side between two doors, with a window from w0 to w1
   const Finish white = S(MP_WHITE, M_PLAIN, .30f), jade = S(JADE, M_PLAIN, .30f), black = S(MP_BLACK, M_PLAIN, .22f), cream = S(CREAM, M_PLAIN, .38f), grey = S(0x2b2e31, M_PLAIN, .5f);
@@ -39008,7 +39546,172 @@ struct Livery {
 static const Livery &liveryOf(int kind) {
   static const Livery old{0xe2e2d8, 0x2c8570, 0x2c8570, 0x8e9390, 0xdcdcd2, 0x37363a, 0x2c8570, 0x101012, 0x8a8c8a, 1.90f, 2.72f}, fresh{0xeceef0, 0xeceef0, 0x4aa3dc, 0xd2d6d9, 0xf1f2f3, 0x5d666e, 0xeceef0, 0x1f62a8, 0xe4e7ea, 1.66f, 2.84f};
   static const Livery jade{0xe9e9e1, 0x2b8570, 0x2b8570, 0x9aa09c, 0xe2ded0, 0x4a3a34, 0x3f9a84, 0x101012, 0xc9b79a, 1.90f, 2.72f};
-  return kind == CK_MF67 ? old : kind == CK_MP73 ? jade : fresh;
+  static const Livery white{0xe9ebea, 0xe9ebea, 0x5b95dc, 0xc6ccd1, 0xefeeea, 0x6b6d70, 0xe9ebea, 0x17191b, 0xeae5d8, 1.80f, 2.80f};
+  return kind == CK_MF67 ? old : kind == CK_MP73 ? jade : kind == CK_MF77 ? white : fresh;
+}
+// The front of the MF 77: a blue mask round a tall windscreen that leans back, a black oval above it with where it goes, round lamps in pairs, white below.
+static float mf77Lean(float y) { return std::max(0.f, y - 1.66f) * .24f; }
+static const float M77_K = .885f, M77_MID = 1.95f;  // how much the flat end is drawn in, and towards which height
+static float mf77X(float y) { return MF77.nose - mf77Lean(M77_MID + (y - M77_MID) / M77_K); }  // of the flat end
+static void mf77Oval(MB &m, float cz, float cy, float hz, float hy, float e, float out, Finish f, int n = 28) {  // a rounded plate on it
+  m.st = f;
+  auto P = [&](int i) {
+    const float a = TAU * i / n, c = cosf(a), s = sinf(a), y = cy + hy * sgn(s) * powf(fabsf(s), 2 / e);
+    return vec3{mf77X(y) + out, y, cz + hz * sgn(c) * powf(fabsf(c), 2 / e)};
+  };
+  for (int i = 0; i < n; i += 2) Dig::face(m, {mf77X(cy) + out, cy, cz}, P(i), P(i + 1), P(i + 2), {1, 0, 0}, f);
+}
+static void mf77Front(MB &m, MB &g, float xe) {
+  const int K = CK_MF77;
+  const Livery &c = liveryOf(K);
+  const float N = MF77.nose, F = MF77.floor, SPLIT = 1.28f, SILL = 1.66f;
+  const Finish blue = S(c.band, M_PLAIN, .25f), white = S(c.low, M_PLAIN, .28f), black = S(0x0b0d0f, M_PLAIN, .3f), pale = S(0xdfe2e4, M_PLAIN, .45f), dark = S(0x1d2023, M_PLAIN, .6f);
+  const float Y[] = {.60f, .92f, SPLIT, SILL, 1.95f, 2.3f, 2.72f, 2.98f, 3.09f, 3.2f, 3.34f, 3.44f};
+  const int NY = 12;
+  std::vector<vec2> o;  // (z, y), up the right side and down the left
+  for (float y : Y) o.push_back({mpSide(y, K), y});
+  o.push_back({0, MF77.roof});
+  for (int i = NY - 1; i >= 0; i--) o.push_back({-o[i].x, o[i].y});
+  const struct {
+    float x, k, w;
+  } r[] = {{xe, 1, 0}, {N - .42f, .990f, .20f}, {N - .20f, .965f, .55f}, {N - .06f, .930f, .86f}, {N, M77_K, 1}};
+  auto at = [&](int i, size_t j) { return vec3{r[i].x - mf77Lean(o[j].y) * r[i].w, M77_MID + (o[j].y - M77_MID) * r[i].k, o[j].x * r[i].k}; };
+  for (int i = 0; i < 4; i++)
+    for (size_t j = 0; j + 1 < o.size(); j++) {
+      const float y = (o[j].y + o[j + 1].y) * .5f;
+      const Finish f = y < SPLIT ? white : i || y > 2.98f ? blue : white;
+      Dig::face(m, at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1), {.35f, y > 2.6f ? .5f : 0.f, (o[j].x + o[j + 1].x) * .5f}, f);
+    }
+  const int L = 4;
+  const size_t M = o.size();
+  for (int j = 0; j < 3; j++) Dig::face(m, at(L, j), at(L, M - 1 - j), at(L, M - 2 - j), at(L, j + 1), {1, 0, 0}, j < 2 ? white : blue);  // below the windscreen
+  // the mask from there up, with the windscreen cut out of it, and the cab behind the glass
+  const float CY = 2.26f, HZ = .87f, HY = .50f;
+  std::vector<vec3> rim;
+  for (size_t j = 3; j < M - 3; j++) rim.push_back(at(L, j));
+  for (int i = 1; i < 6; i++) rim.push_back(lerp(at(L, M - 4), at(L, 3), i / 6.f));
+  auto in = [&](vec3 p, float back) {
+    const float z = p.z, y = p.y - CY, e = 5.5f, k = powf(powf(fabsf(z) / HZ, e) + powf(fabsf(y) / HY, e), -1 / e);
+    return vec3{mf77X(CY + y * k) - back, CY + y * k, z * k};
+  };
+  for (size_t j = 0; j < rim.size(); j++)
+    for (int i = 0; i < 4; i++) {
+      const vec3 p = rim[j], n = rim[(j + 1) % rim.size()], a = lerp(p, n, i / 4.f), b = lerp(p, n, (i + 1) / 4.f), u = in(a, 0), v = in(b, 0);
+      Dig::face(m, a, b, v, u, {1, 0, 0}, blue);
+      const vec3 to = vec3{0, CY, 0} - vec3{0, u.y, u.z}, su = norm(to) * .035f;
+      Dig::face(m, u + vec3{.004f, 0, 0}, v + vec3{.004f, 0, 0}, v + su + vec3{.004f, 0, 0}, u + su + vec3{.004f, 0, 0}, {1, 0, 0}, black);  // its rubber
+      Dig::face(m, u, v, in(b, .07f), in(a, .07f), to, black);
+      Dig::face(g, {mf77X(CY) - .02f, CY, 0}, in(a, .02f), in(b, .02f), {mf77X(CY) - .02f, CY, 0}, {1, 0, 0}, S(0x20282a, M_PANE, .08f, 0, .04f));
+    }
+  const float B = MF77.cab + .01f, W = N - .10f, WU = N - .42f;
+  Dig::face(m, {B, F, -1.06f}, {B, F, 1.06f}, {B, 2.96f, 1.06f}, {B, 2.96f, -1.06f}, {1, 0, 0}, pale);
+  Dig::face(m, {B + .006f, F, -.36f}, {B + .006f, F, .36f}, {B + .006f, 2.80f, .36f}, {B + .006f, 2.80f, -.36f}, {1, 0, 0}, S(0xc3c8cc, M_PLAIN, .5f));
+  Dig::face(m, {B + .012f, 1.95f, -.22f}, {B + .012f, 1.95f, .22f}, {B + .012f, 2.62f, .22f}, {B + .012f, 2.62f, -.22f}, {1, 0, 0}, S(0x14181b, M_PLAIN, .2f));
+  Dig::face(m, {B, F, -1.06f}, {W, F, -.90f}, {W, F, .90f}, {B, F, 1.06f}, {0, 1, 0}, dark);
+  Dig::face(m, {B, 2.96f, -1.06f}, {WU, 2.80f, -.84f}, {WU, 2.80f, .84f}, {B, 2.96f, 1.06f}, {0, -1, 0}, pale);
+  for (float w : {-1.f, 1.f}) {
+    Dig::face(m, {B, F, w * 1.06f}, {W, F, w * .90f}, {W - .04f, c.sill, w * .90f}, {B, c.sill, w * 1.10f}, {0, 0, -w}, pale);
+    Dig::face(m, {xe - .06f, c.sill, w * 1.04f}, {W - .04f, c.sill, w * .90f}, {WU, 2.82f, w * .84f}, {xe - .06f, 2.90f, w * .97f}, {0, 0, -w}, dark);
+  }
+  m.st = S(0xfbfdff, M_GLOW, .4f, .12f);
+  m.bbox({B + .15f, 2.885f, -.45f}, {B + .40f, 2.90f, .45f});
+  m.st = S(0x59605f, M_PLAIN, .6f);  // the desk, with its dials, and the seat
+  m.bbox({W - .50f, F, -.88f}, {W - .03f, 1.62f, .88f});
+  m.st = S(0x2b2f33, M_PLAIN, .5f);
+  m.bbox({W - .54f, 1.62f, -.90f}, {W - .03f, 1.67f, .90f});
+  for (int i = 0; i < 4; i++) {
+    m.st = S(0xe8e6da, M_GLOW, .4f, .03f);
+    const float z = .02f + i * .19f;
+    m.cyl({W - .30f, 1.73f, z}, {W - .315f, 1.735f, z}, .065f, .065f, 12);
+  }
+  m.st = S(0x24446e, M_CLOTH, .8f);
+  m.bbox({B + .10f, F + .42f, .10f}, {B + .50f, F + .52f, .56f});
+  m.bbox({B + .06f, F + .50f, .10f}, {B + .15f, F + 1.10f, .56f});
+  m.st = dark;
+  m.bbox({B + .26f, F, .28f}, {B + .34f, F + .42f, .38f});
+  m.st = S(0x1b1e20, M_PLAIN, .5f);
+  for (float w : {-1.f, 1.f}) m.tube({{mf77X(1.74f) + .02f, 1.74f, w * .10f}, {mf77X(2.0f) + .03f, 2.0f, w * .26f}, {mf77X(2.45f) + .025f, 2.45f, w * .38f}}, .011f, 5);  // wipers
+  mf77Oval(m, 0, 2.97f, .52f, .105f, 3.2f, .014f, S(0x08090a, M_PLAIN, .12f));
+  mf77Oval(m, 0, 1.45f, .20f, .075f, 8, .012f, S(0x0b0c0d, M_PLAIN, .4f));
+  for (int i = 0; i < 3; i++) {  // its number
+    const float z = .105f - i * .105f, h = .05f, x = N + .020f;
+    m.st = S(0xffffff, M_SIGN, .4f, .02f);
+    m.quadUV({x, 1.45f - h, z + .036f}, {x, 1.45f - h, z - .036f}, {x, 1.45f + h, z - .036f}, {x, 1.45f + h, z + .036f}, MetroSigns::digit[i == 0 ? 7 : i == 1 ? 1 : 4]);
+  }
+  for (float w : {-1.f, 1.f})
+    for (int i = 0; i < 2; i++) mf77Oval(m, w * (i ? .585f : .785f), 1.45f, .092f, .092f, 2, .012f, S(0x2a2d30, M_METAL, .35f, 0, .6f), 20);  // the rings of the lamps
+  m.st = S(0x24272a, M_PLAIN, .6f);
+  m.bbox({N - .10f, .86f, -.86f}, {N + .035f, .99f, .86f}, 1);
+  m.st = S(0xb4b8ba, M_METAL, .35f, 0, .8f);
+  for (float w : {-1.f, 1.f}) m.tube({{N + .01f, 1.02f, w * .74f}, {N + .05f, 1.04f, w * .74f}, {N + .05f, 1.20f, w * .74f}, {N + .01f, 1.22f, w * .74f}}, .012f, 5);  // to climb up by
+  m.st = S(0x17181a, M_PLAIN, .8f);
+  m.bbox({xe - .1f, .50f, -1.0f}, {N - .12f, .80f, 1.0f});
+  m.bbox({N - .2f, .42f, -.20f}, {N + .20f, .66f, .20f});  // the coupler
+}
+static void mf77Lamps(MB &m, bool tail) {
+  const float N = MF77.nose, e = tail ? .30f : .42f;
+  for (float w : {-1.f, 1.f})
+    for (int i = 0; i < 2; i++) {
+      const bool lit = tail ? i == 0 : true;
+      m.st = S(tail ? lit ? 0xff2a18 : 0x501410 : 0xfbf6e6, M_GLOW, .4f, lit ? e : 0.f);
+      const float z = w * (i ? .585f : .785f);
+      m.cyl({N + .013f, 1.45f, z}, {N + .030f, 1.45f, z}, .070f, .062f, 16);
+    }
+  m.st = S(0xffd87a, M_GLOW, .4f, .10f);  // where it goes, too far off to read
+  static const float wide[] = {.030f, .024f, .030f, .018f, .030f, .026f, .012f, .028f, .022f, .030f};
+  for (int i = 0; i < 10; i++) {
+    const float z = -.36f + i * .080f, h = i == 0 || i == 7 ? .052f : .040f;
+    m.bbox({mf77X(2.97f) + .012f, 2.93f, z - wide[i]}, {mf77X(2.97f) + .024f, 2.93f + h * 1.9f, z + wide[i]}, 1);
+  }
+  if (tail) return;
+  const float B = MF77.cab + .01f, F = MF77.floor;  // the driver
+  m.st = S(0x23344f, M_CLOTH, .85f);
+  m.ball({B + .28f, F + .80f, .33f}, {.12f, .30f, .18f}, 12, 8);
+  m.ball({B + .27f, F + 1.02f, .33f}, {.10f, .10f, .22f}, 12, 6);
+  for (float w : {-1.f, 1.f}) m.tube({{B + .28f, F + 1.02f, .33f + w * .20f}, {B + .42f, F + .80f, .33f + w * .24f}, {B + .72f, F + .74f, .33f + w * .14f}}, .042f, 7);
+  m.st = S(0x2a2f38, M_CLOTH, .85f);
+  for (float w : {-1.f, 1.f}) m.tube({{B + .26f, F + .56f, .33f + w * .09f}, {B + .62f, F + .58f, .33f + w * .10f}, {B + .66f, F + .10f, .33f + w * .10f}}, .062f, 7);
+  m.st = S(0xb98a68, M_PLAIN, .6f);
+  m.ball({B + .30f, F + 1.27f, .33f}, {.095f, .115f, .078f}, 12, 8);
+  for (float w : {-1.f, 1.f}) m.ball({B + .74f, F + .74f, .33f + w * .14f}, {.045f, .03f, .035f}, 8, 5);
+  m.st = S(0x2a2019, M_PLAIN, .8f);
+  m.ball({B + .275f, F + 1.31f, .33f}, {.098f, .10f, .084f}, 12, 8);
+}
+// The end of a car with glass in it: one sees into the next one.
+static void mf77End(MB &m, MB &g, float x, float w, const Finish &lin) {
+  const int K = CK_MF77;
+  const float F = MF77.floor, y0 = 1.80f, y1 = 2.78f;
+  const float y[] = {.92f, F, y0, y1, 2.96f, 3.09f, 3.20f, 3.34f, 3.44f, MF77.roof};
+  const Finish out = S(0x9aa0a4, M_PLAIN, .45f), black = S(0x101214, M_RUBBER, .7f), seam = S(0x8a8e90, M_PLAIN, .5f), chrome = S(0xc8ccd0, M_METAL, .18f, 0, 1);
+  auto part = [&](float px, float to, Finish f) {
+    for (int i = 0; i < 9; i++)
+      for (float s : {-1.f, 1.f}) {
+        const float a = mpSide(y[i], K), b = mpSide(y[i + 1], K);
+        if (i != 2) {
+          Dig::face(m, {px, y[i], 0}, {px, y[i], s * a}, {px, y[i + 1], s * b}, {px, y[i + 1], 0}, {to, 0, 0}, f);
+          continue;
+        }
+        Dig::face(m, {px, y0, s * .30f}, {px, y0, s * .47f}, {px, y1, s * .47f}, {px, y1, s * .30f}, {to, 0, 0}, f);
+        Dig::face(m, {px, y0, s * .98f}, {px, y0, s * a}, {px, y1, s * b}, {px, y1, s * .98f}, {to, 0, 0}, f);
+      }
+  };
+  part(x, w, out);
+  part(x - w * .05f, -w, lin);
+  const float xm = x - w * .025f;
+  for (int i = -1; i <= 1; i++) {
+    const float a = i ? i * .47f : -.30f, b = i ? i * .98f : .30f, z0 = std::min(a, b), z1 = std::max(a, b);
+    Dig::face(g, {xm, y0, z0}, {xm, y0, z1}, {xm, y1, z1}, {xm, y1, z0}, {-w, 0, 0}, S(0x30383a, M_PANE, .1f, 0, .05f));
+    m.st = black;
+    m.bbox({xm - .034f, y0 - .02f, z0 - .02f}, {xm + .034f, y0 + .012f, z1 + .02f});
+    m.bbox({xm - .034f, y1 - .012f, z0 - .02f}, {xm + .034f, y1 + .02f, z1 + .02f});
+    m.bbox({xm - .034f, y0, z0 - .02f}, {xm + .034f, y1, z0 + .012f});
+    m.bbox({xm - .034f, y0, z1 - .012f}, {xm + .034f, y1, z1 + .02f});
+  }
+  const float xi = x - w * .056f;
+  for (float z : {-.39f, .39f}) Dig::face(m, {xi, F, z - .010f}, {xi, F, z + .010f}, {xi, 2.90f, z + .010f}, {xi, 2.90f, z - .010f}, {-w, 0, 0}, seam);
+  Dig::face(m, {xi, 2.88f, -.40f}, {xi, 2.88f, .40f}, {xi, 2.90f, .40f}, {xi, 2.90f, -.40f}, {-w, 0, 0}, seam);
+  m.st = chrome;
+  m.cyl({xi - w * .04f, 1.60f, .33f}, {xi - w * .04f, 1.74f, .33f}, .012f, .012f, 6);
 }
 static void mfFront(MB &m, MB &g, int kind, float xe) {  // the skin drawn in towards the nose, ring by ring
   const Livery &c = liveryOf(kind);
@@ -39113,6 +39816,7 @@ static void mfFront(MB &m, MB &g, int kind, float xe) {  // the skin drawn in to
   m.bbox({N - .2f, .42f, -.20f}, {N + .20f, .66f, .20f});  // the coupler
 }
 static void mfLamps(MB &m, int kind, bool tail) {
+  if (kind == CK_MF77) return mf77Lamps(m, tail);
   const Rolling &q = rollingOf(kind);
   const unsigned on = tail ? 0xff2a18 : 0xf8f6ea;
   const float e = tail ? .28f : .42f;
@@ -39149,7 +39853,7 @@ static void mfLamps(MB &m, int kind, bool tail) {
 static void mfCar(MB &m, MB &g, bool cab, int line) {  // the frame as in mpCar
   const Rolling &q = gMetro.line[line].car;
   const int K = q.kind;
-  const bool old = oldCar(K);
+  const bool old = oldCar(K), m77 = K == CK_MF77;
   const Livery &c = liveryOf(K);
   const Finish low = S(c.low, M_PLAIN, .28f), up = S(c.up, M_PLAIN, .28f), band = S(c.band, M_PLAIN, .28f), lin = S(c.lining, M_PLAIN, .38f), grey = S(old ? 0xa4a8a6 : 0x1c2024, M_PLAIN, .4f), under = S(0x17181a, M_PLAIN, .8f),
                roof = S(c.roof, M_PLAIN, .5f), ceil_ = S(0xf0f0ea, M_PLAIN, .35f), chrome = S(0xc8ccd0, M_METAL, .18f, 0, 1), rubber = S(0x101012, M_RUBBER, .85f), glass = S(0x30383a, M_PANE, .1f, 0, .07f);
@@ -39159,6 +39863,12 @@ static void mfCar(MB &m, MB &g, bool cab, int line) {  // the frame as in mpCar
     const float lo = std::min(split, c.sill);
     mpBand(m, x0, x1, .92f, lo, s, 0, low, K);
     mpBand(m, x0, x1, lo, c.sill, s, 0, old ? up : low, K);
+    if (m77) {  // the grey strip along the foot, and dark rubber round the windows
+      mpBand(m, x0, x1, .93f, 1.24f, s, -.003f, S(0x868d93, M_PLAIN, .35f), K);
+      if (w1 > w0)
+        for (auto &e : {vec4{w0 - .05f, c.sill - .05f, w1 + .05f, c.sill}, vec4{w0 - .05f, c.head, w1 + .05f, c.head + .05f}, vec4{w0 - .05f, c.sill, w0, c.head}, vec4{w1, c.sill, w1 + .05f, c.head}})
+          mpBand(m, e.x, e.z, e.y, e.w, s, -.004f, rubber, K);
+    }
     mpBand(m, x0, w0, c.sill, c.head, s, 0, up, K);
     mpBand(m, w1, x1, c.sill, c.head, s, 0, up, K);
     if (lined) {
@@ -39169,7 +39879,10 @@ static void mfCar(MB &m, MB &g, bool cab, int line) {  // the frame as in mpCar
     if (w1 > w0) {
       mpHole(m, w0, w1, c.sill, c.head, s, in, grey, K);
       const float a = s * (side(c.sill) - .02f), b = s * (side(c.head) - .02f);
-      Dig::face(g, {w0, c.sill, a}, {w1, c.sill, a}, {w1, c.head, b}, {w0, c.head, b}, {0, 0, s}, glass);
+      if (m77)
+        mpBand(g, w0, w1, c.sill, c.head, s, .02f, glass, K);
+      else
+        Dig::face(g, {w0, c.sill, a}, {w1, c.sill, a}, {w1, c.head, b}, {w0, c.head, b}, {0, 0, s}, glass);
       if (old) {  // the upper part folds in
         const float y = lerp(c.sill, c.head, .64f), z = s * (side(y) - .02f);
         m.st = S(0xb4b8b8, M_METAL, .35f, 0, .7f);
@@ -39178,7 +39891,7 @@ static void mfCar(MB &m, MB &g, bool cab, int line) {  // the frame as in mpCar
     }
     for (float x : {x0, x1}) {
       const float d = x == x0 ? -1.f : 1.f;
-      Dig::face(m, {x, .92f, s * side(.92f)}, {x, .92f, s * (side(.92f) - in)}, {x, MP_DOOR, s * (side(MP_DOOR) - in)}, {x, MP_DOOR, s * side(MP_DOOR)}, {d, 0, 0}, grey);
+      mpEdge(m, x, .92f, MP_DOOR, s, 0, in, d, grey, K);
     }
   };
   for (float s : {-1.f, 1.f}) {
@@ -39189,9 +39902,9 @@ static void mfCar(MB &m, MB &g, bool cab, int line) {  // the frame as in mpCar
       Dig::face(m, {o - D, .92f, s * side(.92f)}, {o + D, .92f, s * side(.92f)}, {o + D, F, s * side(F)}, {o - D, F, s * side(F)}, {0, 0, s}, S(0x9a9da0, M_METAL, .4f, 0, .8f));
       Dig::face(m, {o - D, F + .002f, s * 1.0f}, {o + D, F + .002f, s * 1.0f}, {o + D, F + .002f, s * 1.22f}, {o - D, F + .002f, s * 1.22f}, {0, 1, 0}, S(0xa8abae, M_METAL, .35f, 0, .9f));
       Dig::face(m, {o - D, MP_DOOR, s * side(MP_DOOR)}, {o + D, MP_DOOR, s * side(MP_DOOR)}, {o + D, MP_DOOR, s * (side(MP_DOOR) - in)}, {o - D, MP_DOOR, s * (side(MP_DOOR) - in)}, {0, -1, 0}, grey);
-      const float w = old ? 1.40f : 1.62f, z0 = s * (side(3.0f) - in - .012f), z1 = s * (side(3.14f) - in - .05f);  // the line over the doors, on the newest train a screen
+      const float w = old || m77 ? 1.40f : 1.62f, z0 = s * (side(3.0f) - in - .012f), z1 = s * (side(3.14f) - in - .05f);  // the line over the doors, on the newest train a screen
       const vec3 p{o + s * w * .5f, 3.0f, z0};
-      m.st = S(0xffffff, M_SIGN, old ? .5f : .2f, old ? .05f : .16f);
+      m.st = S(0xffffff, M_SIGN, old || m77 ? .5f : .2f, old || m77 ? .05f : .16f);
       m.quadUV(p, p + vec3{-s * w, 0, 0}, p + vec3{-s * w, .15f, z1 - z0}, p + vec3{0, .15f, z1 - z0}, MetroSigns::strip[line]);
       a = o + D;
     }
@@ -39205,7 +39918,7 @@ static void mfCar(MB &m, MB &g, bool cab, int line) {  // the frame as in mpCar
     mpBand(m, -E, xi, c.head, MP_DOOR + .02f, s, in, lin, K);
     mpBand(m, -E, xe, MP_DOOR, 3.09f, s, 0, band, K);
     const float y[] = {3.09f, 3.20f, 3.34f, 3.44f, top};
-    for (int i = 0; i < 4; i++) Dig::face(m, {-E, y[i], s * side(y[i])}, {xe, y[i], s * side(y[i])}, {xe, y[i + 1], s * side(y[i + 1])}, {-E, y[i + 1], s * side(y[i + 1])}, {0, .6f, s}, roof);
+    for (int i = 0; i < 4; i++) Dig::face(m, {-E, y[i], s * side(y[i])}, {xe, y[i], s * side(y[i])}, {xe, y[i + 1], s * side(y[i + 1])}, {-E, y[i + 1], s * side(y[i + 1])}, {0, .6f, s}, m77 && !i ? band : roof);
     const float z0 = side(MP_DOOR) - in, ys = MP_DOOR, yc = MP_CEIL;
     Dig::face(m, {-E, ys, s * z0}, {xi, ys, s * z0}, {xi, 3.13f, s * .84f}, {-E, 3.13f, s * .84f}, {0, -1, -s}, lin);
     Dig::face(m, {-E, 3.13f, s * .84f}, {xi, 3.13f, s * .84f}, {xi, 3.20f, 0}, {-E, 3.20f, 0}, {0, -1, 0}, ceil_);
@@ -39226,7 +39939,7 @@ static void mfCar(MB &m, MB &g, bool cab, int line) {  // the frame as in mpCar
     }
     for (int i = 0; i < q.doors; i++)
       for (float k : {-1.f, 1.f}) m.cyl({q.door(i) + k * (D + .10f), 1.35f, s * 1.05f}, {q.door(i) + k * (D + .10f), 2.75f, s * .99f}, .014f, .014f, 6);
-    if (!old)  // screens between the doors, over the windows
+    if (!old && !m77)  // screens between the doors, over the windows
       for (int i = 0; i + 1 < q.doors; i++) {
         const float o = (q.door(i) + q.door(i + 1)) * .5f, z = s * (side(2.92f) - in - .03f);
         m.st = S(0xffffff, M_SIGN, .2f, .16f);
@@ -39238,7 +39951,7 @@ static void mfCar(MB &m, MB &g, bool cab, int line) {  // the frame as in mpCar
   for (int i = 0; i < q.doors; i++) {
     const float o = q.door(i);
     m.st = chrome;
-    if (old)
+    if (old || m77)
       m.cyl({o, F, 0}, {o, 3.2f, 0}, .019f, .019f, 9);
     else {
       m.cyl({o, F, 0}, {o, F + .75f, 0}, .021f, .021f, 9);
@@ -39252,7 +39965,7 @@ static void mfCar(MB &m, MB &g, bool cab, int line) {  // the frame as in mpCar
   int n = 0;
   for (auto &s : MetroNow::seats(K, cab)) {
     static const int tint[] = {0x2c5fae, 0x7ab648, 0x2c5fae, 0xb5303a, 0x7ab648, 0x2c5fae, 0xb5303a, 0x7ab648};
-    mpSeat(m, s, MetroSigns::cloth, c.shell, K == CK_MP73 ? 0x2f6f62 : old ? 0x5b3a2a : tint[n % 8]);
+    mpSeat(m, s, m77 ? MetroSigns::weave : MetroSigns::cloth, c.shell, m77 ? -1 : K == CK_MP73 ? 0x2f6f62 : old ? 0x5b3a2a : tint[n % 8]);
     n++;
   }
   // both ends: closed with a small door in it, or open
@@ -39267,6 +39980,10 @@ static void mfCar(MB &m, MB &g, bool cab, int line) {  // the frame as in mpCar
   for (float w : {-1.f, 1.f}) {
     const bool front = w > 0 && cab;
     const float x = front ? q.cab : w * E;
+    if (m77 && !front) {
+      mf77End(m, g, x, w, lin);
+      continue;
+    }
     if (front || !q.through) {
       end(x - w * .04f, -w, lin, 0);
       if (!front) end(x, w, S(0x4a4e50, M_PLAIN, .6f), 0);
@@ -39307,7 +40024,7 @@ static void mfCar(MB &m, MB &g, bool cab, int line) {  // the frame as in mpCar
         m.cyl({o + x, .43f, s * .79f}, {o + x, .43f, s * 1.02f}, .13f, .11f, 10);
       }
   }
-  if (cab) mfFront(m, g, K, xe);
+  if (cab) m77 ? mf77Front(m, g, xe) : mfFront(m, g, K, xe);
 }
 static void mfLeaf(MB &m, MB &g, float d, int K) {  // as mpLeaf
   const Rolling &q = rollingOf(K);
@@ -39318,6 +40035,12 @@ static void mfLeaf(MB &m, MB &g, float d, int K) {  // as mpLeaf
   const Finish low = S(c.low, M_PLAIN, .28f), up = S(c.door, M_PLAIN, .28f), inner = S(old ? 0xb9bcb8 : 0xe8eaec, M_PLAIN, .4f), frame = S(old ? 0x24282a : 0x15181b, M_PLAIN, .4f);
   auto band = [&](float p, float t, float y0, float y1, Finish f) { mpBand(m, p, t, y0, y1, 1, out, f, K); };
   auto lin = [&](float p, float t, float y0, float y1) { mpBand(m, p, t, y0, y1, 1, in, inner, K); };
+  if (K == CK_MF77) {  // a red grip by the edge, on the inside
+    m.st = S(0xa8202c, M_PLAIN, .35f);
+    const float x = e + d * .075f, z = mpSide(1.72f, K) - in - .02f;
+    m.bbox({x - .035f, 1.50f, z - .03f}, {x + .035f, 1.94f, z + .015f});
+    mpBand(m, x0, x1, .98f, 1.24f, 1, out - .003f, S(0x868d93, M_PLAIN, .35f), K);
+  }
   const float s = std::min(1.72f, h0);
   band(x0, x1, a, s, low);
   band(x0, x1, s, h0, up);
@@ -39331,10 +40054,14 @@ static void mfLeaf(MB &m, MB &g, float d, int K) {  // as mpLeaf
   const float za = mpSide(h0, K), zb = mpSide(h1, K);
   Dig::face(m, {g0, h0, za - out}, {g1, h0, za - out}, {g1, h0, za - in}, {g0, h0, za - in}, {0, 1, 0}, frame);
   Dig::face(m, {g0, h1, zb - out}, {g1, h1, zb - out}, {g1, h1, zb - in}, {g0, h1, zb - in}, {0, -1, 0}, frame);
-  for (float x : {g0, g1}) Dig::face(m, {x, h0, za - out}, {x, h0, za - in}, {x, h1, zb - in}, {x, h1, zb - out}, {x == g0 ? 1.f : -1.f, 0, 0}, frame);
-  Dig::face(m, {e, a, mpSide(a, K) - out}, {e, a, mpSide(a, K) - in}, {e, b, mpSide(b, K) - in}, {e, b, mpSide(b, K) - out}, {-d, 0, 0}, S(c.seal, M_RUBBER, .8f));
+  for (float x : {g0, g1}) mpEdge(m, x, h0, h1, 1, out, in, x == g0 ? 1.f : -1.f, frame, K);
+  mpEdge(m, e, a, b, 1, out, in, -d, S(c.seal, M_RUBBER, .8f), K);
+  mpEdge(m, e + d * w, a, b, 1, out, in, d, inner, K);
   mpBand(m, std::min(e, e + d * .035f), std::max(e, e + d * .035f), a, b, 1, out - .002f, S(c.seal, M_RUBBER, .7f), K);
-  Dig::face(g, {g0, h0, za}, {g1, h0, za}, {g1, h1, zb}, {g0, h1, zb}, {0, 0, 1}, S(0x30383a, M_PANE, .1f, 0, .07f));
+  if (K == CK_MF77)
+    mpBand(g, g0, g1, h0, h1, 1, 0, S(0x30383a, M_PANE, .1f, 0, .07f), K);
+  else
+    Dig::face(g, {g0, h0, za}, {g1, h0, za}, {g1, h1, zb}, {g0, h1, zb}, {0, 0, 1}, S(0x30383a, M_PANE, .1f, 0, .07f));
   if (old) {  // the latch one lifts
     m.st = S(0xc8ccd0, M_METAL, .25f, 0, .9f);
     const float x = e + d * .09f, z = mpSide(1.95f, K) + .03f;
@@ -39695,7 +40422,7 @@ struct World {
       for (int i = j < 14 ? -3 : -8; i < 0; i++) addTile(TK_JERSEY, i, j, -1960 + 175.f * i, -1960 + 175.f * (i + 1), -1500 + 135.f * j, -1500 + 135.f * (j + 1));
     for (size_t i = 0; i < gMetro.part.size(); i++) {
       const MetroPart &p = gMetro.part[i];
-      addTile(p.kind == 6 || p.kind == 7 ? TK_RAIL : TK_METRO, (int)i, p.kind, p.x0, p.x1, p.z0, p.z1);
+      addTile(p.kind == 6 || p.kind == 7 || p.kind == 9 || p.kind == 10 ? TK_RAIL : TK_METRO, (int)i, p.kind, p.x0, p.x1, p.z0, p.z1);
       if (p.kind != 4)
         for (auto &q : gMetro.portal) tile.back()->sky = std::min(tile.back()->sky, tile.back()->dist(q.p));
     }
@@ -53874,7 +54601,7 @@ static const char *const STOPS[][2] = {{"Javits Center", "j'AvIts s'entr"},     
                                        {"Boulevard East", "b'UlEvaRd 'ist"},     {"10 Av-47", "t'enT 'AvEnyu"},               {"8 Av-47", "'eItT 'AvEnyu"},
                                        {"Rockefeller", "R'akEfelr"},             {"Lexington-47", "l'eksINtEn, f'ORti s'evEn"}, {"2 Av-34", "s'ekEnd 'AvEnyu, T'rdi f'OR"},      {"7 Av-53", "s'evEnT 'AvEnyu, f'Ifti TR'i"},   {"3 Av-53", "T'rd 'AvEnyu, f'Ifti TR'i"},
                                        {"Bergenline", "b'rgEnlaIn"}, {"Union Hill", "y'unyEn h'Il"}, {"Rampart St", "R'AmpaRt stR'it"}, {"Airport", "'eRpORt"},
-                                       {"Valley Market", "v'Ali m'aRkIt"}, {"Temple Park", "t'empEl p'aRk"}, {"Hilltop", "h'Iltap"}, {"Pleasant Av", "pl'ezEnt 'AvEnyu"},             {"2 Av-41", "s'ekEnd 'AvEnyu, f'ORti w'Vn"},               {"", "l'Ast st'Op, t'rmInEs"}};
+                                       {"Valley Market", "v'Ali m'aRkIt"}, {"Temple Park", "t'empEl p'aRk"}, {"Hilltop", "h'Iltap"}, {"Pleasant Av", "pl'ezEnt 'AvEnyu"}, {"Pershing Road", "p'rSIN R'oUd"}, {"Liberty Pl", "l'IbErti pl'eIs"}, {"Bridge Plaza", "bR'IdZ pl'azE"},             {"2 Av-41", "s'ekEnd 'AvEnyu, f'ORti w'Vn"},               {"", "l'Ast st'Op, t'rmInEs"}};
 static const int STOPS_N = sizeof STOPS / sizeof *STOPS;
 
 // ---- the noises of the city, rendered once -----------------------------------
@@ -59207,7 +59934,7 @@ struct Ears {
         if (!mine)
           for (int c = 0; c < l.car.cars; c++) d = std::min(d, len(l.pose(t.s, c).p - eye));
         const float v = sat(t.v / l.vmax), g = (mine ? .62f : .95f * fall(d, 11)) * on;
-        if (g > o.rails) o.rails = g, o.railsV = v, o.railsK = l.car.tyres ? 0 : l.car.kind == CK_MF67 ? 1 : l.car.kind == CK_MI09 ? .6f : .35f;
+        if (g > o.rails) o.rails = g, o.railsV = v, o.railsK = l.car.tyres ? 0 : l.car.kind == CK_MF67 ? 1 : l.car.kind == CK_MF77 ? .75f : l.car.kind == CK_MI09 ? .6f : .35f;
       }
     }
   }
@@ -76019,7 +76746,7 @@ struct MetroArt {
           m.X = X;
           m.st = S(0x2a2c30, M_METAL, .4f);
           m.box({0, 0, 0}, {.050f, .27f, .72f});
-          for (float g : {-.5f, .5f}) m.cyl({0, .25f, g}, {0, q.rer() ? 2.4f : q.outside() ? 1.6f : 1.9f, g}, .014f, .014f, 5, false);
+          for (float g : {-.5f, .5f}) m.cyl({0, .25f, g}, {0, q.rer() ? 2.4f : q.look == LK_OPEN ? 1.0f : q.outside() ? 1.6f : 1.9f, g}, .014f, .014f, 5, false);
         }
       }
   }
@@ -77069,9 +77796,9 @@ static void metroDoors(float dt) {
   const vec3 p = b->P.at({q.nearest(l.x), 2.4f, b->side * q.half});
   auto past = [&](float t) { return z < t && a >= t; };
   const int kind = q.kind;
-  const float pitch = oldCar(kind) ? .80f : kind == CK_MF19 ? 1.12f : kind == CK_MI09 ? .88f : 1, loud = oldCar(kind) ? 1.f : kind == CK_MF19 ? .6f : .8f;
+  const float pitch = oldCar(kind) ? .80f : kind == CK_MF77 ? .90f : kind == CK_MF19 ? 1.12f : kind == CK_MI09 ? .88f : 1, loud = oldCar(kind) || kind == CK_MF77 ? 1.f : kind == CK_MF19 ? .6f : .8f;
   if (past(MetroLine::OPEN)) noiseAt(SX_SLIDE, p, loud, pitch);
-  if (past(MetroLine::TONE)) noiseAt(oldCar(kind) ? SX_TONE_OLD : kind == CK_MF19 ? SX_TONE_NEW : kind == CK_MI09 ? SX_TONE_RER : SX_TONE, p, .6f);
+  if (past(MetroLine::TONE)) noiseAt(oldCar(kind) || kind == CK_MF77 ? SX_TONE_OLD : kind == CK_MF19 ? SX_TONE_NEW : kind == CK_MI09 ? SX_TONE_RER : SX_TONE, p, .6f);
   if (past(MetroLine::SHUT)) noiseAt(SX_SLIDE, p, loud, pitch * .93f);
   if (oldCar(kind) && past(MetroLine::SHUT + MetroLine::SHUTS - .1f)) noiseAt(SX_DOOR, p, .5f, .8f);  // they slam
 }
@@ -77112,7 +77839,7 @@ struct Riders {
     auto &o = all[kind * 2 + cab];
     if (!o.empty()) return o;
     const Rolling &q = rollingOf(kind);
-    const float F = q.floor, aisle = kind == CK_MP05 ? .23f : kind == CK_MI09 ? 0 : .185f;
+    const float F = q.floor, aisle = kind == CK_MP05 ? .23f : kind == CK_MI09 || kind == CK_MF77 ? 0 : .185f;
     for (auto &s : MetroNow::seats(kind, cab)) {
       const float zm = (s.z0 + s.z1) * .5f, xm = (s.x0 + s.x1) * .5f, wall = sgn(zm);
       const int n = s.back ? (s.z1 - s.z0 > .6f ? 2 : 1) : std::max(1, (int)((s.x1 - s.x0) / .5f));
@@ -77176,6 +77903,27 @@ struct Riders {
 
   // Down from the street to a platform (side p, 1 right), by one of the ways in.
   static void wayIn(const MetroStation &s, float p, uint32_t h, Road &o, bool down) {
+    if (s.look == LK_OPEN) {  // along the street, over the square and through an open bay; to the far side by the footbridge
+      static const float bay[] = {-27.1f, -3.9f, 3.9f, 27.1f};
+      const float a = part(mix(h, 5, 5)) - .5f, b = part(mix(h, 6, 7)) - .5f, c = (p > 0 ? bay[h % 4] : bay[0]) + (h >> 4 & 1 ? .97f : -.97f), y = s.y;
+      auto go = [&](float u, float v, float y_, int kind = 0) {
+        const vec2 q = MetroMap::place(s, u, v);
+        o.to({q.x, y_, q.y}, kind);
+      };
+      go(h >> 5 & 1 ? -77 : 30.4f, 23.2f + a, y);
+      go(c + b * 3, 21.2f + a, y);
+      go(c, 9.2f, y);
+      go(c, 6.2f, y);
+      if (p > 0) return go(c + b, 5.0f, y);
+      go(c - 2, 5.0f + a * .3f, y);
+      const float v = (down ? 5.55f : 4.95f) + a * .2f, xt = -s.half - 2.5f;
+      for (float w : {1.f, -1.f}) {
+        go(xt + (w > 0 ? .3f : -5.5f), w * v, w > 0 ? y : y + 3.3f);
+        go(xt + (w > 0 ? -5.5f : .3f), w * v, w > 0 ? y + 3.3f : y, 1);
+        if (w > 0) go(xt - 6.6f + b, v - .6f, y + 3.3f), go(xt - 6.6f + b, .6f - v, y + 3.3f);
+      }
+      return go(-s.half + 1.5f, -4.9f, y);
+    }
     std::vector<std::pair<int, int>> in;
     for (int e = 0; e < 2; e++)
       for (int w : {1, -1})
@@ -90145,6 +90893,15 @@ struct Chart {
         }
       }
     rect(CablePark::X0, CablePark::Z0, CablePark::X1, CablePark::Z1, C(0x3d4a34));  // the park at the cable line
+    for (auto &l : gMetro.line)  // where Line 8 runs in the open, with its square
+      if (const MetroStation &q = gMetro.stn[l.stop[0].station]; q.look == LK_OPEN) {
+        rect(q.x - 31, q.z - 25, q.x + 78, q.z - 8, C(0x5d5a58));
+        rect(q.x - q.half, q.z - 8, q.x + q.half + 3, q.z + 7, C(0x6a6770));
+        for (float s = 0; s < l.tr.total; s += 4) {
+          const vec3 a = l.tr.at(s), b = l.tr.at(std::min(s + 4, l.tr.total)), n = norm(cross(b - a, vec3{0, 1, 0})) * 1.3f;
+          if (a.x > Cutting::X0 && a.z > Cutting::Z0 && a.y > NJ_Y - 8) fill({{a.x - n.x, a.z - n.z}, {b.x - n.x, b.z - n.z}, {b.x + n.x, b.z + n.z}, {a.x + n.x, a.z + n.z}}, C(0x27252a));
+        }
+      }
     {  // the airport
       typedef Airport A;
       rect(A::X0, A::Z0, A::X1, A::Z1, C(0x34452f));
@@ -90356,6 +91113,11 @@ struct Chart {
             const StairMouth m = MetroMap::mouthOf(q, e, w);
             fixed.push_back({{(m.x0 + m.x1) * .5f, q.land, (m.z0 + m.z1) * .5f}, gMetro.line[q.line].col, BI_METRO, false, q.name, gMetro.line[q.line].name, gMetro.line[q.line].ink});
           }
+    for (auto &q : gMetro.stn)
+      if (q.look == LK_OPEN) {  // no stairs: one walks in from the square
+        const vec2 p = MetroMap::place(q, 0, 10);
+        fixed.push_back({{p.x, q.land, p.y}, gMetro.line[q.line].col, BI_METRO, false, q.name, gMetro.line[q.line].name, gMetro.line[q.line].ink});
+      }
     for (auto &l : gTram.line)
       for (auto &q : l.stop) fixed.push_back({l.place(q.at, 0), l.col, BI_METRO, false, q.name, l.name, l.ink});
     for (auto &q : gLift.stop) fixed.push_back({q.p, LiftMap::COL, BI_METRO, false, q.name, "C1", 0xffffff});
@@ -90753,18 +91515,19 @@ struct Chart {
   void layPlan() {
     track = {{"T3a", {{4, .5f}, {4, 5.9f}}, {4, .06f}, {4.42f, 5.9f}},
              {"T9", {{4, 6.3f}, {13, 6.3f}}, {13.42f, 6.3f}, {13.42f, 6.3f}},
-             {"C1", {{2.02f, 3.1f}, {2.02f, 4.05f}, {1.72f, 4.35f}, {.95f, 4.35f}, {.95f, 5.1f}, {2.15f, 6.3f}, {3.0f, 6.3f}}, {.52f, 4.35f}, {.52f, 4.35f}},
-             {"6", {{-1.1f, 2.1f}, {-1.1f, 2.9f}, {-.4f, 3.6f}, {.95f, 3.6f}, {1.95f, 2.6f}, {7.7f, 2.6f}, {8.1f, 2.2f}, {9.5f, 2.2f}, {9.9f, 2.6f}, {10.6f, 2.6f}}, {-1.52f, 2.02f}, {11.02f, 2.6f}},
+             {"C1", {{2.2f, 3.1f}, {2.2f, 3.3f}, {1.9f, 3.6f}, {1.5f, 3.6f}, {1.5f, 5.35f}, {2.45f, 6.3f}, {3.0f, 6.3f}}, {1.16f, 4.55f}, {1.16f, 4.55f}},
+             {"6", {{-1.1f, 2.1f}, {-1.1f, 2.9f}, {-.4f, 3.6f}, {1.05f, 3.6f}, {2.05f, 2.6f}, {7.7f, 2.6f}, {8.1f, 2.2f}, {9.5f, 2.2f}, {9.9f, 2.6f}, {10.6f, 2.6f}}, {-1.52f, 2.02f}, {11.02f, 2.6f}},
              {"10", {{10.6f, .5f}, {10.6f, .8f}, {11.3f, 1.5f}, {11.3f, 1.7f}, {10.6f, 2.4f}, {10.6f, 4.9f}, {11.6f, 5.9f}, {12.4f, 5.9f}}, {10.6f, .06f}, {12.82f, 5.9f}},
              {"12", {{6.9f, .5f}, {6.9f, .8f}, {7.6f, 1.5f}, {7.6f, 1.7f}, {6.9f, 2.4f}, {6.9f, 4.9f}, {7.9f, 5.9f}, {8.7f, 5.9f}}, {6.9f, .06f}, {9.12f, 5.9f}},
              {"1", {{5.75f, 5.25f}, {6.9f, 4.1f}, {7.5f, 4.1f}, {8, 3.6f}, {9.5f, 3.6f}, {10, 4.1f}, {11.2f, 4.1f}, {12.5f, 2.8f}}, {5.75f, 5.68f}, {12.5f, 2.36f}},
              {"14", {{-.75f, 5.0f}, {-1.0f, 5.0f}, {-1.6f, 4.4f}, {-1.6f, 2.6f}, {-1.1f, 2.1f}, {-1.1f, 1.75f}, {-.35f, 1.0f}, {.6f, 1.0f}, {1.1f, .5f}, {1.9f, .5f}}, {-.95f, 5.4f}, {2.24f, .5f}},
-             {"A", {{-.75f, 5.0f}, {-.45f, 5.0f}, {.95f, 3.6f}, {1.75f, 4.4f}, {12, 4.4f}, {12.5f, 4.9f}}, {-.55f, 5.4f}, {12.92f, 4.9f}}};
+             {"8", {{.75f, 5.0f}, {.75f, 1.89f}, {1.9f, .74f}}, {.75f, 5.42f}, {2.24f, .86f}},
+             {"A", {{-.75f, 5.0f}, {-.45f, 5.0f}, {.55f, 4.0f}, {1.35f, 4.0f}, {1.75f, 4.4f}, {12, 4.4f}, {12.5f, 4.9f}}, {-.55f, 5.4f}, {12.92f, 4.9f}}};
     const float R = .16f;
     stop = {{"6", "Rampart St", -1.1f, 2.1f, .2f, 0, -1, true},
-            {"6", "Union Hill", -.05f, 3.6f, 0, -.24f, 0, true},
-            {"6", "Bergenline", .95f, 3.6f, 0, 0, 0, false},
-            {"6", "Boulevard East", 1.45f, 3.1f, -R, -.06f, 1, true},
+            {"6", "Union Hill", -.05f, 3.6f, 0, .24f, 0, true},
+            {"6", "Bergenline", .75f, 3.6f, 0, 0, 0, false},
+            {"6", "Boulevard East", 1.55f, 3.1f, -.10f, .26f, 0, true},
             {"6", "10 Av-47 St", 5.3f, 2.6f, 0, -.24f, 0, true},
             {"6", "8 Av-47 St", 6.9f, 2.6f, .2f, .24f, -1, true},
             {"6", "Rockefeller Center", 8.8f, 2.2f, 0, -.24f, 0, true},
@@ -90791,7 +91554,12 @@ struct Chart {
             {"14", "Temple Park", .15f, 1.0f, 0, .26f, 0, true},
             {"14", "Hilltop", .85f, .75f, .2f, .1f, -1, true},
             {"14", "Pleasant Av", 1.9f, .5f, -.1f, -.24f, 0, true},
-            {"A", "Bergenline", .95f, 3.6f, 0, -.24f, 0, true},
+            {"A", "Bergenline", .75f, 4.0f, -.2f, -.64f, 1, true},
+            {"8", "Pershing Road", .75f, 5.0f, 0, 0, 0, false},
+            {"8", "Bergenline", .75f, 3.6f, 0, 0, 0, false},
+            {"8", "Liberty Pl", .75f, 2.75f, .2f, 0, -1, true},
+            {"8", "Bridge Plaza", .75f, 2.1f, .2f, 0, -1, true},
+            {"8", "Pleasant Av", 1.9f, .74f, 0, 0, 0, false},
             {"A", "Times Square", 6.9f, 4.4f, 0, 0, 0, false},
             {"A", "Grand Central", 10.6f, 4.4f, 0, 0, 0, false},
             {"A", "2 Av-41 St", 12.5f, 4.9f, 0, .26f, 0, true}};
@@ -90801,8 +91569,8 @@ struct Chart {
         if (l.ns && i < 6) stop.push_back({l.name, l.stop[i].name, 4, ty[i], -.2f, 0, 1, true, l.place(l.stop[i].at, 0)});
         if (!l.ns && i < 8) stop.push_back({l.name, l.stop[i].name, tx[i], 6.3f, 0, .24f, 0, true, l.place(l.stop[i].at, 0)});
       }
-    static const float cx[] = {3.0f, .95f, .95f, 2.02f}, cy[] = {6.3f, 5, 4.35f, 3.1f};
-    for (int i = 0; i < 4; i++) stop.push_back({"C1", gLift.stop[i].name, cx[i], cy[i], i ? -.2f : 0, i ? 0 : .24f, i ? 1 : 0, i < 2, gLift.stop[i].p});
+    static const float cx[] = {3.0f, 1.5f, 1.5f, 2.2f}, cy[] = {6.3f, 5, 3.6f, 3.1f};
+    for (int i = 0; i < 4; i++) stop.push_back({"C1", gLift.stop[i].name, cx[i], cy[i], i ? .2f : 0, i ? 0 : .24f, i ? -1 : 0, i < 2, gLift.stop[i].p});
     std::vector<Stn> ok;
     for (auto &q : stop) {  // the plan knows the order of a line's stops, the metro where they are and what they are called
       if (inTown(q)) {
@@ -90981,8 +91749,8 @@ struct Chart {
     const float kw = std::min(1180.f, W_ - 48);
     ink.box(kx, ky, kw, 68, 7, Ink::C(0xe7e2d3));
     int k = 0;
-    const float cw = kw * .162f;
-    for (const char *tag : {"1", "6", "10", "12", "14", "A", "T3a", "T9", "C1"}) {
+    const float cw = kw * .165f;
+    for (const char *tag : {"1", "6", "8", "10", "12", "14", "A", "T3a", "T9", "C1"}) {
       const Stn *u = nullptr, *v = nullptr;
       for (auto &l : track)
         if (!strcmp(l.tag, tag))
@@ -90993,10 +91761,10 @@ struct Chart {
             }
       const float x = kx + 28 + (k / 2) * cw, y = ky + 20 + (k % 2) * 28;
       bullet({x, y}, tag, 18);
-      if (u && v) ink.fit(FN_BODY, 14.5f, x + 22, y, navy, std::string(u->name) + " to " + v->name, cw - 36, -1);
+      if (u && v) ink.fit(FN_BODY, 14.5f, x + 22, y, navy, std::string(u->name) + " to " + v->name, cw - 44, -1);
       k++;
     }
-    const float sx = kx + 24 + 5 * cw;
+    const float sx = kx + 30 + 5 * cw;
     ink.disc(sx, ky + 20, 9, black);
     ink.disc(sx, ky + 20, 6, white);
     ink.fit(FN_BODY, 14.5f, sx + 18, ky + 20, navy, "Change underground", kw - 5 * cw - 50, -1);

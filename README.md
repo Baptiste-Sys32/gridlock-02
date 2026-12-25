@@ -58,18 +58,19 @@ Press **G** to grab your skateboard, **W** to push and **Space** to ollie. Land 
 
 ## The metro
 
-A metro modelled on Paris runs under the city: six lines that bend, climb and dive between their stations. Walk down the stairs, wait for the doors to open and step in; there is no key to press. While the doors are shut nobody gets on or off. At the end of a line the train goes into the tunnel, turns round and comes back, and you can stay on board.
+A metro modelled on Paris runs under the city: seven lines that bend, climb and dive between their stations. Walk down the stairs, wait for the doors to open and step in; there is no key to press. While the doors are shut nobody gets on or off. At the end of a line the train goes into the tunnel, turns round and comes back, and you can stay on board.
 
 | Line | Modelled on | Stops |
 | --- | --- | --- |
 | **1** | Driverless MP 05, platform doors | Javits Center, Times Square, Bryant Park, Grand Central, 2 Av-45 |
 | **6** | MP 73 on tyres, over the Hudson on a bridge | Rampart St, Union Hill, Bergenline, Boulevard East (all New Jersey), 10 Av-47 (at the skate block), 8 Av-47, Rockefeller, Lexington-47 |
+| **8** | MF 77: five white cars with bulging sides and a blue front | Pershing Road (in the open, beside the C1), Bergenline, Liberty Pl, Bridge Plaza, Pleasant Av (all New Jersey) |
 | **10** | MF 19, the newest trains | 59 Street, 3 Av-53, Lexington-47, Grand Central, 2 Av-34 |
 | **12** | MF 67, the old classic | Columbus Circle, 7 Av-53, 8 Av-47, Times Square, 5 Av-34 |
 | **14** | Driverless MP 05, platform doors | Airport, Rampart St, Valley Market, Temple Park, Hilltop, Pleasant Av (all New Jersey) |
 | **RER A** | Double-deck MI 09, under the river from one side of the map to the other | Airport, Bergenline (both New Jersey), Times Square, Grand Central, 2 Av-41 |
 
-Change lines on foot, underground, at Times Square (1, 12, RER A), Grand Central (1, 10, RER A), 8 Av-47 (6, 12), Lexington-47 (6, 10), Bergenline (6, RER A), Rampart St (6, 14) and Airport (14, RER A). Yellow signs and coloured lines on the floor show the way. The ticket halls have small shops, murals and, in some of them, somebody playing the keyboard.
+Change lines on foot, underground, at Times Square (1, 12, RER A), Grand Central (1, 10, RER A), 8 Av-47 (6, 12), Lexington-47 (6, 10), Bergenline (6, 8, RER A), Pleasant Av (8, 14), Rampart St (6, 14) and Airport (14, RER A). Pershing Road on Line 8 is a short walk along the square from the cable line's station of the same name. Yellow signs and coloured lines on the floor show the way. The ticket halls have small shops, murals and, in some of them, somebody playing the keyboard.
 
 ## Trams and the cable line
 
