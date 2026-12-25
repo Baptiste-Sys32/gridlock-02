@@ -174,6 +174,96 @@ inline void RoadMap::build() {
 // Who may go where at a junction, and in which lane.
 inline void RoadMap::turns() {
   const Paris &P = paris();
+  // The way across a junction is one curve. Where two streets meet at a narrow angle it would lead over the corner of the block between them:
+  // there a car goes straight on as far as it takes, bends, and goes straight into the other street.
+  auto over = [&](const std::vector<vec3> &p) {  // metres over a pavement, and a third of those where only one side of the car is
+    float w = 0;
+    for (size_t k = 1; k < p.size(); k++) {
+      const vec3 e = p[k] - p[k - 1];
+      const float L = len(e);
+      if (L < 1e-3f) continue;
+      const vec2 r = vec2{-e.z, e.x} * (.8f / L);
+      const int n = std::max(1, (int)(L / .5f));
+      for (int i = 0; i < n; i++) {
+        const vec3 q = p[k - 1] + e * ((i + .5f) / n);
+        float y;
+        if (P.deck({q.x, q.z}, y)) continue;
+        if (P.zone(q.x, q.z) >= 0) w += L / n; else if (P.zone(q.x + r.x, q.z + r.y) >= 0 || P.zone(q.x - r.x, q.z - r.y) >= 0) w += L / n * .33f;
+      }
+    }
+    return w;
+  };
+  auto tight = [](const std::vector<vec3> &p) {  // how much of it is tighter than a car can steer
+    float t = 0;
+    for (size_t k = 1; k + 1 < p.size(); k++) {
+      const vec3 u = flat(p[k] - p[k - 1]), v = flat(p[k + 1] - p[k]);
+      t += std::max(0.f, fabsf(atan2f(u.x * v.z - u.z * v.x, dot(u, v))) - (len(u) + len(v)) * .5f / 4.6f);
+    }
+    return t;
+  };
+  auto sweep = [](const std::vector<vec3> &p) {  // how far round it goes
+    float t = 0;
+    for (size_t k = 1; k + 1 < p.size(); k++) {
+      const vec3 u = flat(p[k] - p[k - 1]), v = flat(p[k + 1] - p[k]);
+      t += atan2f(u.x * v.z - u.z * v.x, dot(u, v));
+    }
+    return fabsf(t);
+  };
+  auto tie = [&](int a, int b, int nd, int turn) {
+    link(a, b, nd, turn);
+    const float was = over(lane.back().p);
+    if (was < .9f) return;
+    const vec3 p0 = lane[a].p.back(), p1 = lane[b].p[0], d0 = norm(p0 - lane[a].p[lane[a].p.size() - 2]), d1 = norm(lane[b].p[1] - p1);
+    const float first = lane.back().len;
+    float best = 1e9f;
+    std::vector<vec3> way, o;
+    if (turn == 2) {  // back where he came from, in a smaller circle
+      const vec3 n{-d0.z, 0, d0.x}, mid = (p0 + p1) * .5f;
+      for (float R : {4.9f, 4.2f, 3.6f, 3.f})
+        for (float F = 1; F < 24; F += 1) {
+          const vec3 c = mid + d0 * F, A = c + n * R, B = c - n * R;
+          auto curve = [&](vec3 u, vec3 v, vec3 du, vec3 dv) {
+            const float h = len(v - u) * .4f;
+            for (int i = 0; i <= 6; i++) {
+              const float t = i / 6.f, w = 1 - t;
+              o.push_back(u * (w * w * w) + (u + du * h) * (3 * w * w * t) + (v - dv * h) * (3 * w * t * t) + v * (t * t * t));
+            }
+          };
+          o.clear();
+          curve(p0, A, d0, d0);
+          for (int i = 1; i < 10; i++) o.push_back(c + n * (cosf(PI * i / 10) * R) + d0 * (sinf(PI * i / 10) * R));
+          curve(B, p1, d0 * -1.f, d1);
+          if (const float cost = over(o) * 3 + tight(o) * 6 + F * .05f; cost < best) best = cost, way = o;
+        }
+      if (over(way) > was - .5f) return;
+      lane.back().p = way;
+      seal(lane.back());
+      return;
+    }
+    for (float s0 = 0; s0 <= 30; s0 += 2)
+      for (float s1 = 0; s1 <= 30; s1 += 2) {
+        const vec3 A = p0 + d0 * s0, B = p1 - d1 * s1;
+        const float L = len(B - A), h = L * (turn ? .52f : .33f);
+        if (L < 1) continue;
+        o.clear();
+        if (s0 > 0) o.push_back(p0);
+        for (int i = 0; i <= 9; i++) {
+          const float t = i / 9.f, u = 1 - t;
+          o.push_back(A * (u * u * u) + (A + d0 * h) * (3 * u * u * t) + (B - d1 * h) * (3 * u * t * t) + B * (t * t * t));
+        }
+        if (s1 > 0) o.push_back(p1);
+        float run = 0;
+        for (size_t k = 1; k < o.size(); k++) run += len(o[k] - o[k - 1]);
+        if (run > first + 12) continue;  // not along another street
+        float cost = run * .1f + tight(o) * 6;
+        if (cost >= best) continue;
+        cost += over(o) * 3;
+        if (cost < best) best = cost, way = o;
+      }
+    if (way.empty() || over(way) > was - .5f) return;
+    lane.back().p = way;
+    seal(lane.back());
+  };
   for (int nd = 0; nd < (int)node.size(); nd++) {
     struct Arm {
       int road;
@@ -208,7 +298,10 @@ inline void RoadMap::turns() {
         at(b.l[0], 0, &db);
         const vec3 e = lane[b.l[b.l.size() / 2]].p[0] - lane[a.l[a.l.size() / 2]].p.back();
         float ang = atan2f(da.x * db.z - da.z * db.x, dot(flat(da), flat(db)));
-        if (fabsf(ang) > 2.6f && len(flat(e)) < 9) continue;  // straight back beside itself
+        if (fabsf(ang) > 2.6f && len(flat(e)) < 9) {  // straight back beside itself: only where nothing else is left
+          if (!back) back = &b;
+          continue;
+        }
         w.push_back({&b, ang, ang > 0 ? 1 : -1});
       }
       // the arm that carries on: on a roundabout its next piece, else the one most nearly ahead
@@ -220,7 +313,8 @@ inline void RoadMap::turns() {
         }
       if (ahead >= 0) w[ahead].turn = 0;
       if (w.empty()) {
-        if (back) link(a.l[0], back->l[0], nd, 2);
+        if (back)
+          for (int i = 0; i < (int)a.l.size(); i++) tie(a.l[i], back->l[std::min(i, (int)back->l.size() - 1)], nd, 2);
         continue;
       }
       std::sort(w.begin(), w.end(), [](const Way &p, const Way &q) { return p.ang < q.ang; });
@@ -240,7 +334,7 @@ inline void RoadMap::turns() {
               const float side = fabsf((i + .5f) / m - (j + .5f) / n) * 2 + fabsf(dot(lane[q.to->l[j]].p[0] - lane[a.l[i]].p.back(), rt)) * .1f;
               if (side < bd) bd = side, best = j;
             }
-            link(a.l[i], q.to->l[best], nd, 0);
+            tie(a.l[i], q.to->l[best], nd, 0);
           }
         } else {
           // without a way ahead the lanes share the two sides out; with one, only the outer ones turn
@@ -251,7 +345,7 @@ inline void RoadMap::turns() {
           if (ahead < 0 && !(lefts && rights)) k = m;
           for (int i = 0; i < std::min(k, m); i++) {
             const int from = q.turn > 0 ? m - 1 - i : i, to = q.turn > 0 ? std::max(0, n - 1 - i) : std::min(n - 1, i);
-            link(a.l[from], q.to->l[to], nd, q.turn);
+            tie(a.l[from], q.to->l[to], nd, q.turn);
           }
         }
       }
@@ -261,8 +355,31 @@ inline void RoadMap::turns() {
           for (auto &q : w)
             if (fabsf(q.ang) < fabsf(b->ang)) b = &q;
           const int i = (int)(std::find(a.l.begin(), a.l.end(), l) - a.l.begin());
-          link(l, b->to->l[std::min((int)b->to->l.size() - 1, i)], nd, b->turn);
+          tie(l, b->to->l[std::min((int)b->to->l.size() - 1, i)], nd, b->turn);
         }
     }
   }
+  // What still leads over a pavement, or round in a loop, is a hairpin round the tip of a block. Nobody drives that, unless it is the only way in or out.
+  std::vector<int> into(lane.size()), from(lane.size(), -1), now(lane.size());
+  for (int i = 0; i < (int)lane.size(); i++)
+    for (int t : lane[i].next) into[t]++, from[t] = i;
+  std::vector<char> gone(lane.size());
+  for (int i = 0; i < (int)lane.size(); i++) {
+    const Lane &l = lane[i];
+    if (!l.link || l.turn == 2 || from[i] < 0) continue;
+    int left = 0;
+    for (int t : lane[from[i]].next) left += !gone[t];
+    if (left < 2 || into[l.next[0]] < 2 || (over(l.p) < 2.5f && sweep(l.p) < 3.5f)) continue;
+    gone[i] = 1, into[l.next[0]]--;
+  }
+  int n = 0;
+  for (int i = 0; i < (int)lane.size(); i++) now[i] = gone[i] ? -1 : n++;
+  for (int i = 0; i < (int)lane.size(); i++)
+    if (!gone[i]) {
+      auto &v = lane[i].next;
+      for (int &t : v) t = now[t];
+      v.erase(std::remove(v.begin(), v.end(), -1), v.end());
+      if (now[i] != i) lane[now[i]] = std::move(lane[i]);
+    }
+  lane.resize(n);
 }

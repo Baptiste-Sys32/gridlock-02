@@ -429,7 +429,15 @@ struct City {
           vec2 at;
           for (int i = 0; i < m; i++) {
             const vec2 p = a.p[i], q = a.p[(i + 1) % m], h = (p + q) * .5f, n = norm(vec2{q.y - p.y, p.x - q.x}) * (Paris::size(a.p) > 0 ? 1.6f : -1.6f);
-            if (const float L = len(q - p); L > best && P.zone(h.x + n.x, h.y + n.y) >= 0 && soilAt(h.x + n.x * 1.5f, h.y + n.y * 1.5f) == PAVED) best = L, at = h;
+            if (const int k = P.zone(h.x + n.x, h.y + n.y); k < Paris::ROAD || (k >= 0 && soilAt(h.x + n.x * 1.5f, h.y + n.y * 1.5f) != PAVED)) continue;
+            const vec2 o = norm(n);
+            float s = 1;  // a street in front of it, and no houses between
+            while (s < 26 && P.zone(h.x + o.x * s, h.y + o.y * s) != Paris::ROAD) s += 1;
+            bool built = s >= 26;
+            for (auto &f : P.front)
+              if (!built && h.x > f.lo.x - 26 && h.x < f.hi.x + 26 && h.y > f.lo.y - 26 && h.y < f.hi.y + 26)
+                for (float w = 1; w < s && !built; w += 1) built = Paris::inside(f.p, h + o * w);
+            if (const float L = len(q - p) + (built ? 0 : 1000); L > best) best = L, at = h;
           }
           if (best > 6) gate.push_back({at, 2.6f});
         }
@@ -613,6 +621,9 @@ struct City {
               if (r.chance(.13f)) continue;  // a gap, a bush that has gone
               const vec2 p = at(x + r.r(-.12f, .12f), from + (k + .5f) * (ROW + gap));
               if (!open(p, 3.6f, 1.6f)) continue;
+              float sx, sz;
+              P.tilt(p.x, p.y, &sx, &sz);
+              if (sx * sx + sz * sz > .25f * .25f) continue;  // too steep: grass
               const float f = r.f();
               Tomb o{p, atan2f(v.y, v.x) + (k & 1 ? PI : 0) + r.r(-.02f, .02f), r.r(.8f, 1.2f), (uint8_t)(f < .30f ? 0 : f < .66f ? 1 : f < .84f ? 2 : f < .96f ? 3 : 4), (uint8_t)r.i(6)};
               if (const int g = tileOf(p.x, p.y); g >= 0) tomb[g].push_back(o), tombs++;
@@ -809,6 +820,7 @@ struct City {
           if (it != key.end() && it->first == k) continue;  // the way to a hole and back
           if (!ccw) std::swap(a, b);
         }
+        if (P.atLock(a, b)) continue;
         const float L = len(b - a);
         const int c = std::max(1, (int)ceilf(L / 24));
         for (int k = 0; k < c; k++) {

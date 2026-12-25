@@ -78,7 +78,9 @@ inline void Chart::build() {
     }
   };
   // the parks first and what lies in them after all of them: a park may belong to another square than its lawns
-  squares(P.cover, ink, [](const Paris::Area &a) { return a.kind != Paris::LAWN && a.kind != Paris::WOOD; });
+  squares(P.cover, ink, [](const Paris::Area &a) { return a.kind == Paris::PARK || a.kind == Paris::GRAVES; });
+  squares(P.cover, ink, [](const Paris::Area &a) { return a.kind == Paris::TRACKS; });
+  squares(P.cover, ink, [](const Paris::Area &a) { return a.kind == Paris::SQUARE; });
   squares(P.cover, ink, [](const Paris::Area &a) { return a.kind == Paris::LAWN || a.kind == Paris::WOOD; });
   for (int t = 0; t < City::TX * City::TZ; t++) {  // the lanes of the cemeteries
     const auto &v = city().aisle[t];

@@ -189,10 +189,21 @@ struct Paris {
     }
     return wet & 2 ? WATER : wet & 1 ? QUAYSIDE : pad;
   }
+  // The Canal Saint-Martin goes down to the Seine in steps. Where the plan shows it six metres wide there are locks: its water is cut in two there.
+  struct Lock {
+    vec2 c, d;    // the middle, the way the water goes
+    float w;      // half as wide as the canal there
+    int up, low;  // the water above and below
+  };
+  std::vector<Lock> lock;
   float level(float x, float z) const {  // of the water there
     const int i = (int)floorf((x - X0) / CELL), j = (int)floorf((z - Z0) / CELL);
     const int b = i < 0 || j < 0 || i >= CX || j >= CZ ? -1 : cell[(size_t)j * CX + i].body;
-    return b < 0 ? RIVER : river[b].level;
+    if (b < 0) return RIVER;
+    for (const Lock &l : lock)
+      if (b == l.up || b == l.low)
+        if (const vec2 w = vec2{x, z} - l.c; dot(w, w) < 400) return river[dot(w, l.d) < 0 ? l.up : l.low].level;
+    return river[b].level;
   }
   static float bank(float water) { return water < 0 ? QUAY : water + .6f; }  // the lower quay beside water of this level
   float y(float x, float z) const {
@@ -281,7 +292,6 @@ struct Paris {
     corners();
     quarry();
     ponds();
-    grade();
     for (int n = r.num(1); n > 0; n--) {
       Place p;
       p.name = r.num(6);
@@ -301,7 +311,9 @@ struct Paris {
         name.back() += (char)c;
     }
     for (int i = 0; i < (int)street.size(); i++) node[street[i].a].arm.push_back(i * 2), node[street[i].b].arm.push_back(i * 2 + 1);
+    locks();
     hash();
+    grade();
     waters();
     bridges();
     junctions();
@@ -561,13 +573,19 @@ struct Paris {
     };
     std::vector<Cut> cut;
     for (auto &q : street) {
-      if (q.bridge) continue;
       const float L = q.len(), w = q.hw + std::min(q.sw, 1.5f);
-      const int m = std::max(1, (int)ceilf(L / 4)), first = (int)cut.size();
+      const int m = std::max(1, (int)ceilf(L / 4));
+      bool on = false;
       for (int k = 0; k <= m; k++) {
         vec2 d;
         const vec2 c = q.at(L * k / m, &d), n = vec2{-d.y, d.x} * w;
-        cut.push_back({{spot(c), spot(c + n), spot(c - n)}, k ? first + k - 1 : -1, k < m ? first + k + 1 : -1});
+        if (q.bridge && zone(c.x, c.y) != ROAD) {  // there it gets a deck
+          on = false;
+          continue;
+        }
+        if (on) cut.back().b = (int)cut.size();
+        cut.push_back({{spot(c), spot(c + n), spot(c - n)}, on ? (int)cut.size() - 1 : -1, -1});
+        on = true;
       }
     }
     // One wish at a time: a sum of heights that ought to be nothing. The points move by the least that brings it there, or part of the way.
@@ -641,15 +659,19 @@ struct Paris {
         for (float s = 0; s <= q.len(); s += 1)
           if (inside(a.p, q.at(s))) s0 = std::min(s0, s), s1 = std::max(s1, s);
         const vec2 u = q.at(s0), v = q.at(s1);
-        const float floor_ = std::min(land(u.x, u.y), land(v.x, v.y)) - 6.4f;
+        const float yu = land(u.x, u.y), yv = land(v.x, v.y), floor_ = std::min(yu, yv) - 6.4f;  // before the ground there goes down
         for (int j = std::max(0, (int)((a.lo.y - Z0) / STEP)); j <= std::min(GZ - 1, (int)((a.hi.y - Z0) / STEP) + 1); j++)
           for (int i = std::max(0, (int)((a.lo.x - X0) / STEP)); i <= std::min(GX - 1, (int)((a.hi.x - X0) / STEP) + 1); i++) {
             const vec2 p{X0 + i * STEP, Z0 + j * STEP};
             float &y = g[(size_t)j * GX + i];
-            if (y <= floor_ || !inside(a.p, p)) continue;
-            float far = 1e9f;
-            for (float s = s0; s < s1; s += 4) far = std::min(far, len(q.at(s) - p));
-            y = lerp(y, floor_, smooth(1, 24, toEdge(a.p, p)) * (1 - smooth(25, 190, far)));
+            if (!inside(a.p, p)) continue;
+            float far = 1e9f, by = 0;
+            for (float s = s0; s < s1; s += 2)
+              if (const float d = len(q.at(s) - p); d < far) far = d, by = s;
+            const float end = std::min(len(p - u), len(p - v));
+            if (far < q.hw + q.sw + STEP) y = std::min(y, lerp(yu, yv, (by - s0) / (s1 - s0)) - .06f - smooth(7, 16, end));  // clear of the deck, but level with its ends
+            if (y <= floor_) continue;
+            y = lerp(y, floor_, smooth(1, 34, toEdge(a.p, p)) * (1 - smooth(25, 190, far)) * smooth(6, 24, end));  // the ends of the bridge rest on a bank
           }
         break;
       }
@@ -764,12 +786,84 @@ struct Paris {
       list.insert(list.end(), in[i].begin(), in[i].begin() + cell[i].n);
     }
   }
+  static std::vector<vec2> half(const std::vector<vec2> &p, vec2 o, vec2 n) {  // the part of an outline on the side n points to
+    std::vector<vec2> r;
+    for (size_t i = 0; i < p.size(); i++) {
+      const vec2 a = p[i], b = p[(i + 1) % p.size()];
+      const float s = dot(a - o, n), t = dot(b - o, n);
+      if (s >= 0) r.push_back(a);
+      if ((s >= 0) != (t >= 0)) r.push_back(a + (b - a) * (s / (s - t)));
+    }
+    return r;
+  }
+  void locks() {
+    auto find = [](const std::vector<Area> &v) {
+      for (int i = 0; i < (int)v.size(); i++)
+        if (const Area &a = v[i]; !a.kind && a.lo.x > 1800 && a.hi.x < 2400 && a.lo.y > -3100 && a.lo.y < -2950 && a.hi.y > -1900 && a.hi.y < -1750) return i;
+      return -1;
+    };
+    int r = find(river);
+    const int t = find(trench);
+    if (r < 0 || t < 0) return;
+    auto across = [](const std::vector<vec2> &p, vec2 o, vec2 u, std::vector<float> &at) {  // where the line through o along u meets the outline
+      at.clear();
+      const vec2 n{-u.y, u.x};
+      for (size_t i = 0; i < p.size(); i++) {
+        const vec2 a = p[i], b = p[(i + 1) % p.size()];
+        const float s = dot(a - o, n), t = dot(b - o, n);
+        if ((s >= 0) != (t >= 0)) at.push_back(dot(a + (b - a) * (s / (s - t)) - o, u));
+      }
+      std::sort(at.begin(), at.end());
+      return at.size() == 2;
+    };
+    std::vector<float> at;
+    auto middle = [&](float z) { return across(river[r].p, {0, z}, {1, 0}, at) ? vec2{(at[0] + at[1]) * .5f, z} : vec2{0, 0}; };
+    auto bound = [](Area &a) {
+      a.lo = {1e9f, 1e9f}, a.hi = {-1e9f, -1e9f};
+      for (vec2 v : a.p) a.lo = {std::min(a.lo.x, v.x), std::min(a.lo.y, v.y)}, a.hi = {std::max(a.hi.x, v.x), std::max(a.hi.y, v.y)};
+    };
+    for (float z : {-2866.f, -2797.f, -2374.f, -2288.f, -1912.f, -1846.f}) {  // two gates each, with a chamber between them
+      for (float off : {0.f, 5.f, -5.f, 10.f, -10.f, 15.f, -15.f, 20.f, -20.f}) {  // in a bend the line would cut the canal twice
+        const vec2 c = middle(z + off), a = middle(z + off - 12), b = middle(z + off + 12);
+        if (c.x == 0 || a.x == 0 || b.x == 0) continue;
+        Lock l{c, norm(b - a), 4, (int)river.size(), r};
+        const vec2 u{-l.d.y, l.d.x};
+        if (!across(trench[t].p, c, u, at) || at[0] > 0 || at[1] < 0) continue;
+        l.w = std::max(-at[0], at[1]);
+        if (!across(river[r].p, c, u, at)) continue;
+        for (auto *v : {&river, &trench}) {
+          Area up = (*v)[v == &river ? r : t];
+          up.p = half(up.p, c, l.d * -1.f);
+          Area &low = (*v)[v == &river ? r : t];
+          low.p = half(low.p, c, l.d);
+          bound(low), bound(up);
+          v->push_back(up);
+        }
+        if (!lock.empty()) lock.back().low = l.up;
+        lock.push_back(l);
+        break;
+      }
+    }
+  }
+  bool atLock(vec2 a, vec2 b) const {  // does this edge only close the water off at a lock?
+    for (const Lock &l : lock)
+      if (len(a - l.c) < l.w + 3 && len(b - l.c) < l.w + 3 && fabsf(dot(a - l.c, l.d)) < .05f && fabsf(dot(b - l.c, l.d)) < .05f) return true;
+    return false;
+  }
   void waters() {  // the canals lie a little below their banks, the harbour and the river at one level
     for (auto &r : river) {
       if (r.kind) continue;
       float lo = 1e9f;
       for (vec2 v : r.p) lo = std::min(lo, land(v.x, v.y));
-      r.level = size(r.p) > 200000 || lo < 7 ? RIVER : lo - 1.6f;
+      bool step = false;
+      for (const Lock &l : lock) step |= &r == &river[l.up] || &r == &river[l.low];
+      r.level = size(r.p) > 200000 || (lo < 7 && !step) ? RIVER : lo - 1.6f;
+    }
+    for (size_t i = 0; i + 1 < lock.size(); i += 2) {
+      const float hi = river[lock[i].up].level;
+      float &lo = river[lock[i + 1].low].level;
+      lo = std::min(lo, hi - (i + 2 < lock.size() ? 2.f : 4.2f));
+      river[lock[i].low].level = (hi + lo) * .5f;
     }
   }
   void bridges() {
@@ -788,8 +882,11 @@ struct Paris {
           }
       }
       if (q.bridge && b.s1 < 0) {  // no water: does it lead over open land, over a cemetery?
-        for (float s = 0; s <= q.len(); s += .5f)
-          if (const vec2 m = q.at(s); zone(m.x, m.y) >= 0) b.s0 = std::min(b.s0, s), b.s1 = std::max(b.s1, s);
+        for (float s = 0; s <= q.len(); s += .5f) {
+          vec2 d;
+          const vec2 m = q.at(s, &d), n = vec2{-d.y, d.x} * (q.hw - .3f);
+          if (zone(m.x, m.y) >= 0 || zone(m.x + n.x, m.y + n.y) >= 0 || zone(m.x - n.x, m.y - n.y) >= 0) b.s0 = std::min(b.s0, s), b.s1 = std::max(b.s1, s);
+        }
         if (b.s1 - b.s0 < 30) continue;
         b.s0 = std::max(0.f, b.s0 - 2), b.s1 = std::min(q.len(), b.s1 + 2), b.dry = true;
         const vec2 u = q.at(b.s0), v = q.at(b.s1);

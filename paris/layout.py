@@ -53,11 +53,13 @@ HOUSE = 8.0  # the least depth of ground, in metres, that gets a house
 
 FORMAL = [(-757, -1242), (-46, 643), (60, -1390), (1665, 940)]  # Tuileries, Luxembourg, Palais-Royal, Jardin des Plantes: gravel is right there
 
-def lawns_of_ours(parks, lawns, paths, lakes, pad):
+def lawns_of_ours(parks, lawns, paths, lakes, pad, hard):
     """The plan shows the lawns of some parks, or of one half of them, and leaves the rest bare. There: lawns with winding paths between them, made up."""
     out = []
+    strict = [q[0] for q in parks if any(S.inside(q[0], *f) for f in FORMAL)]
     for k, (o, holes, name, grave) in enumerate(parks):
-        if grave or abs(area(o)) < 900 or any(S.inside(o, *q) for q in FORMAL): continue
+        mid = (sum(p[0] for p in o) / len(o), sum(p[1] for p in o) / len(o))
+        if grave or abs(area(o)) < 900 or any(S.inside(r, *mid) for r in strict) or any(S.inside(o, *q) for q in FORMAL): continue
         i0, i1 = max(0, int(min(p[0] for p in o) - X0) - 2), min(NX, int(max(p[0] for p in o) - X0) + 3)
         j0, j1 = max(0, int(min(p[1] for p in o) - Z0) - 2), min(NZ, int(max(p[1] for p in o) - Z0) + 3)
         if i1 - i0 < 12 or j1 - j0 < 12: continue
@@ -82,8 +84,9 @@ def lawns_of_ours(parks, lawns, paths, lakes, pad):
                     np.minimum(F[b0:b1, a0:a1], np.hypot(u - t * ex, v - t * ez), out=F[b0:b1, a0:a1])
             return np.where(m, -F, F) if closed else F
         A = -dist([o] + holes) - 2.6                                   # a path runs along the edge
-        known = dist([q[0] for q in lawns] + [q[0][0] for q in lakes])
+        known = np.minimum(dist([q[0] for q in lawns] + [q[0][0] for q in lakes]), dist([q[0] for q in out]))  # a garden inside a larger park is filled once
         A = np.minimum(A, known - 2.8)
+        A = np.minimum(A, hard[j0:j1, i0:i1] - 1)                      # squares and tracks stay free
         A = np.minimum(A, dist([p for p, n, st in paths], False) - 1.7)
         A = np.minimum(A, pad[j0:j1, i0:i1] - 2.6)
         if (A > 5).sum() < 150: continue                               # nothing bare of any size
@@ -161,7 +164,14 @@ def build(raw, log=print):
     def aloft(a, b):  # the parts of this piece of a bridge that do not cross a cemetery: only there the road lies on the ground
         n = max(1, int(math.dist(a, b)))
         at_ = [(a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n) for k in range(n + 1)]
-        free = [not any(S.inside(r, *q) for r in yards) for q in at_]
+        def rim(r, q):  # metres to the outline r
+            d = 1e9
+            for (ax, az), (bx, bz) in zip(r, r[1:] + r[:1]):
+                ex, ez = bx - ax, bz - az
+                t = min(1, max(0, ((q[0] - ax) * ex + (q[1] - az) * ez) / max(1e-6, ex * ex + ez * ez)))
+                d = min(d, math.hypot(q[0] - ax - ex * t, q[1] - az - ez * t))
+            return d
+        free = [not any(S.inside(r, *q) and rim(r, q) > 3.5 for r in yards) for q in at_]  # the street reaches a little way in, until the ground lies below the deck
         return [(at_[k], at_[k + 1]) for k in range(n) if free[k] and free[k + 1]]
     for e in E:
         p = cut(e)
@@ -244,7 +254,7 @@ def build(raw, log=print):
         for i in range(len(p)): lay(core, p[i - 1], p[i], 0, 6)
     core[Fb > HOUSE / 2] = 0
     was = int((Fb > 0).sum())
-    np.minimum(Fb, 1.45 * HOUSE / 2 - HOUSE / 2 - core, out=Fb, where=core > 0)  # 1.45: a square corner keeps its tip
+    np.minimum(Fb, 1.45 * HOUSE / 2 - core, out=Fb, where=core > 0)  # 1.45: a square corner keeps its tip, a straight front stays where it is
     del core
     say("ground too shallow for houses:", was - int((Fb > 0).sum()), "of", was, "square metres")
     fronts, F0 = [], Fb.copy()
@@ -274,7 +284,7 @@ def build(raw, log=print):
     cover["woods"] = over(outer([q for q in lawns if q[2]]), inner([q for q in lawns if q[2]]), .6, 60)
     cover["squares"] = over(plaza, [], .0, 60)
     cover["tracks"] = over(outer(rail), inner(rail), .0, 300)
-    fill = lawns_of_ours(parks, lawns, paths, lakes, pad)
+    fill = lawns_of_ours(parks, lawns, paths, lakes, pad, signed(plaza + outer(rail), reach=4))
     bare = Counter()
     for p, a, n in fill: bare[n] += a
     say("bare parks:", ", ".join("%s %d" % (n.title() or "-", a) for n, a in bare.most_common(24)))

@@ -1215,7 +1215,7 @@ float h21(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return f
 vec2 h22(vec2 p){vec3 q=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));q+=dot(q,q.yzx+33.33);return fract((q.xx+q.yz)*q.zy);}
 float nsl(vec2 p,float l){return textureLod(uNoise,p,l).r;}
 float lum(vec3 c){return dot(c,vec3(.25,.66,.09));}
-float landAt(vec2 p){ return textureLod(uLand,(p-vec2(-5126.4,-4422.4))/vec2(10252.8,8844.8),0.).r; }      // the level of the streets: a point every 12.8 m
+float landAt(vec2 p){ return textureLod(uLand,(p-vec2(-5123.2,-4419.2))/vec2(10246.4,8838.4),0.).r; }      // the level of the streets: a point every 6.4 m
 float toSun(vec3 d){ return dot(normalize(d.xz+1e-5),normalize(uSky.xz+1e-5))*.5+.5; }      // 1 towards the sun's side of the horizon, 0 away from it
 vec3 hazeCol(vec3 d){ float az=toSun(d); return mix(uPal[7].rgb,uPal[6].rgb,az*az*az); }
 vec3 skyCol(vec3 d){
@@ -1634,8 +1634,8 @@ void main(){
     vec2 p=vP.xz; float v=texture(uPlan,(p-vec2(-5120.,-4416.))/vec2(10240.,8832.)).r,g=texture(uNoise,p*.05).b,l=ns(p*.009),q=ns(p*.041+.3); vec3 road=vec3(.062,.062,.063),pave=vec3(.255,.238,.208),lawn=mix(vec3(.070,.098,.030),vec3(.105,.120,.045),l);
     alb=v<.5?mix(road,pave,smoothstep(.12,.42,v)):mix(pave,lawn,smoothstep(.58,.9,v)); alb*=(.74+.30*l+.22*q)*(.84+.32*g); rough=.94; film=pools(p)*vec3(1.,.5,1.);
   } else if(id==15&&par>.5){                       // small granite setts in rows, each a little domed and of its own grey
-    vec2 p=vP.xz/.13; float r=floor(p.y); p.x+=.5*mod(r,2.)+.22*h11(r); vec2 c=vec2(floor(p.x),r),f=abs(fract(p)-.5); float k=fg/.13,fd=1.-smoothstep(.25,.9,k),d=.5-max(f.x,f.y),j=mix(1.-smoothstep(.03,.10+k,d),.22,smoothstep(.2,.8,k)),h=mix(.5,h21(c),fd),l=ns(vP.xz*.09),g=texture(uNoise,vP.xz*1.7).b;
-    alb*=(.72+.42*h)*(.74+.40*l)*(.86+.28*g)*mix(vec3(1.05,.99,.92),vec3(.93,.99,1.07),mix(.5,h21(c+5.),fd)); alb*=1.-.55*j; alb*=1.-.3*texture(uWear,vP.xz/9.).a; wet=puddle(vP.xz)*.6; rough=.80; if(hi&&k<.7) N=bump(N,((1.-j)*.6+(1.-dot(f,f)*2.)*.5+g*.15)*close,.007*fd);
+    vec2 p=vP.xz/.13; float r=floor(p.y); p.x+=.5*mod(r,2.)+.22*h11(r); vec2 c=vec2(floor(p.x),r),f=abs(fract(p)-.5); float k=fg/.13,fd=1.-smoothstep(.25,.9,k),d=.5-max(f.x,f.y),j=mix(clamp((.065-d)/max(k,.02)+.5,0.,1.),.25,smoothstep(.2,.8,k)),h=mix(.5,h21(c),fd),l=ns(vP.xz*.09),g=texture(uNoise,vP.xz*1.7).b;
+    alb*=(.72+.42*h)*(.74+.40*l)*(.86+.28*g)*mix(vec3(1.05,.99,.92),vec3(.93,.99,1.07),mix(.5,h21(c+5.),fd)); alb*=1.-.55*j; alb*=1.-.3*texture(uWear,vP.xz/9.).a; wet=puddle(vP.xz)*.6; film=pools(vP.xz)*vec3(1.,.55,1.); rough=.80; if(hi&&k<.7) N=bump(N,((1.-j)*.6+(1.-dot(f,f)*2.)*.5+g*.15)*close,.007*fd);
   } else if(id==15){                               // hexagonal plaza pavers
     vec2 p=vP.xz/.32; const vec2 s=vec2(1.,1.7320508); vec4 hc=floor(vec4(p,p-vec2(.5,1.))/s.xyxy)+.5; vec4 h=vec4(p-hc.xy*s,p-(hc.zw+.5)*s); vec4 z=dot(h.xy,h.xy)<dot(h.zw,h.zw)?vec4(h.xy,hc.xy):vec4(h.zw,hc.zw+.5);
     vec2 a=abs(z.xy); float d=.5-max(dot(a,s*.5),a.x); float k=fg/.32; float j=mix(clamp((.034-d)/max(k,.02)+.5,0.,1.),.13,smoothstep(.12,.45,k)); float fd=1.-smoothstep(.2,.7,k),l=ns(vP.xz*.06),g=texture(uNoise,vP.xz*1.4).b,q=ns(vP.xz*.27+.1),t=mix(.5,h21(z.zw),fd);
@@ -4570,7 +4570,7 @@ static constexpr float CURB = .14f;  // height of a kerb
 inline void Renderer::city_() {
   const City &C = city();
   std::vector<uint8_t> px(C.soil.size());
-  static const uint8_t V[] = {0, 128, 128, 128, 200, 220, 255, 255, 128, 100};  // see City::soil; tracks are dark
+  static const uint8_t V[] = {0, 128, 128, 128, 200, 140, 255, 255, 128, 100};  // see City::soil; tracks are dark
   for (size_t i = 0; i < px.size(); i++) px[i] = V[std::min<int>(9, C.soil[i])];
   plan = makeTex(City::SX, City::SZ, GL_R8, GL_RED, GL_UNSIGNED_BYTE, px.data());
   mips();

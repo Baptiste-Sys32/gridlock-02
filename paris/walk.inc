@@ -150,7 +150,9 @@ inline void WalkNet::build() {
       std::vector<vec2> pts;
       if (i) {
         const float L = len(w.p[i] - w.p[i - 1]);
-        for (int j = 1, m = (int)(L / 30); j <= m; j++) pts.push_back(w.p[i - 1] + (w.p[i] - w.p[i - 1]) * ((float)j / (m + 1)));
+        const vec2 h = (w.p[i] + w.p[i - 1]) * .5f;
+        const bool hump = fabsf(P.land(h.x, h.y) - (P.land(w.p[i].x, w.p[i].y) + P.land(w.p[i - 1].x, w.p[i - 1].y)) * .5f) > .2f;
+        for (int j = 1, m = (int)(L / (hump ? 8 : 30)); j <= m; j++) pts.push_back(w.p[i - 1] + (w.p[i] - w.p[i - 1]) * ((float)j / (m + 1)));
       }
       pts.push_back(w.p[i]);
       for (vec2 p : pts) {
@@ -172,7 +174,7 @@ inline void WalkNet::build() {
   }
   for (auto &e : ends)
     if (node[e.first].out.size() < 2)
-      if (const int a = meet(e.second, 14); a >= 0 && a != e.first) join(e.first, a, PATH, -.6f, .6f);
+      if (const int a = meet(e.second, 14); a >= 0 && a != e.first && !blocked(e.second, {node[a].p.x, node[a].p.z})) join(e.first, a, PATH, -.6f, .6f);
   cell.assign((size_t)CX * CZ, {});
   for (int i = 0; i < (int)link.size(); i++)
     if (link[i].rev > i) {
