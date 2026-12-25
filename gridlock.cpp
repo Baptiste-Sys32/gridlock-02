@@ -31,7 +31,7 @@
 //    E ............... talk, buy, answer the phone, grab a bumper on the board
 //    Z ............... cinematic replay of the last trick, stunt or crash
 //    H horn, siren     B radio, music     V look back     C camera     R back on the wheels
-//    M city map        P or ESC pause     CMD F full screen
+//    M city map        P or ESC pause     CMD F full screen (F11 on Linux)
 //
 //  SECTIONS, in this order
 //    core math - renderer and shaders - lettering - the map - the world (streets,
@@ -1347,7 +1347,7 @@ float shadowAt(vec3 p,vec3 n){                     // four cascades, each fading
   float an=h21(gl_FragCoord.xy)*6.283,r=1.,k=1.; mat2 R=mat2(cos(an),sin(an),-sin(an),cos(an));
   for(int c=0;c<4;c++){
     vec3 q=p+n*(c==0?.025:c==1?.06:c==2?.20:.80)*uRainP.z,t=(uSh[c]*vec4(q,1.)).xyz*.5+.5; vec2 e=abs(t.xy-.5); float m=max(e.x,e.y); if(m>.49||t.z>=1.) continue;
-    float s=shadowTap(vec3(t.xy,t.z-(c<3?.0005:.0002)*uRainP.z),float(c),R*(c==0?1.8:c==1?1.3:1.1)); r=k<1.?mix(s,r,k):s; if(k<1.||m<.44) return r; k=1.-smoothstep(.44,.49,m);
+    float s=shadowTap(vec3(t.xy,t.z-(c==0?.00016:c==1?.00026:c==2?.0005:.0002)*uRainP.z),float(c),R*(c==0?1.8:c==1?1.3:1.1)); r=k<1.?mix(s,r,k):s; if(k<1.||m<.44) return r; k=1.-smoothstep(.44,.49,m);
   }
   return r;
 }
@@ -4528,9 +4528,9 @@ static UI ui;
 // ============================================================================
 
 static const int AV_N = 14, ST_LO = 33, ST_HI = 60;  // avenues 12..1 (index 0..13), streets by their number
-static const float AV_P = 176, ST_P = 76, AV_X0 = -440, CURB = .14f, WALK_AV = 5, WALK_ST = 5.5f;
+static constexpr float AV_P = 176, ST_P = 76, AV_X0 = -440, CURB = .14f, WALK_AV = 5, WALK_ST = 5.5f;
 static const float WATER_Y = -2.2f, SHORE_W = -478, SHORE_E = 1908, NJ_SHORE = -1270, NJ_TOP = -1375, NJ_Y = 40, NJ_LOW = 2, RIVERBED = -9;
-static const float MAP_X0 = -3340, MAP_X1 = 1990, MAP_Z0 = -1410, MAP_Z1 = 1120;  // the player is turned back here
+static constexpr float MAP_X0 = -3340, MAP_X1 = 1990, MAP_Z0 = -1410, MAP_Z1 = 1120;  // the player is turned back here
 enum Av { A12, A11, A10, A9, A8, A7, A6, A5, AMAD, APARK, ALEX, A3, A2, A1 };
 static const char *AV_NAME[AV_N] = {"12 AV", "11 AV",      "10 AV",   "9 AV",         "8 AV", "7 AV", "AV OF THE AMERICAS",
                                     "5 AV",  "MADISON AV", "PARK AV", "LEXINGTON AV", "3 AV", "2 AV", "1 AV"};
@@ -4940,7 +4940,7 @@ struct UnionHill {
   struct House {
     vec3 p;  // middle of its front, on the pavement
     float yaw, w, d, base;  // yaw: the way it faces
-    int floors, seed;
+    int floors, seed, no = 0;  // no: its number in the street
     bool yard = false;  // stands in a courtyard
     bool bare[2] = {};   // no neighbour at this end, seen from the street the left one first: windows there too
   };
@@ -5569,6 +5569,7 @@ struct UnionHill {
             h.p = c + n * (street[k].half() + .06f + in_);
             h.p.y = c.y + CURB;
             h.yaw = atan2f(-n.z, -n.x);
+            h.no = (int)(s / 8.5f) * 2 + (side > 0 ? 1 : 2);  // odd on one side, even on the other
             const float high = sat((c.y - NJ_Y) / (zn.s0 ? NRISE : RISE));
             h.floors = (street[k].lane() || street[k].avenue() ? 5 : 6) + (r.chance(.35f) ? 1 : 0) - (r.chance(.3f) ? 1 : 0) - (high > .8f ? 1 : 0);
             const bool ok = place(h, -.05f);
@@ -7095,12 +7096,12 @@ struct MetroMap {
   std::vector<MetroPortal> portal;
   std::vector<Escalator> moving;
   vec2 open8{0, 0};  // from where to where Line 8 lies in daylight, along its axis
-  static constexpr float MC = 8;
-  static const int MX = 677, MZ = 340;
+  static constexpr float MC = 8, MO = 40, MU = 70;  // the cells, and how far they go on beyond the edges of play: east and west, north and south
+  static constexpr int MX = (int)((MAP_X1 - MAP_X0 + 2 * MO) / MC) + 1, MZ = (int)((MAP_Z1 - MAP_Z0 + 2 * MU + 50) / MC);
   std::vector<uint8_t> mask;  // per 8 m cell: 1 something of the metro lies below, 2 a stair opening
 
   static int cell(float x, float z) {
-    const int a = (int)floorf((x + 3380) / MC), b = (int)floorf((z + 1480) / MC);
+    const int a = (int)floorf((x - MAP_X0 + MO) / MC), b = (int)floorf((z - MAP_Z0 + MU) / MC);
     return a < 0 || b < 0 || a >= MX || b >= MZ ? -1 : b * MX + a;
   }
   int bits(float x, float z) const {
@@ -8871,6 +8872,83 @@ struct CarSigns {
     for (int i = 0; i < 8; i++) badge[i] = A.add(190, 40, [&](Paint &p) { p.text(bn[i], bf[i], i == 1 || i == 6 ? 40 : 30, 95, 20, 0xdfe3e6, 182); });
   }
 };
+// ---- what the rest of the game asks the map ----
+// The rules of play, the sounds, the traffic and the screens know this particular town only through what follows. To move the game elsewhere, answer the same
+// questions there.
+struct Town {
+  static constexpr float BLOCK = ST_P;  // the short side of a block, for "two blocks ahead"
+  enum Area { HILLS = 900, AIRFIELD = 901, STATION = 1000 };  // follow the districts; from STATION on: the stations of the metro
+
+  // ---- places and names ----
+  static int area(vec3 p) {
+    const int d = districtAt(p);
+    return d != DS_JERSEY ? d : UnionHill::in(p.x, p.z) ? (int)HILLS : Airport::in(p.x, p.z) ? (int)AIRFIELD : d;
+  }
+  static const char *name(int a) { return a >= STATION ? gMetro.stn[a - STATION].name : a == HILLS ? "UNION HILL" : a == AIRFIELD ? "PALISADE AIRPORT" : DS_NAME[a]; }
+  static std::string where(vec3 p) {  // the same with the state it lies in, for the map
+    const int a = area(p);
+    return std::string(name(a)) + (a == HILLS || a == AIRFIELD ? ", NJ" : "");
+  }
+  static std::string address(const char *street, vec3 p) {  // the streets with numbers have an east and a west
+    std::string s = street;
+    if (!s.empty() && isdigit((unsigned char)s[0]) && s.find("ST") != std::string::npos) s = (p.x < avX(A5) ? "W " : "E ") + s;
+    return s;
+  }
+  struct Refuge {  // where one wakes up afterwards
+    vec3 p;
+    float yaw;
+    const char *name;
+  };
+  static const Refuge &refuge(vec3 p, bool law) {
+    static const std::vector<Refuge> hospital = {{{-77.6f, .14f, -888}, -PI * .5f, "ST. CLEMENT'S HOSPITAL"},
+                                                 {{1836.5f, .14f, 961}, -PI * .5f, "EAST RIVER HOSPITAL"},
+                                                 {{977.6f, .14f, 345}, -PI * .5f, "MIDTOWN GENERAL"},
+                                                 {{-1549, 40, -180}, 0, "PALISADE HOSPITAL"}},
+                                     police = {{{176, .14f, -541.4f}, 0, "18TH PRECINCT"},
+                                               {{176, .14f, 902.6f}, 0, "14TH PRECINCT"},
+                                               {{1408, .14f, -313.4f}, 0, "17TH PRECINCT"},
+                                               {{-1729, 40, -180}, 0, "PALISADE HEIGHTS POLICE"}};
+    const auto &t = law ? police : hospital;
+    size_t b = 0;
+    for (size_t i = 1; i < t.size(); i++)
+      if (len(t[i].p - p) < len(t[b].p - p)) b = i;
+    return t[b];
+  }
+
+  // ---- how far one gets, and what is in the way ----
+  static vec3 keepIn(vec3 p) {
+    p.x = clampf(p.x, westEnd(p.z) - 5.4f, MAP_X1 - 3);
+    p.z = clampf(p.z, MAP_Z0 - 3.4f, MAP_Z1 + 3.4f);
+    return p;
+  }
+  static bool onBridge(vec3 p) { return p.x < BR_X0 - 60 && p.x > BR_X2 && fabsf(p.z - BR_Z) < BR_OUT && p.y > 6; }
+  static bool ropes(vec3 p) { return p.x < BR_X1 && p.x > BR_X2 && fabsf(fabsf(p.z - BR_Z) - 14.4f) < 2.4f && p.y > 20; }  // among the cables of the bridge
+
+  // ---- what there is to hear ----
+  struct Nature {
+    float park, hills, over, bank, pond;  // 0..1: among the trees of the park, in the green suburbs, above open water; metres to the nearest bank; 0..1: at the pond
+  };
+  static Nature nature(vec3 p) {
+    Nature n;
+    n.park = smooth(PARK_Z1 + 30, PARK_Z1 - 60, p.z) * smooth(PARK_X0 - 30, PARK_X0 + 40, p.x) * smooth(PARK_X1 + 30, PARK_X1 - 40, p.x);
+    n.hills = districtAt(p) == DS_JERSEY ? smooth(NJ_SHORE, NJ_TOP - 80, p.x) : 0;
+    n.over = inRiver(p.x) ? 1.f : 0.f;
+    n.bank = std::min(std::min(fabsf(p.x - SHORE_W), fabsf(p.x - SHORE_E)), fabsf(p.x - NJ_SHORE));
+    n.pond = smooth(POND_R + 25, POND_R, len(vec2{p.x, p.z} - POND));
+    return n;
+  }
+  static float toGrate(vec3 p) {  // metres to the nearest street with gratings over the tracks
+    if (!(p.x > SHORE_W && p.x < SHORE_E && p.z > PARK_Z1 && p.y < 12)) return 99;
+    return std::min(std::min(fabsf(p.x - avX(A8)), fabsf(p.x - avX(A6))), std::min(fabsf(p.x - avX(ALEX)), fabsf(p.x - bwayX(p.z))));
+  }
+
+  // ---- the habits of its streets ----
+  static bool tracks(const Road &q) { return (q.kind == RK_AVENUE && q.p[0].x == avX(A12)) || oneLane(q); }  // trams run on it
+  static bool oneLane(const Road &q) { return q.kind == RK_STREET && q.p[0].z == stZ(34); }                    // beside the tracks: nobody turns left out of it
+  static bool narrow(const Road &q) { return q.kind == RK_JERSEY && q.hw < UnionHill::HW + .1f; }              // old streets on a hill, crossings without lights
+  static bool carsOnly(const Road &q) { return !strcmp(q.name, "EAST RIVER DR"); }
+  static bool rotary(vec3 node) { return len(node - vec3{264, 0, -912}) < 1; }
+};
 // ---- printing for the police: the helicopter, the armoured trucks, the barriers ----
 struct LawSigns {
   inline static vec4 side, tail;
@@ -9059,6 +9137,26 @@ struct Emitter {
   int kind;
   vec3 p;
 };  // 0 hydrant, 1 fountain, 2 steam, 3 food cart smoke, 4 plain fountain plume, 5 lantern, 6 street lamp bulb
+// What is written on the houses of Union Hill.
+struct HillSigns {
+  static const int SHOPS = 28, NUMBERS = 60;
+  inline static vec4 shop[SHOPS], number[NUMBERS];
+  static void paint() {
+    auto &A = gAtlas;
+    static const char *const NAME[SHOPS] = {"GOLDEN CRUST BAKERY", "THE CORNER CAFE",   "HILL STREET BOOKS", "THE OLD VINE",      "BLOOM & DAUGHTER",   "THE COPPER KETTLE", "UNION HILL PHARMACY",
+                                            "CHEESE & CO",         "FRAMES & MIRRORS",  "BICYCLE DOCTOR",    "THE BLUE DOOR",     "MARLOW  TAILOR",     "HILLTOP GROCERY",   "SUNDAY RECORDS",
+                                            "CLOCKS REPAIRED",     "THE LITTLE THEATRE", "BUTCHER BLOCK",    "SWEET WILLIAM",     "PALISADE BARBERS",   "WASH & FOLD",       "THE PAPER LANTERN",
+                                            "FISH ON FRIDAY",      "TOYS & TRAINS",     "NORTH HILL HARDWARE", "THE LAST CHAPTER", "VINEYARD WINES",    "CAMERA CORNER",     "THE QUIET SPOON"};
+    static const char *const FACE[4] = {F_COPPER, F_ROCK, F_FUTURA, F_HELV};
+    for (int i = 0; i < SHOPS; i++) shop[i] = A.add(512, 56, [&](Paint &q) { q.text(NAME[i], FACE[i % 4], i % 4 ? 42 : 40, 256, 28, 0xffffff, 500); });
+    for (int i = 0; i < NUMBERS; i++) {
+      char t[8];
+      snprintf(t, sizeof t, "%d", i + 1);
+      number[i] = A.add(68, 44, [&](Paint &q) { q.all(0x1d3f8c), q.frame(0xf2f0e6, 2, 2), q.text(t, F_HELV, 32, 34, 22, 0xffffff, 58); });
+    }
+  }
+};
+
 // What is written in the car parks under the city.
 struct ParkSigns {
   inline static vec4 p, big[7], row[12], exit_, exitTo[4], down[7], up[7], lift, liftUp, pay, ticket, height, ev, slow, noSmoke, club, name[4], wash, hose, lane;
@@ -12835,6 +12933,7 @@ struct Kit {
     m.bbox({cx - dw - .34f, top + 2.5f, 0}, {cx + dw + .34f, top + 2.85f, .30f}, 16);
     m.quad({cx - dw, top, 0}, {cx - dw, top, -.35f}, {cx - dw, top + 2.45f, -.35f}, {cx - dw, top + 2.45f, 0});
     m.quad({cx + dw, top, -.35f}, {cx + dw, top, 0}, {cx + dw, top + 2.45f, 0}, {cx + dw, top + 2.45f, -.35f});
+    m.quad({cx - dw, top + 2.45f, -.38f}, {cx + dw, top + 2.45f, -.38f}, {cx + dw, top + 2.45f, 0}, {cx - dw, top + 2.45f, 0});
     m.st = S(0x3a2016, M_CARPAINT, .35f);
     m.bbox({cx - dw, top, -.40f}, {cx + dw, top + 2.05f, -.34f});
     m.st = S(0x2c1810, M_CARPAINT, .35f);
@@ -12863,7 +12962,8 @@ struct Kit {
     for (float q : {-1.f, 1.f}) {
       float x = cx + q * (dw + .26f), ya = .40f, yb = top + .42f, hw = .14f;
       m.st = st;
-      for (float s : {-1.f, 1.f}) m.quad({x + s * hw, 0, 0}, {x + s * hw, 0, zf}, {x + s * hw, ya, zf}, {x + s * hw, yb, 0});
+      m.quad({x - hw, 0, 0}, {x - hw, 0, zf}, {x - hw, ya, zf}, {x - hw, yb, 0});
+      m.quad({x + hw, 0, zf}, {x + hw, 0, 0}, {x + hw, yb, 0}, {x + hw, ya, zf});
       m.quad({x - hw, 0, zf}, {x + hw, 0, zf}, {x + hw, ya, zf}, {x - hw, ya, zf});
       m.st = cap;
       m.quad({x - hw - .03f, ya + .01f, zf + .02f}, {x + hw + .03f, ya + .01f, zf + .02f}, {x + hw + .03f, yb + .01f, 0}, {x - hw - .03f, yb + .01f, 0});
@@ -15408,8 +15508,8 @@ struct Kit {
       m.quad(A, B, B + vec3{0, top, 0}, A + vec3{0, top, 0});
     };
     wall({a, 0, -d}, {b, 0, -d}, cw, .035f);
-    wall({a, 0, -d}, {a, 0, -.1f}, mar * .85f, .045f);
-    wall({b, 0, -.1f}, {b, 0, -d}, mar * .85f, .045f);
+    wall({a, 0, -.1f}, {a, 0, -d}, mar * .85f, .045f);
+    wall({b, 0, -d}, {b, 0, -.1f}, mar * .85f, .045f);
     m.st = S(look % 2 ? 0x8a8078 : 0x4c443e, M_STONE, .12f, .03f, 1);
     m.quad({a, .02f, -.1f}, {b, .02f, -.1f}, {b, .02f, -d}, {a, .02f, -d});
     m.st = S(0xe0d2b4, M_PLAIN, .6f, .085f);
@@ -15436,9 +15536,9 @@ struct Kit {
       m.bbox({a, 2.95f, -d}, {b, 3.0f, -d + .04f}, 16 | 3);
       static const unsigned art_[] = {0xb0442c, 0x2a5a7a, 0xc8a03c, 0x3a6a4a};
       m.st = S(art_[l.seed % 4], M_PLAIN, .8f, .05f);
-      m.quad({a + .03f, 1.2f, -d + 1.1f}, {a + .03f, 1.2f, -1.5f}, {a + .03f, 2.7f, -1.5f}, {a + .03f, 2.7f, -d + 1.1f});
+      m.quad({a + .03f, 1.2f, -1.5f}, {a + .03f, 1.2f, -d + 1.1f}, {a + .03f, 2.7f, -d + 1.1f}, {a + .03f, 2.7f, -1.5f});
       m.st = S(art_[(l.seed + 1) % 4], M_PLAIN, .8f, .05f);
-      m.quad({a + .04f, 1.5f, -d + 1.9f}, {a + .04f, 1.4f, -2.2f}, {a + .04f, 2.4f, -2.6f}, {a + .04f, 2.5f, -d + 1.4f});
+      m.quad({a + .04f, 1.4f, -2.2f}, {a + .04f, 1.5f, -d + 1.9f}, {a + .04f, 2.5f, -d + 1.4f}, {a + .04f, 2.4f, -2.6f});
     }
     if (art >= 0 && w > 4.5f) {
       float e = std::min(b - .2f, c + 3.4f);
@@ -15779,7 +15879,11 @@ struct Kit {
       float a = x0 + i * q + .34f, b = x0 + (i + 1) * q - .34f;
       bool door = i == n / 2;
       m.st = wallOf(l, .9f);
-      m.quad({a, .5f, -.35f}, {b, .5f, -.35f}, {b, fr, -.35f}, {a, fr, -.35f});
+      const float a_ = x0 + i * q, b_ = a_ + q;
+      m.quad({a_, .5f, -.35f}, {b_, .5f, -.35f}, {b_, fr, -.35f}, {a_, fr, -.35f});
+      m.quad({a_, fr, -.35f}, {b_, fr, -.35f}, {b_, fr, 0}, {a_, fr, 0});
+      if (!i) m.quad({x0, .5f, 0}, {x0, .5f, -.35f}, {x0, fr, -.35f}, {x0, fr, 0});
+      if (i == n - 1) m.quad({x0 + w, .5f, -.35f}, {x0 + w, .5f, 0}, {x0 + w, fr, 0}, {x0 + w, fr, -.35f});
       float c = (a + b) * .5f, ww = std::min(1.25f, (b - a) * .4f);
       if (door) {
         m.st = S(0x6a5428, M_METAL, .35f, 0, .8f);
@@ -21486,7 +21590,7 @@ struct Kit {
         w.st = in;
         for (float s : {-1.f, 1.f}) {
           float x = a.cx + s * a.hw;
-          w.quad({x, a.sill, s < 0 ? -t : 0}, {x, a.sill, s < 0 ? 0 : -t}, {x, a.spring, s < 0 ? 0 : -t}, {x, a.spring, s < 0 ? -t : 0});
+          w.quad({x, a.sill, s < 0 ? 0 : -t}, {x, a.sill, s < 0 ? -t : 0}, {x, a.spring, s < 0 ? -t : 0}, {x, a.spring, s < 0 ? 0 : -t});
         }
         if (a.sill > y0 + .01f) w.quad({a.cx - a.hw, a.sill, 0}, {a.cx + a.hw, a.sill, 0}, {a.cx + a.hw, a.sill, -t}, {a.cx - a.hw, a.sill, -t});
       }
@@ -21700,10 +21804,10 @@ struct Kit {
       w.quad({0, .03f, 0}, {L, .03f, 0}, {L, .03f, -D}, {0, .03f, -D});
       w.st = S(seed & 1 ? 0xa8845a : 0xc4b89e, M_STONE, .4f, .06f, 1);
       w.quad({0, 0, -D}, {L, 0, -D}, {L, H, -D}, {0, H, -D});
-      w.quad({0, 0, -D}, {0, 0, 0}, {0, H, 0}, {0, H, -D});
-      w.quad({L, 0, 0}, {L, 0, -D}, {L, H, -D}, {L, H, 0});
+      w.quad({0, 0, 0}, {0, 0, -D}, {0, H, -D}, {0, H, 0});
+      w.quad({L, 0, -D}, {L, 0, 0}, {L, H, 0}, {L, H, -D});
       w.st = S(0xe8e0cc, M_PLAIN, .8f, .08f);
-      w.quad({0, H, 0}, {L, H, 0}, {L, H, -D}, {0, H, -D});  // a marble hall with lifts, a desk and hanging lamps behind the glass
+      w.quad({0, H, -D}, {L, H, -D}, {L, H, 0}, {0, H, 0});  // a marble hall with lifts, a desk and hanging lamps behind the glass
       int nl = std::max(2, (int)(L / 4.4f));
       for (int i = 0; i < nl; i++) {
         float x = L * (i + .5f) / nl;
@@ -23260,7 +23364,7 @@ struct Kit {
       shopRow(p[1], p[2], C, DK - .9f, 0xb8ac94, 29, 1);
       shopRow(p[0], {cx - 14, 362}, C, DK - .9f, 0xb8ac94, 37, 1);
       shopRow({cx + 14, 362}, p[1], C, DK - .9f, 0xb8ac94, 43, 2);
-      wall(p[2], p[3], C, DK - .9f, dk);
+      wall(p[2], p[3], C, DK, dk);
       {
         MB w = fr({cx - 14, 362}, {cx + 14, 362}, C);
         w.st = st;
@@ -23484,7 +23588,8 @@ struct Kit {
       m.quad(P(L0, hw, .006f), P(L1, hw, .006f), P(L1, -hw, .006f), P(L0, -hw, .006f));
       m.st = st;
       m.quad(P(L0, -hw, -.9f), P(L1, -hw, -.9f), P(L1, hw, -.9f), P(L0, hw, -.9f));
-      for (float e : {-hw, hw}) m.quad(P(L0, e, -.9f), P(L1, e, -.9f), P(L1, e, 0), P(L0, e, 0));
+      m.quad(P(L0, hw, -.9f), P(L1, hw, -.9f), P(L1, hw, 0), P(L0, hw, 0));
+      m.quad(P(L1, -hw, -.9f), P(L0, -hw, -.9f), P(L0, -hw, 0), P(L1, -hw, 0));
       m.quad(P(L1, hw, -.9f), P(L1, -hw, -.9f), P(L1, -hw, 0), P(L1, hw, 0));
       cyl({1156.4f, C, 361.5f}, DK - 1, .7f, .7f, 14, st, SF_CONCRETE);
       if (!nr) {
@@ -23607,6 +23712,7 @@ struct Kit {
     // ---- the gatehouse: an ornate tower sitting astride Park Avenue, traffic running through its base ----
     // Each side of the avenue is its own tile and builds its own half of the base; the western one also carries the tower.
     void gate(const Block &b) {
+      keep = {{1120, 1168, 87, 141}};
       street(b);
       const bool west = b.i == AMAD;
       const float cx = 1144, z0 = 90, z1 = 138, H = 62;
@@ -26817,8 +26923,9 @@ struct Kit {
       for (int i = 0; i < N; i++) {
         vec2 p = A(i), q = A(i + 1);
         m.st = st;
-        for (float z : {z0, z1}) m.quad({p.x, p.y, z}, {q.x, q.y, z}, {q.x, top, z}, {p.x, top, z});
-        m.quad({p.x, p.y, z1}, {q.x, q.y, z1}, {q.x, q.y, z0}, {p.x, p.y, z0});
+        m.quad({p.x, p.y, z1}, {q.x, q.y, z1}, {q.x, top, z1}, {p.x, top, z1});
+        m.quad({q.x, q.y, z0}, {p.x, p.y, z0}, {p.x, top, z0}, {q.x, top, z0});
+        m.quad({p.x, p.y, z0}, {q.x, q.y, z0}, {q.x, q.y, z1}, {p.x, p.y, z1});
         if (fine) {
           m.st = tr;
           for (float z : {z0 - .12f, z1 + .12f}) {
@@ -26949,7 +27056,8 @@ struct Kit {
         }
         m.st = S(0x8c8678, M_STONE, .9f, 0, 1);
         m.quad(E(i, -H * .7f, -1.5f), E(i + 1, -H2 * .7f, -1.5f), E(i + 1, H2 * .7f, -1.5f), E(i, H * .7f, -1.5f));
-        for (float s : {-1.f, 1.f}) m.quad(E(i, s * H * .7f, -1.5f), E(i + 1, s * H2 * .7f, -1.5f), E(i + 1, s * H2, -.35f), E(i, s * H, -.35f));
+        m.quad(E(i, H * .7f, -1.5f), E(i + 1, H2 * .7f, -1.5f), E(i + 1, H2, -.35f), E(i, H, -.35f));
+        m.quad(E(i + 1, -H2 * .7f, -1.5f), E(i, -H * .7f, -1.5f), E(i, -H, -.35f), E(i + 1, -H2, -.35f));
         for (int e = 0; e < 2; e++) {  // parapets, left out where another road runs through them
           float o = (e ? 1 : -1) * (H + .05f), o2 = (e ? 1 : -1) * (H2 + .05f);
           vec3 q = c + (w.s[i] + w.s[i + 1]) * (o * .5f);
@@ -27628,7 +27736,7 @@ struct Kit {
     Way w({a, b});
     ribbon(w, 0, 1, -3.8f, 3.8f, .012f, S(0x4a4a4c, M_ASPHALT, .9f));
     m.st = S(0xb8b0a0, M_STONE, .85f, 0, 1);
-    m.quad({a.x, CURB, -232.2f}, {b.x, CURB, -232.2f}, {b.x, b.y, -232.2f}, {a.x, a.y, -232.2f});
+    m.quad({b.x, CURB, -232.2f}, {a.x, CURB, -232.2f}, {a.x, a.y, -232.2f}, {b.x, b.y, -232.2f});
     m.quad({b.x, CURB, -232.2f}, {b.x, CURB, -239.8f}, {b.x, b.y, -239.8f}, {b.x, b.y, -232.2f});
     m.bbox({-586, CURB, -240}, {-574, H, -232.2f}, 4);
     wall(w, 0, 1, -3.7f, .24f, 0, .8f, S(0xb8b0a0, M_STONE, .85f, 0, 1), S(0xc4bdae, M_STONE));
@@ -29709,7 +29817,11 @@ struct Kit {
     if (b - a < .5f || d - c < .5f) return;
     ground_mesh(
         a, b, c, d, std::max(1, (int)roundf((b - a) / g)), std::max(1, (int)roundf((d - c) / g)), [](float x, float z) { return gCut.bank(x, z); },
-        [](vec3 p, vec3 n) { return p.y < NJ_Y - 1.0f ? S(rgb(0x7a7062) * (.85f + .3f * landNoise(p.x * .9f, p.z * .9f)), M_ROOF, .95f) : earth(p, n); },
+        [](vec3 p, vec3 n) {  // one material all over, so that the colours run into each other
+          const float q = landNoise(p.x * .11f, p.z * .11f), low = smooth(NJ_Y - .5f, NJ_Y - 1.3f, p.y);
+          const vec3 green = lerp(rgb(0x7a7048), rgb(0x687a40), smooth(.62f, .92f, n.y)) * (.82f + .36f * q);
+          return S(lerp(green, rgb(0x6f6656) * (.88f + .24f * landNoise(p.x * .9f, p.z * .9f)), low * smooth(.80f, .97f, n.y)), M_GRASS, .95f);
+        },
         [](float x, float z) { return x < C::X1 && z < C::ZM; });
   }
   // ---- the quarry with its dirt track ----
@@ -31306,14 +31418,17 @@ struct Kit {
         m.quad({a + .15f, .1f, .11f}, {b - .15f, .1f, .11f}, {b - .15f, 2.45f, .11f}, {a + .15f, 2.45f, .11f});
       } else
         glass(a + .18f, .62f, fine ? .07f : .11f, b - a - .36f, 1.80f);
+      const bool awning = !closed && r.chance(.75f);
       if (fine) {
+        const float top = awning ? 3.29f : 3.10f, foot = awning ? 3.00f : 2.62f, tall = top - .03f - foot, wide = std::min(b - a - .2f, tall * 512 / 56), mid = (a + b) * .5f;
         m.st = S(rgb(c) * 1.25f, M_PLAIN, .4f);
-        m.bbox({a - .05f, 2.55f, 0}, {b + .05f, 3.10f, .17f}, 16);
+        m.bbox({a - .05f, 2.55f, 0}, {b + .05f, top, .17f}, 16);
         for (float x = a; x < b + .1f; x += (b - a) / 3) m.bbox({x - .06f, .02f, 0}, {x + .06f, 2.55f, .13f}, 16);
-        m.st = S(0xe2c98a, M_PLAIN, .4f);
-        m.bbox({a + .5f, 2.76f, .17f}, {b - .5f, 2.90f, .19f}, 16);
+        m.st = S(0xe2c98a, M_SIGN, .4f, .03f);  // its name in gilt letters, over the awning where there is one
+        const float up = wide * 56 / 512 * .5f, y = foot + tall * .5f;
+        m.quadUV({mid - wide * .5f, y - up, .178f}, {mid + wide * .5f, y - up, .178f}, {mid + wide * .5f, y + up, .178f}, {mid - wide * .5f, y + up, .178f}, HillSigns::shop[(h.seed >> 7) % HillSigns::SHOPS]);
       }
-      if (!closed && r.chance(.75f)) {
+      if (awning) {
         const vec3 c0 = rgb(cloth[r.i(5)]);
         const int k = fine ? std::max(2, (int)((b - a) / .42f)) : 1;
         for (int i = 0; i < k; i++) {
@@ -31344,6 +31459,10 @@ struct Kit {
       m.box({dx + .95f, 1.05f, .14f}, {.03f, .03f, .03f});
       m.st = S(0x1d3f8c, M_PLAIN, .3f);  // the blue number plate
       m.bbox({dx + .40f, 2.86f, .02f}, {dx + .74f, 3.08f, .05f}, 16);
+      if (h.no > 0) {
+        m.st = S(0xffffff, M_SIGN, .3f, .03f, 1);
+        m.quadUV({dx + .40f, 2.86f, .054f}, {dx + .74f, 2.86f, .054f}, {dx + .74f, 3.08f, .054f}, {dx + .40f, 3.08f, .054f}, HillSigns::number[(h.no - 1) % HillSigns::NUMBERS]);
+      }
     }
     // the roof
     const float R = 2.5f, I = 1.0f;
@@ -35167,7 +35286,8 @@ struct Kit {
         float h = 11 + 5 * powf(fabsf(u - .5f) * 2, 1.6f);
         return vec3{lerp(1885, 1861.5f, v), h, lerp(-4, -66, u)};
       });
-      for (float z : {-66.f, -4.f}) m.quad({1861.5f, CURB, z}, {1885, CURB, z}, {1885, 16, z}, {1861.5f, 16, z});
+      m.quad({1861.5f, CURB, -4}, {1885, CURB, -4}, {1885, 16, -4}, {1861.5f, 16, -4});
+      m.quad({1885, CURB, -66}, {1861.5f, CURB, -66}, {1861.5f, 16, -66}, {1885, 16, -66});
       m.st = S(0x8fb0a0, M_METAL, .4f, 0, .5f);
       lathe(m, {1873, 11.0f, -38}, {0, 1, 0}, {{9, 0}, {9, 1.2f}, {8, 2.6f}, {5, 4.2f}, {.1f, 5}}, fine ? 28 : 12);
       m.st = S(0x24343a, M_METAL, .12f, 0, .85f);
@@ -37609,7 +37729,7 @@ static void metroOpen(Kit &k, const MetroPart &q, bool fine) {
   const RailPath &t = l.tr;
   const bool two = q.kind == 9, ramp = two && t.at((q.s0 + q.s1) * .5f).x < -1590;
   MB m = k.mb();
-  const float off = two ? -l.gap() * .5f : 0, W = ramp ? C::HW : two ? 2.95f : 2.05f, step = t.even(q.s0, q.s1) ? q.s1 - q.s0 : fine ? 2.5f : 6;
+  const float off = two ? -l.gap() * .5f : 0, W = ramp ? C::HW : two ? 3.55f : 2.15f, step = t.even(q.s0, q.s1) ? q.s1 - q.s0 : fine ? 2.5f : 6;
   if (fine)
     metroBed(m, t, q.s0, q.s1, step, off, -W, W, 0x6a6055);
   else
@@ -40717,6 +40837,7 @@ struct World {
     MetroSigns::paint();
     AirSigns::paint();
     ParkSigns::paint();
+    HillSigns::paint();
     TramSigns::paint();
     LiftSigns::paint();
     gAtlas.finish();
@@ -59741,7 +59862,7 @@ struct Ears {
         Ground g = W.ground(c.p.x, c.p.z, c.p.y + .4f);
         q.soft = g.surf == SF_GRASS || g.surf == SF_DIRT ? 1.f : 0.f;
       }
-      q.deck = onBridge(c.p) ? 1.f : 0.f;
+      q.deck = Town::onBridge(c.p) ? 1.f : 0.f;
     }
     {
       float sum = 0;
@@ -59787,7 +59908,6 @@ struct Ears {
     if (all = sqrtf(all) / .075f; all > 1)
       for (SirenIn &q : o.siren) q.gain /= all;  // three of them wail together, not three times as loud
   }
-  static bool onBridge(vec3 p) { return p.x < BR_X0 - 60 && p.x > BR_X2 && fabsf(p.z - BR_Z) < BR_OUT && p.y > 6; }
 
   // Feet, voices and the murmur of everybody around.
   void people(Scene &o, const Snap &s, float dt, float slow, bool own, const std::function<bool(int)> &woman) {
@@ -59965,17 +60085,15 @@ struct Ears {
     o.hum = CORE[ds] * (1.12f - .22f * night - .32f * late) * (.80f + .030f * std::min(moving, 18)) * (1 + .35f * gEnv.wet) * lerp(1, .8f, smooth(8, 60, p.y)) *
             cold;
     o.crowd = (o.crowd + FOLK[ds] * (1 - .30f * night) * (1 - .8f * late) * (1 - .8f * gEnv.rain)) * cold;
-    const float north = smooth(PARK_Z1 + 30, PARK_Z1 - 60, p.z) * smooth(PARK_X0 - 30, PARK_X0 + 40, p.x) * smooth(PARK_X1 + 30, PARK_X1 - 40, p.x),
-                jersey = ds == DS_JERSEY ? smooth(NJ_SHORE, NJ_TOP - 80, p.x) : 0,
-                dw = std::min(std::min(fabsf(p.x - SHORE_W), fabsf(p.x - SHORE_E)), fabsf(p.x - NJ_SHORE)), over = inRiver(p.x) ? 1.f : 0.f,
-                shore = std::max(over, smooth(170, 15, dw));
-    const bool bridge = onBridge(p);
+    const Town::Nature land = Town::nature(p);
+    const float north = land.park, jersey = land.hills, dw = land.bank, over = land.over, shore = std::max(over, smooth(170, 15, dw));
+    const bool bridge = Town::onBridge(p);
     const float dry = 1 - gEnv.rain, dawn = 1 + .8f * smooth(4.5f, 5.8f, h) * smooth(9.5f, 7, h);
     o.birds = std::min(2.2f, 1.6f * (north * 1.0f + jersey * .7f + .07f) * std::max(day, smooth(4.3f, 5.2f, h) * smooth(12, 11, h)) * dawn * dry);
     o.leaves = (.10f + north * 1.05f + jersey * .75f) * (.6f + .4f * day) * (1 + .8f * gEnv.rain);
     o.gulls = shore * day * dry;
     o.water =
-        std::max(1.4f * shore * smooth(75, 8, over > 0 ? 0 : dw) * smooth(26, 4, p.y), north * smooth(POND_R + 25, POND_R, len(vec2{p.x, p.z} - POND)) * .5f);
+        std::max(1.4f * shore * smooth(75, 8, over > 0 ? 0 : dw) * smooth(26, 4, p.y), north * land.pond * .5f);
     o.crickets = (north + jersey * .9f) * smooth(.6f, 1, night) * dry;
     o.wind = .05f + .30f * over + (bridge ? .35f * smooth(5, 40, p.y) : 0) + .35f * smooth(12, 60, p.y) + .22f * gEnv.rain;
     o.rain = gEnv.rain;
@@ -60031,10 +60149,7 @@ struct Ears {
         }
       }
     works = {b < .03f ? 0 : b, b > 0 ? pan(w) : 0};  // two sheds in five have somebody at work behind them
-    float dx = 99;
-    if (p.x > SHORE_W && p.x < SHORE_E && p.z > PARK_Z1 && p.y < 12)
-      dx = std::min(std::min(fabsf(p.x - avX(A8)), fabsf(p.x - avX(A6))), std::min(fabsf(p.x - avX(ALEX)), fabsf(p.x - bwayX(p.z))));
-    grate = smooth(24, 7, dx);
+    grate = smooth(24, 7, Town::toGrate(p));
   }
 
   // The set in the player's car: loud at the wheel, muffled through the doors when he has got out.
@@ -72120,10 +72235,7 @@ struct Player {
       p.z = p0.z;
       hv = {0, 0, 0};
     }
-    if (!onRails()) {  // the tracks turn round beyond the edges of the map
-      p.x = clampf(p.x, westEnd(p.z) - 5.4f, MAP_X1 - 3);
-      p.z = clampf(p.z, MAP_Z0 - 3.4f, MAP_Z1 + 3.4f);
-    }
+    if (!onRails()) p = Town::keepIn(p);  // the tracks turn round beyond the edges of the map
     for (auto &q : life.npc)
       if (q.on) {
         vec3 d = flat(p - q.p);
@@ -73384,26 +73496,6 @@ struct Player {
     }
   }
   // The end of the road: hospital or police station.
-  struct Refuge {
-    vec3 p;
-    float yaw;
-    const char *name;
-  };
-  static const Refuge &refuge(vec3 p, bool law) {
-    static const Refuge H[] = {{{-77.6f, .14f, -888}, -PI * .5f, "ST. CLEMENT'S HOSPITAL"},
-                               {{1836.5f, .14f, 961}, -PI * .5f, "EAST RIVER HOSPITAL"},
-                               {{977.6f, .14f, 345}, -PI * .5f, "MIDTOWN GENERAL"},
-                               {{-1549, 40, -180}, 0, "PALISADE HOSPITAL"}},
-                        P[] = {{{176, .14f, -541.4f}, 0, "18TH PRECINCT"},
-                               {{176, .14f, 902.6f}, 0, "14TH PRECINCT"},
-                               {{1408, .14f, -313.4f}, 0, "17TH PRECINCT"},
-                               {{-1729, 40, -180}, 0, "PALISADE HEIGHTS POLICE"}};
-    const Refuge *t = law ? P : H;
-    int b = 0;
-    for (int i = 1; i < 4; i++)
-      if (len(t[i].p - p) < len(t[b].p - p)) b = i;
-    return t[b];
-  }
   float black() const { return fadeT; }  // 0 clear .. 1 black, for the camera
   void ending(float dt) {
     hero.deadT += dt;
@@ -73415,7 +73507,7 @@ struct Player {
     fadeT = smooth(2.9f, 3.7f, hero.deadT);
     if (hero.deadT < 3.9f) return;
     bool law = hero.busted;
-    const Refuge &q = refuge(hero.p, law);
+    const Town::Refuge &q = Town::refuge(hero.p, law);
     if (hero.veh >= 0) {
       Vehicle &c = cars.v[hero.veh];
       c.driver = DR_NONE;
@@ -75333,7 +75425,7 @@ void Police::barricade(float left) {
   if (!n) return;
   {
     const size_t w = (size_t)(leg >> 1);
-    const int far = std::max(1, (int)(len(p - hero.p) / ST_P + .5f));
+    const int far = std::max(1, (int)(len(p - hero.p) / Town::BLOCK + .5f));
     static const char *N[] = {"", "one block", "two blocks", "three blocks", "four blocks", "five blocks"};
     gDash.talk("DISPATCH", fmt("Roadblock is up%s%s, %s ahead of him.", w < gMap.road.size() ? " on " : "", w < gMap.road.size() ? gMap.road[w].name : "",
                                N[std::min(far, 5)]));
@@ -79913,7 +80005,7 @@ struct Replay {
   static bool stuck(vec3 e, long i, int self) {  // inside something, under the ground or the water, among the ropes of the bridge
     vec3 c = e - vec3{0, .15f, 0}, no;
     if (W.collide(c, .2f, 0, .3f, no) || W.ground(e.x, e.z, e.y + .1f).y > e.y - .12f || waterY(e.x, e.z) > e.y - .2f) return true;
-    if (e.x < BR_X1 && e.x > BR_X2 && fabsf(fabsf(e.z - BR_Z) - 14.4f) < 2.4f && e.y > 20) return true;
+    if (Town::ropes(e)) return true;
     for (int k = 0; k < VEH_MAX; k++)
       if (const VehS &o = recd.veh(i, k); o.kind >= 0 && k != self && dot(o.p - e, o.p - e) < 60 && boxed(o, e, e + vec3{0, .01f, 0}, .35f)) return true;
     return false;
@@ -81995,7 +82087,7 @@ inline void Traffic::survey() {
             !c.merge && o.turn == 0 && o.phase == gMap.lane[i].phase && ro != rf && (gMap.road[ro].kind == RK_BROADWAY) != (gMap.road[rf].kind == RK_BROADWAY);
       }
       for (int k : gMap.lane[f].next) other |= k != i && !geo[k].shut;
-      geo[i].shut = (cuts || (gMap.lane[i].turn == 1 && gMap.lane[i].phase == 0 && len(gMap.node[gMap.lane[i].n0].p - vec3{264, 0, -912}) < 1)) &&
+      geo[i].shut = (cuts || (gMap.lane[i].turn == 1 && gMap.lane[i].phase == 0 && Town::rotary(gMap.node[gMap.lane[i].n0].p))) &&
                     other;  // nor right out of the avenue at the rotary: those who cross there would hold up the lane for good
     }
   rails.assign(n, {});
@@ -82003,11 +82095,10 @@ inline void Traffic::survey() {
     const Lane &l = gMap.lane[i];
     if (l.p[0].y > 2) continue;
     if (!l.link) {
-      const Road &q = gMap.road[l.road];
-      geo[i].rails = (q.kind == RK_AVENUE && q.p[0].x == avX(A12)) || (q.kind == RK_STREET && q.p[0].z == stZ(34));
+      geo[i].rails = Town::tracks(gMap.road[l.road]);
       continue;
     }
-    if (const Road &q = gMap.road[gMap.lane[geo[i].from].road]; q.kind == RK_STREET && q.p[0].z == stZ(34) && l.turn < 0) {  // nobody turns left out of the one lane of 34th Street
+    if (Town::oneLane(gMap.road[gMap.lane[geo[i].from].road]) && l.turn < 0) {  // nobody turns left out of the one lane beside the tracks
       bool other = false;
       for (int k : gMap.lane[geo[i].from].next) other |= gMap.lane[k].turn >= 0 && gMap.lane[k].turn != 2 && !geo[k].shut;
       if (other) geo[i].shut = true;
@@ -82204,7 +82295,8 @@ inline void Traffic::init() {
     spot.push_back(o);
   }
   // and under the city
-  spot.erase(std::remove_if(spot.begin(), spot.end(), [](const Spot &q) { return gPark.driveway(q.p.x, q.p.z, 2.7f) && q.p.y > -1; }), spot.end());
+  spot.erase(std::remove_if(spot.begin(), spot.end(), [](const Spot &q) { return q.p.y > -1 && (gPark.driveway(q.p.x, q.p.z, 2.7f) || (fabsf(q.p.x - 1144) < 13 && q.p.z > 85 && q.p.z < 143)); }),
+             spot.end());  // nor in the passage under the gatehouse on Park Avenue
   for (int i = 0; i < (int)gPark.site.size(); i++)
     for (int k = 0; k < gPark.site[i].levels; k++) {
       const ParkMap::Site &q = gPark.site[i];
@@ -82287,7 +82379,7 @@ inline float Traffic::density(int id) const {
   if (q.kind == RK_STREET) k *= stHW(33) < q.hw ? .85f : ds == DS_HELLS || ds == DS_TURTLE ? .55f : .72f;
   if (q.kind == RK_BROADWAY) k *= 1.05f;
   if (l.spd > 16) k = std::min(k, 3.4f);
-  if (q.kind == RK_JERSEY && q.hw < UnionHill::HW + .1f) k *= .65f;  // narrow streets on the hill, crossings without lights
+  if (Town::narrow(q)) k *= .65f;
   return k * day * .01f * geo[id].ease;
 }
 inline int Traffic::kindFor(int id) {
@@ -82303,7 +82395,7 @@ inline int Traffic::kindFor(int id) {
   const float *t = q.kind == RK_JERSEY ? nj : ds == DS_HELLS || ds == DS_PIERS || ds == DS_BRIDGE || ds == DS_TURTLE ? hell : city;
   float w[VK_N], sum = 0;
   for (int k = 0; k < VK_N; k++) w[k] = t[k];
-  if (q.kind == RK_JERSEY && q.hw < UnionHill::HW + .1f) w[VK_2CV] = 9;  // at home on the hill
+  if (Town::narrow(q)) w[VK_2CV] = 9;  // at home there
   if (l.right < 0 && (q.kind == RK_AVENUE || q.hw > 8) && !fast && ds != DS_JERSEY) w[VK_BUS] = night ? 3 : 11;
   if (night) {
     w[VK_CAB] *= 1.4f;
@@ -82318,7 +82410,7 @@ inline int Traffic::kindFor(int id) {
   if (ds == DS_MIDTOWN) w[VK_LIMO] *= 2.2f;
   if (ds == DS_GARMENT && work) w[VK_VAN] *= 2, w[VK_EDV] *= 2, w[VK_TRUCK] *= 2;
   if (fast || q.kind == RK_BRIDGE) w[VK_BMX] = 0, w[VK_SCOOTER] = 0, w[VK_CAB] *= .7f, w[VK_SEDAN] *= 1.5f;
-  if (std::string(q.name) == "EAST RIVER DR") w[VK_TRUCK] = w[VK_BUS] = 0;
+  if (Town::carsOnly(q)) w[VK_TRUCK] = w[VK_BUS] = 0;
   if (hero.heat > 0) w[VK_POLICE] = 0;
   for (float x : w) sum += x;
   float f = r.f() * sum;
@@ -87690,7 +87782,7 @@ void Missions::taxi(float dt) {
       }
       if (!l) mark[0] = gMap.node[r.i((int)gMap.node.size())].p;
       mark[0].y += .5f;
-      where = std::string(gMap.nameAt(mark[0])) + ", " + (Airport::in(mark[0].x, mark[0].z) ? "THE AIRPORT" : UnionHill::in(mark[0].x, mark[0].z) ? "UNION HILL" : DS_NAME[districtAt(mark[0])]);
+      where = std::string(gMap.nameAt(mark[0])) + ", " + Town::name(Town::area(mark[0]));
       const float d = len(flat(mark[0] - hero.p));
       float way = 0;
       const auto w = gMap.route(hero.p, mark[0], c->fwd());
@@ -89149,6 +89241,11 @@ static Ink ink;
 
 // ---- what every key does, by what the player is doing ----
 enum Guide { GU_FOOT, GU_BOARD, GU_BMX, GU_MOTO, GU_CAR, GU_SWIM, GU_TAPE, GU_N };
+#ifdef __linux__
+static const char *const FULL_KEY = "F11";
+#else
+static const char *const FULL_KEY = "CMD F";
+#endif
 struct KeyRow {
   const char *k, *d;
 };
@@ -89170,7 +89267,7 @@ static const KeySheet &keySheet(int g) {
                                  {"Z", "Replay"},
                                  {"C", "Camera"},
                                  {"B", "Music on / off"},
-                                 {"CMD F", "Full screen"}}},
+                                 {FULL_KEY, "Full screen"}}},
                         DIAL = {"GAME",
                                 {{"M", "City map"},
                                  {"TAB", "This list"},
@@ -89178,7 +89275,7 @@ static const KeySheet &keySheet(int g) {
                                  {"Z", "Replay"},
                                  {"C", "Camera"},
                                  {"B", "Next radio station"},
-                                 {"CMD F", "Full screen"}}};
+                                 {FULL_KEY, "Full screen"}}};
   static const KeySheet S[GU_N] = {
       {"ON FOOT",
        IC_WALK,
@@ -89753,25 +89850,18 @@ struct Hud {
   int dist = -1, distNew = -1;
   std::string street, streetNew;
   float distT = 9, streetT = 9, newT = 0, askT = 0, lift = 0;
-  static std::string address(const char *n, vec3 p) {
-    std::string s = n;
-    if (!s.empty() && isdigit((unsigned char)s[0]) && s.find("ST") != std::string::npos) s = (p.x < avX(A5) ? "W " : "E ") + s;
-    return s;
-  }
   void place(const Snap &s, float dt) {
     askT -= dt;
     if (askT <= 0) {
       askT = .25f;
-      distNew = districtAt(s.pos);
-      streetNew = address(gMap.nameAt(s.pos), s.pos);
-      if (distNew == DS_PARK || streetNew == DS_NAME[distNew]) streetNew.clear();
-      if (distNew == DS_JERSEY && UnionHill::in(s.pos.x, s.pos.z)) distNew = 900;
-      if (distNew == DS_JERSEY && Airport::in(s.pos.x, s.pos.z)) distNew = 901;
+      distNew = Town::area(s.pos);
+      streetNew = Town::address(gMap.nameAt(s.pos), s.pos);
+      if (distNew == DS_PARK || streetNew == Town::name(distNew)) streetNew.clear();
       if (const int i = gPark.in(s.pos); i >= 0) streetNew = std::string(gPark.site[i].name) + "  -" + (char)('1' + gPark.site[i].floorAt(s.pos.y));
       if (gMetro.under(s.pos)) {  // below the street the station counts, and the line
         const int i = gMetro.whereIs(s.pos);
         if (i >= 0) {
-          distNew = 1000 + i;
+          distNew = Town::STATION + i;
           streetNew = gMetro.lineName(gMetro.stn[i].line);
           for (char &c : streetNew) c = (char)toupper((unsigned char)c);
         } else if (dist >= 0)
@@ -89807,8 +89897,8 @@ struct Hud {
       const float up = b > .01f ? 1.f : 0.f;
       lift = a < .3f ? up : damp(lift, up, 16, dt);
       y -= 32 * lift;
-      std::string n = dist >= 1000 ? gMetro.stn[dist - 1000].name : dist == 900 ? "UNION HILL" : dist == 901 ? "PALISADE AIRPORT" : DS_NAME[dist];
-      if (dist >= 1000)
+      std::string n = Town::name(dist);
+      if (dist >= Town::STATION)
         for (char &c : n) c = (char)toupper((unsigned char)c);
       Fx f = ol(2.8f, Ink::NIGHT, 2);
       f.track = .02f;
@@ -90601,7 +90691,7 @@ struct Hud {
       f.wear = 2.2f;
       ink.text(FN_STEN, z, X, y, C(Ink::PAPER), "WIPED OUT", 0, f);
     }
-    const auto &r = player.refuge(hero.p, hero.busted);
+    const auto &r = Town::refuge(hero.p, hero.busted);
     std::string n = std::string("NEXT STOP:  ") + r.name;
     float b = sat((q - 1.1f) * 4);
     ink.text(FN_CAPS, 22, X, y + 128, C(Ink::PAPER, b), n, 0, ol(2.4f));
@@ -91099,7 +91189,7 @@ struct Chart {
     for (int law = 0; law < 2; law++) {
       std::vector<const void *> seen;
       for (auto &j : gMap.node) {
-        auto &r = player.refuge(j.p, law);
+        auto &r = Town::refuge(j.p, law);
         if (std::find(seen.begin(), seen.end(), &r) != seen.end()) continue;
         seen.push_back(&r);
         fixed.push_back({r.p, law ? 0x3d7bffu : 0xf4f1e8u, law ? BI_PRECINCT : BI_HOSPITAL, false, r.name});
@@ -91523,7 +91613,6 @@ struct Chart {
              {"14", {{-.75f, 5.0f}, {-1.0f, 5.0f}, {-1.6f, 4.4f}, {-1.6f, 2.6f}, {-1.1f, 2.1f}, {-1.1f, 1.75f}, {-.35f, 1.0f}, {.6f, 1.0f}, {1.1f, .5f}, {1.9f, .5f}}, {-.95f, 5.4f}, {2.24f, .5f}},
              {"8", {{.75f, 5.0f}, {.75f, 1.89f}, {1.9f, .74f}}, {.75f, 5.42f}, {2.24f, .86f}},
              {"A", {{-.75f, 5.0f}, {-.45f, 5.0f}, {.55f, 4.0f}, {1.35f, 4.0f}, {1.75f, 4.4f}, {12, 4.4f}, {12.5f, 4.9f}}, {-.55f, 5.4f}, {12.92f, 4.9f}}};
-    const float R = .16f;
     stop = {{"6", "Rampart St", -1.1f, 2.1f, .2f, 0, -1, true},
             {"6", "Union Hill", -.05f, 3.6f, 0, .24f, 0, true},
             {"6", "Bergenline", .75f, 3.6f, 0, 0, 0, false},
@@ -92002,7 +92091,7 @@ struct Chart {
       ink.text(FN_STEN, 46, 36, 48, Ink::C(Ink::NIGHT), "THE MAP", -1);
     }
     const char *st = gMap.nameAt(w3);
-    std::string here = Airport::in(w.x, w.y) ? "PALISADE AIRPORT, NJ" : UnionHill::in(w.x, w.y) ? "UNION HILL, NJ" : DS_NAME[districtAt(w3)];
+    std::string here = Town::where(w3);
     if (*st) here += std::string("   ") + st;
     Ink::Fx sh;
     sh.ol = 1.6f;
