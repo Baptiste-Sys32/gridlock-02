@@ -5563,12 +5563,33 @@ struct Airport {
   static bool in(float x, float z) { return x >= X0 && x < X1 && z >= Z0 && z < Z1 + 6; }
 };
 static inline float westEnd(float z) { return z > Airport::Z0 ? Airport::X0 + 6 : z > UnionHill::Z0 - 6 ? UnionHill::X0 : UnionHill::WALL + 6; }  // how far one gets
+// The lawns round the station of the cable line on Bergenline Avenue: banks of earth on level ground.
+struct CablePark {
+  static constexpr float X0 = -1731, X1 = -1645, Z0 = 101, Z1 = 190.5f, YARD_X = -1703.5f, YARD_Z = 166.5f;  // YARD: what the paint shop keeps for its cars
+  static constexpr float WALK_N0 = -1701.4f, WALK_N1 = -1698.6f, WALK_S0 = -1700.6f, WALK_S1 = -1697.8f;     // the ways through them, north and south
+  static float bump(float x, float z) {  // above the pavement
+    if (x < X0 || x > X1 || z < Z0 || z > Z1) return 0;
+    static const struct {
+      vec2 a, b;
+      float r, h;
+    } M[] = {{{-1722, 114}, {-1711.5f, 114.5f}, 9.5f, 1.9f}, {{-1688.5f, 111.5f}, {-1681, 110.5f}, 9.2f, 1.8f}, {{-1688.5f, 181}, {-1682, 183}, 8.2f, 1.6f}, {{-1714, 132}, {-1712, 131}, 7, .7f}, {{-1661, 107}, {-1656, 106}, 6, .9f}};
+    float y = 0;
+    for (auto &m : M) {
+      const vec2 d = m.b - m.a, p{x - m.a.x, z - m.a.y};
+      const float u = sat(dot(p, d) / dot(d, d)), e = 1 - len(p - d * u) / m.r;
+      if (e > 0) y += m.h * e * e * (3 - 2 * e);
+    }
+    return y * smooth(0, 2.2f, std::min(std::min(x - X0, X1 - x), std::min(z - Z0, Z1 - z)));
+  }
+  static bool in(float x, float z) { return x > X0 && x < X1 && z > Z0 && z < Z1 && bump(x, z) > .01f; }
+};
 static float njY(float x, float z) {
   if (x > NJ_SHORE) return onFill(x, z) ? NJ_LOW : RIVERBED;
   if (x > -1308) return NJ_LOW;
   if (River6::rock(x, z)) return NJ_Y;
   if (x > NjLand::CX0) return njLand().cliffY(x, z);
   if (UnionHill::in(x, z)) return unionHill().y(x, z);
+  if (CablePark::in(x, z)) return NJ_Y + CURB + .03f + CablePark::bump(x, z);
   return inPit(x, z) ? njLand().pitY(x, z) : NJ_Y;
 }
 
@@ -5584,7 +5605,7 @@ static float terrainY(float x, float z) {
   if (x >= SHORE_W && x <= SHORE_E) return inPark(x, z) ? parkHill(x, z) : 0;
   return x > SHORE_E ? RIVERBED : njY(x, z);
 }
-static inline bool terrainFlat(float x, float z) { return x >= SHORE_W && x <= SHORE_E ? !inPark(x, z) : x < NjLand::CX0 && !inPit(x, z) && !UnionHill::in(x, z); }
+static inline bool terrainFlat(float x, float z) { return x >= SHORE_W && x <= SHORE_E ? !inPark(x, z) : x < NjLand::CX0 && !inPit(x, z) && !UnionHill::in(x, z) && !CablePark::in(x, z); }
 static vec3 terrainN(float x, float z) {
   if (terrainFlat(x, z)) return {0, 1, 0};
   const float e = .4f;
@@ -7258,6 +7279,30 @@ struct LiftMap {
     float D;
     vec3 p;
     float yaw;
+    int bank;
+  };
+  // A row of wheels. All that the rope bends, it bends here: between two rows it hangs free.
+  struct Bank {
+    float D, half;     // where its middle is, and how far it reaches
+    float top;         // height of the rope there
+    int n;             // wheels
+    float m0, m1;      // how steep the rope comes in and goes out
+    int stop, way;     // the station it belongs to, or -1; way: 1 where the line leaves it
+    bool over;         // the rope pulls up here: the wheels lie on it and hold it down
+    float slant;       // how steep it is in the middle
+  };
+  struct Wheel {
+    float D, y, m;     // where it touches the rope, and how steep that is
+    float cD, cy;      // its middle
+  };
+  struct Piece {
+    float D, y, m, k;  // of the rope: height, slope and how fast this changes
+  };
+  struct Bend {        // a wheel that bends the rope inside of a station
+    vec3 c, d, up;     // its middle, the way the rope goes, and where the rope touches it
+    bool big;
+    int stop;
+    float D, w;
   };
   struct Seg {
     float D, L, k, yaw;
@@ -7274,13 +7319,14 @@ struct LiftMap {
   static constexpr float G = 2.8f, ROPE = 4.4f, PLAT = .30f, EDGE = 1.12f, WIDE = 3.4f;  // G: from the middle to either rope; ROPE: above the floor of a cabin
   static constexpr float E = 6.5f, LEVEL = 12, FAST = 6, CREEP = .5f, DT = .05f;  // E: half a platform; LEVEL: the stretch beyond it where they get up to speed
   static constexpr float FRONT = LEVEL + 1.2f, BEND = FRONT + 3.4f, REAR = 4.5f;  // from the end of a platform to the front of the housing, and to where the rope begins to climb; REAR: how far it goes on behind the last turn
-  static constexpr float WHEEL = G - .55f, INNER = 1.3f, PULLEY = .5f, DIP = .22f;  // the rope inside the stations: round the great wheel at an end, and over pulleys in between
+  static constexpr float WHEEL = G - .55f, INNER = 1.3f, PULLEY = .5f, DIP = .31f;  // the rope inside the stations: down below the rail of the cabins, then round the great wheel at an end, and over pulleys in between
   static constexpr unsigned COL = 0x7a55b8;
   std::vector<Stop> stop;
   std::vector<Pylon> pylon;
   std::vector<Seg> seg;
   std::vector<Zone> zone;
-  std::vector<float> high;  // of the rope, every metre along the middle
+  std::vector<Bank> bank;
+  std::vector<Piece> piece;
   std::vector<Tick> tick;
   float length = 0;
   double lap = 1;
@@ -7303,10 +7349,22 @@ struct LiftMap {
     p.y = y;
     return p;
   }
+  const Piece &part(float D) const {
+    size_t a = 0, b = piece.size();
+    while (b - a > 1) {
+      const size_t c = (a + b) / 2;
+      (piece[c].D <= D ? a : b) = c;
+    }
+    return piece[a];
+  }
   float rope(float D) const {
-    const float d = clampf(D, 0, (float)high.size() - 1.001f);
-    const int i = (int)d;
-    return lerp(high[i], high[i + 1], d - i);
+    const Piece &p = part(D);
+    const float x = D - p.D;
+    return p.y + x * (p.m + p.k * x * .5f);
+  }
+  float steep(float D) const {
+    const Piece &p = part(D);
+    return p.m + p.k * (D - p.D);
   }
   float half(int i) const { return stop[i].arc * .5f + (i == 2 ? 3.4f : E); }  // of the platform, along the middle
   bool last(int i) const { return i == 0 || i + 1 == (int)stop.size(); }
@@ -7323,41 +7381,98 @@ struct LiftMap {
     const float u = 1 - sat(within(D) / LEVEL);
     return sqrtf(lerp(CREEP * CREEP, FAST * FAST, u * u * (3 - 2 * u)));
   }
-  // The rope on one side, as points along the line. In the stations it leaves the way of the cabins, and it is bent by pulleys there.
-  std::vector<vec3> haul(float w) const {
+  static constexpr int HOLD = 8, ROLLS = 8;  // wheels where the rope comes into a station, and at least on a pylon
+  static constexpr float THICK = .034f, ROLL = .30f, TREAD = .29f, TOUCH = TREAD + THICK, PITCH = .70f, LIFT = .12f;  // half the rope; a wheel, and the rubber in its groove; from its middle to that of the rope; LIFT: how far a wheel on top of the rope gives way to a cabin
+  Wheel wheel(const Bank &b, int k) const {
+    Wheel w;
+    w.D = b.D + (k - (b.n - 1) * .5f) * PITCH / sqrtf(1 + b.slant * b.slant);
+    w.y = rope(w.D);
+    w.m = steep(w.D);
+    const float e = (b.over ? TOUCH : -TOUCH) / sqrtf(1 + w.m * w.m);
+    w.cD = w.D - w.m * e;
+    w.cy = w.y + e;
+    return w;
+  }
+  static float yield(float d) { return LIFT * (1 - smooth(.32f, 1.05f, fabsf(d))); }  // d: metres to the grip that passes under it
+  // The rope on one side, as points along the line. In a station it leaves the way of the cabins: over a wheel it goes down and away from their grips, a second one turns it
+  // aside, a third straight again, and in a bend there are pulleys.
+  std::vector<vec3> haul(float w, std::vector<Bend> *out = nullptr) const {
     std::vector<vec3> o;
-    for (float D = 0; D < length;) {
-      int i = 0;
-      const float in = within(D, &i), a = stop[i].arc * .5f, u = D - stop[i].D;
-      if (a > 0 && fabsf(u) <= a + .01f) {
-        const int n = pulleys(i);
-        for (int k = 0; k < n; k++) o.push_back(place(stop[i].D + bent(i, k), w * INNER, rope(D) - DIP));
-        D = stop[i].D + a + .02f;
-        continue;
+    struct Corner {
+      vec3 p;
+      bool big;
+      int stop;
+      float D;
+    };
+    std::vector<Corner> c;
+    auto flush = [&] {  // the corners of a station, each rounded by its wheel
+      for (size_t i = 0; i < c.size(); i++) {
+        const vec3 &p = c[i].p, a = o.empty() ? vec3{} : norm(p - (i ? c[i - 1].p : o.back()));
+        if (o.empty() || i + 1 == c.size()) {
+          o.push_back(p);
+          continue;
+        }
+        const vec3 b = norm(c[i + 1].p - p), in = norm(b - a);
+        const float R = (c[i].big ? PULLEY - ROLL + TREAD : TREAD) + THICK, th = acosf(clampf(dot(a, b), -1, 1)), g = R / cosf(th * .5f);
+        const vec3 m = p + in * g, t = norm(a + b);
+        const int n = 2 + (int)ceilf(th / .07f);
+        for (int k = 0; k <= n; k++) {
+          const float x = th * ((float)k / n - .5f);
+          o.push_back(m - in * (R * cosf(x)) + t * (R * sinf(x)));
+        }
+        if (out) out->push_back({m, w > 0 ? t : t * -1.f, in * -1.f, c[i].big, c[i].stop, c[i].D, w});
       }
-      const float k = smooth(.3f, last(i) ? 3.3f : 6.0f, in);
-      o.push_back(place(D, w * lerp(G, last(i) ? WHEEL : INNER, k), rope(D) - DIP * smooth(.2f, 1.6f, in)));
-      float bend = 1e9f;  // to the nearest pylon
-      for (auto &p : pylon) bend = std::min(bend, fabsf(D + 2.5f - p.D));
-      const float next = a > 0 && u < -a ? stop[i].D - a : 1e9f;
-      D = std::min(std::min(D + (in > -14 ? .6f : bend < 11 ? 1.1f : 5.f), length), next > D + .01f ? next : 1e9f);
+      c.clear();
+    };
+    for (int i = 0; i < (int)stop.size(); i++) {
+      const float D0 = stop[i].D, e = half(i) + LEVEL, a = stop[i].arc * .5f, to = last(i) ? WHEEL : INNER, y = rope(D0);
+      auto P = [&](float u, float v, float h) { return place(D0 + u, w * v, y + h); };
+      const float in1 = 1.2f, in2 = 6.2f, in3 = last(i) ? 9.8f : 11.4f;
+      if (i) {
+        c.push_back({P(-e + in1, G, 0), false, i, D0 + -e + in1});
+        c.push_back({P(-e + in2, G, -DIP), false, i, D0 + -e + in2});
+        c.push_back({P(-e + in3, to, -DIP), false, i, D0 + -e + in3});
+      } else
+        o.push_back(P(0, to, -DIP));
+      if (a > 0) {
+        const int n = pulleys(i);
+        // straight in, round the pulleys and straight out: their corners lie where the pieces between them meet
+        const float R_ = sgn(stop[i].turn) * stop[i].R, v = w * (R_ - (R_ - w * to) / cosf(stop[i].turn / n * .5f));
+        for (int k = 0; k < n; k++) c.push_back({P(bent(i, k), v, -DIP), true, i, D0 + bent(i, k)});
+      }
+      if (i + 1 == (int)stop.size()) {
+        c.push_back({P(0, to, -DIP), false, i, D0});
+        flush();
+        break;
+      }
+      c.push_back({P(e - in3, to, -DIP), false, i, D0 + e - in3});
+      c.push_back({P(e - in2, G, -DIP), false, i, D0 + e - in2});
+      c.push_back({P(e - in1, G, 0), false, i, D0 + e - in1});
+      c.push_back({P(e - .2f, G, 0), false, i, D0 + e - .2f});
+      flush();
+      // and out on the line
+      const float D1 = stop[i + 1].D - half(i + 1) - LEVEL + .2f;
+      for (float D = D0 + e; D < D1;) {
+        o.push_back(place(D, w * G, rope(D)));
+        const Piece *p = &part(D + .001f);
+        const float end = p + 1 < &piece[0] + piece.size() ? p[1].D : 1e9f, left = end - D;
+        const float st = fabsf(p->k) > .003f ? .3f : 5.f;
+        D += left > st * 1.5f ? st : std::max(left, .01f);
+      }
+      o.push_back(place(D1, w * G, rope(D1)));
     }
-    o.push_back(place(length, w * WHEEL, rope(length) - DIP));
     return o;
   }
-  static constexpr int HOLD = 8, ROLLS = 8;       // wheels over the rope where it comes into a station, and under it on a pylon
-  static constexpr float ROLL = .30f;
-  static float holdAt(int k) { return .15f + .70f * k; }  // from the front of the housing
-  static float rollAt(int k) { return (k - 3.5f) * .63f; }
   int pulleys(int i) const { return stop[i].arc > 0 ? 2 * std::max(1, (int)ceilf(fabsf(stop[i].turn) / .8f)) : 0; }  // in a bend, on either side; never one at the middle, where the pillar is
   float bent(int i, int k) const { return stop[i].arc * ((k + .5f) / pulleys(i) - .5f); }
   void build() {
-    stop = {{"Javits-34 St", {-500, CURB, 876}, 0, 0, 0, 0}, {"Pershing Road", {-1440, NJ_Y, 445}, 12, 0, 0, 0}, {"Bergenline Av", {-1690, NJ_Y, 150}, 9, 0, 0, 0}, {"Boulevard East", {-1392, NJ_Y, -150}, 0, 0, 0, 0}};
-    pylon = {{0, 58, 27}, {0, 100, 52}, {0, 222, 56}, {0, 484, 54}, {0, 731, 57}, {0, 985, 53}, {1, 128, 68}, {1, 335, 58}, {2, 55, 58}, {2, 236, 64}, {2, 317, 68}};
+    stop = {{"Javits-34 St", {-500, CURB, 876}, 0, 0, 0, 0}, {"Pershing Road", {-1440, NJ_Y, 445}, 12, 0, 0, 0}, {"Bergenline Av", {-1690, NJ_Y, 150}, 9, 0, 0, 0}, {"Boulevard East", {-1387.4f, NJ_Y, -154.63f}, 0, 0, 0, 0}};
+    pylon = {{0, 58, 23.5f}, {0, 100, 52}, {0, 222, 56}, {0, 484, 54}, {0, 731, 57}, {0, 985, 53}, {1, 128, 68}, {1, 335, 58}, {2, 55, 58}, {2, 236, 70}, {2, 317, 78}};
     const int n = (int)stop.size();
     seg.clear();
     zone.clear();
-    high.clear();
+    bank.clear();
+    piece.clear();
     tick.clear();
     std::vector<float> yaw(n - 1), len_(n - 1);
     for (int i = 0; i + 1 < n; i++) {
@@ -7388,30 +7503,44 @@ struct LiftMap {
     }
     length = D;
     for (auto &q : pylon) q.p = mid(q.D, q.yaw), q.p.y = terrainY(q.p.x, q.p.z);
-    // the rope: level in the stations, hanging between the pylons, and bent gently over their wheels
-    std::vector<vec2> knot;
-    for (int i = 0; i < n; i++) {
-      const float h = stop[i].p.y + PLAT + ROPE, e = half(i) + BEND;
-      if (i) knot.push_back({stop[i].D - e, h});
-      else knot.push_back({-10, h});
-      if (i + 1 < n) knot.push_back({stop[i].D + e, h});
-      else knot.push_back({length + 10, h});
+    // The rope: level in the stations, and hanging between the rows of wheels, always equally taut. How steep it leaves a row follows from where the next one is and the
+    // other way about, so it is worked out in rounds; then a row gets as many wheels as the bend asks for, and lies on the rope where that would jump up.
+    const float slack = 1 / 1000.f;
+    for (int i = 0; i + 1 < n; i++) {
+      std::vector<Bank> b;
+      const float L_ = HOLD * PITCH * .5f;
+      auto end = [&](int e, int way) { return Bank{stop[e].D + (way ? 1.f : -1.f) * (half(e) + FRONT + L_ - .15f), L_, stop[e].p.y + PLAT + ROPE, HOLD, 0, 0, e, way, true, 0}; };
+      b.push_back(end(i, 1));
       for (auto &q : pylon)
-        if (q.leg == i) knot.push_back({q.D, q.top});
-    }
-    const int N = (int)ceilf(length) + 2;
-    auto raw = [&](float d) {
-      size_t i = 1;
-      while (i + 1 < knot.size() && knot[i].x < d) i++;
-      const vec2 a = knot[i - 1], b = knot[i];
-      const float w = b.x - a.x, u = sat((d - a.x) / std::max(w, .01f)), sag = a.y == b.y ? 0 : w * w / 8000;
-      return lerp(a.y, b.y, u) - 4 * sag * u * (1 - u);
-    };
-    for (int i = 0; i < N; i++) {
-      float y = 0;
-      const float wide = lerp(.75f, 1.1f, smooth(-30, -50, within((float)i)));
-      for (int k = -4; k <= 4; k++) y += raw(i + k * wide);
-      high.push_back(y / 9);
+        if (q.leg == i) b.push_back({q.D, 0, q.top, ROLLS, 0, 0, -1, 0, false, 0}), q.bank = (int)(bank.size() + b.size()) - 1;
+      b.push_back(end(i + 1, 0));
+      auto side = [](const Bank &q, float w) {  // height of the rope at an end of a row
+        const float k = (q.m1 - q.m0) / (2 * std::max(.01f, q.half)), h = q.half;
+        if (q.stop >= 0) return (q.way > 0) == (w > 0) ? q.top + k * 2 * h * h : q.top;
+        return q.top + w * (q.m0 + q.m1) * .5f * h + k * h * h * .5f;
+      };
+      for (int go = 0; go < 80; go++) {
+        for (auto &q : b)
+          if (q.stop < 0) {
+            q.slant = (q.m0 + q.m1) * .5f;
+            if (go == 30) q.n = std::min(16, std::max(ROLLS, 4 * (int)ceilf(fabsf(atanf(q.m1) - atanf(q.m0)) / .15f)));
+            q.half = ((q.n - 1) * .5f * PITCH + .10f) / sqrtf(1 + q.slant * q.slant);
+          }
+        for (size_t k = 0; k + 1 < b.size(); k++) {
+          const float w = b[k + 1].D - b[k + 1].half - b[k].D - b[k].half, m = (side(b[k + 1], -1) - side(b[k], 1)) / w;
+          b[k].m1 = m - slack * w * .5f;
+          b[k + 1].m0 = m + slack * w * .5f;
+        }
+      }
+      piece.push_back({i ? stop[i].D : -100, b[0].top, 0, 0});
+      for (size_t k = 0; k < b.size(); k++) {
+        Bank &q = b[k];
+        q.over = q.m1 > q.m0;
+        q.slant = (q.m0 + q.m1) * .5f;
+        piece.push_back({q.D - q.half, side(q, -1), q.m0, (q.m1 - q.m0) / (2 * q.half)});
+        piece.push_back({q.D + q.half, side(q, 1), q.m1, k + 1 < b.size() ? slack : 0.f});
+        bank.push_back(q);
+      }
     }
     // one lap, from where a cabin begins to creep into the first station
     struct Raw {
@@ -7518,7 +7647,7 @@ struct LiftMap {
       const vec3 a = C(h + LEVEL + 6.5f, -V), b = C(h + LEVEL + 6.5f, V), c{-1430, 0, 411};
       return {{C(0, V), c}, {C(h, -V - .8f), a}, {a, b}, {b, {b.x + 6, 0, 411}}};
     }
-    if (i == 3) return {{C(-3, -V), {-1410, 0, -156}}, {C(-1, V), {-1410, 0, -138}}};
+    if (i == 3) return {{C(-3, -V), {-1409, 0, -163}}, {C(-1, V), {-1409, 0, -122}}};
     return {};
   }
   bool close(vec3 p, float R) const {  // to a station
@@ -27537,7 +27666,7 @@ struct Kit {
     // the channel the cabins run in, and the platforms to either side of it
     const Finish pit = S(0x3a3c40, M_ASPHALT, .9f);
     for (float w : {-1.f, 1.f}) {
-      if (pad || true) slabs(pad ? na : ua, pad ? nb : std::min(nb, 11.f), w * V00, w * V0, Y + .022f, pit, pit, 0, false);
+      if (pad || true) slabs(pad ? na : ua, pad ? nb : std::min(nb, 11.f), w * V00, w * V0, Y + (i > 1 ? CURB + .062f : .022f), pit, pit, 0, false);
       slabs(ua, ub, w * V0, w * V1, H, floor_, side_, L::PLAT + .3f, true);
       if (fine) {
         slabs(ua, ub, w * V0, w * (V0 + .10f), H + .004f, dark, dark, 0, false);
@@ -27561,7 +27690,7 @@ struct Kit {
     }
     slabs(end > 0 ? 0 : -half, end < 0 ? 0 : half, -V00, V00, H, S(0x8f939a, M_STONE, .7f), side_, L::PLAT + .3f, true);
     if (end) {
-      ring(V00, V0 + .05f, Y + .022f, pit, pit, 0, false);
+      ring(V00, V0 + .05f, Y + (i > 1 ? CURB + .062f : .022f), pit, pit, 0, false);
       ring(V0 + .05f, V1, H, floor_, side_, L::PLAT + .3f, true);
       ring(0, V00, H, S(0x8f939a, M_STONE, .7f), side_, L::PLAT + .3f, true);
       if (fine) ring(V0 + .05f, V0 + .15f, H + .004f, dark, dark, 0, false), ring(V0 + .45f, V0 + .62f, H + .005f, S(0xe8c83a, M_PAINT, .7f), dark, 0, false);
@@ -27882,18 +28011,47 @@ struct Kit {
       for (float t : {.24f, .76f}) {
         const vec3 e = B(t, L::WHEEL - .12f, HOOK - L::DIP), f = B(t, L::WHEEL - .75f, HOOK - L::DIP);
         plank(e + vec3{0, .16f, 0}, f + vec3{0, .16f, 0}, .34f, .12f, S(0xb8402f, M_PLAIN, .4f));
-        plank(e - vec3{0, .13f, 0}, f - vec3{0, .13f, 0}, .34f, .07f, S(0xb8402f, M_PLAIN, .4f));
+        plank(e - vec3{0, .125f, 0}, f - vec3{0, .125f, 0}, .34f, .03f, S(0xb8402f, M_PLAIN, .4f));
         plank(f + vec3{0, .2f, 0}, f + vec3{0, 1.2f, 0}, .10f, .10f, beam_);
       }
     } else {
-      for (float w : {-1.f, 1.f})
-        for (int k = 0; k < l.pulleys(i); k++) {  // the bearings of the pulleys that bend the rope
-          const vec3 c = C(l.bent(i, k), w * L::INNER + sgn(q.turn) * L::PULLEY, 0);
+      for (float w : {-1.f, 1.f}) {
+        std::vector<L::Bend> bend;
+        l.haul(w, &bend);
+        for (auto &e : bend) {  // the bearings of the pulleys that bend the rope
+          if (e.stop != i || !e.big) continue;
+          const vec3 c = e.c;
           m.st = rail_;
-          m.cyl({c.x, HOOK - .34f, c.z}, {c.x, HOOK + 1.15f, c.z}, .07f, .07f, 10, false);
+          m.cyl({c.x, HOOK - .43f, c.z}, {c.x, HOOK + 1.15f, c.z}, .07f, .07f, 10, false);
           m.st = cast;
-          m.cyl({c.x, HOOK + .02f, c.z}, {c.x, HOOK + .30f, c.z}, .19f, .15f, 12);
+          m.cyl({c.x, HOOK - .10f, c.z}, {c.x, HOOK + .18f, c.z}, .19f, .15f, 12);
         }
+      }
+    }
+    // the wheels that take the rope down and aside, out of the way of the grips: the first on an arm from above, the others on arms from the floor of the housing
+    for (float w : {-1.f, 1.f}) {
+      std::vector<L::Bend> bend;
+      l.haul(w, &bend);
+      for (auto &e : bend) {
+        if (e.stop != i || e.big) continue;
+        float yw;
+        l.mid(e.D, yw);
+        const vec3 r = L::right(yw) * w;  // outwards
+        if (e.up.y > .5f) {
+          const vec3 o = e.c - r * .50f;
+          m.st = rail_;
+          m.cyl(e.c + r * .10f, o - r * .05f, .045f, .045f, 9);
+          plank(o - vec3{0, .10f, 0}, {o.x, HOOK + 1.2f, o.z}, .10f, .14f, beam_);
+          plank({o.x, HOOK + .55f, o.z}, vec3{o.x, HOOK + 1.2f, o.z} + e.d * .55f, .07f, .07f, beam_);
+        } else {
+          const float in = w * dot(e.c - l.place(e.D, 0, e.c.y), L::right(yw));
+          const vec3 b = {e.c.x, HOOK - .425f, e.c.z};
+          if (in > 1.95f) plank(b - r * (in - 1.95f), b + r * .10f, .22f, .04f, cast);
+          else plank(b - r * .2f, b + r * .2f, .30f, .04f, cast);
+          m.st = rail_;
+          m.cyl(b, e.c + vec3{0, .09f, 0}, .05f, .05f, 9);
+        }
+      }
     }
     // Where the rope comes in it runs up from the station to the first pylon, and wheels between two cheeks of steel hold it down.
     for (float w : {-1.f, 1.f}) {
@@ -27915,12 +28073,7 @@ struct Kit {
               sheet(m, P(t, o, .17f + .10f * t * t), P(t1, o, .17f + .10f * t1 * t1), P(t1, o, tall(t1)), P(t, o, tall(t)), r * e, S(0x8f999b, M_METAL, .38f));
               if (e > 0) sheet(m, P(t, z - .012f, tall(t)), P(t1, z - .012f, tall(t1)), P(t1, z + .012f, tall(t1)), P(t, z + .012f, tall(t)), {0, 1, 0}, steel);
             }
-        for (int k = 0; k < L::HOLD; k++) {
-          const float u = w * (f + L::holdAt(k));
-          const vec3 c = C(u, s * L::G, l.rope(q.D + u) + .30f);
-          m.st = steel;
-          m.cyl(c - r * .20f, c + r * .20f, .05f, .05f, 8);
-        }
+        for (float t : {.14f, .36f, .58f, .80f}) plank(P(t, -.16f, .50f), P(t, .16f, .50f), .07f, .07f, dark);  // what keeps the cheeks apart
         for (float z : {-.16f, .16f}) {
           m.st = pier;
           m.cyl(P(.74f, z, .36f), C(w * (f - .05f), s * L::G + z * 1.5f, SY + 6.9f), .055f, .055f, 8, false);
@@ -28046,9 +28199,9 @@ struct Kit {
       else plate(C(eu, 0, SY + 5.10f) + yawDir(yw) * (w * .03f), yawDir(yw) * w, 3.7f, .37f, LiftSigns::big[i], .12f);
     }
     // a post with the line on it, to be seen from the street
-    const vec3 T = i == 0 ? vec3{-476.5f, Y, 889.5f} : i == 1 ? vec3{-1428.5f, Y + .02f, 424} : i == 2 ? vec3{-1716, Y + .02f, 158} : vec3{-1405.6f, Y + .02f, -141};
+    const vec3 T = i == 0 ? vec3{-476.5f, Y, 889.5f} : i == 1 ? vec3{-1428.5f, Y + .02f, 424} : i == 2 ? vec3{-1731, Y + .02f, 157.6f} : vec3{-1405.4f, Y + .02f, -165.2f};
     m.st = dark;
-    m.cyl(T, T + vec3{0, 3.6f, 0}, .06f, .06f, 10);
+    m.cyl(T, T + vec3{0, 2.6f, 0}, .06f, .06f, 10);
     {
       MB s(&mesh);
       s.X = mAt(T + vec3{0, 3.1f, 0}, i == 0 || i > 1 ? 0.f : PI / 2);
@@ -28057,10 +28210,10 @@ struct Kit {
       const vec3 d = i == 0 || i > 1 ? vec3{1, 0, 0} : vec3{0, 0, 1};
       for (float w : {-1.f, 1.f}) plate(T + vec3{0, 3.1f, 0} + d * (w * .056f), d * w, .96f, .96f, LiftSigns::disc, .16f);
     }
-    solid(SOL_CYL, T, {.07f, 0, .07f}, 0, Y, Y + 3.6f, Y + 3.6f, SF_METAL, true);
+    solid(SOL_CYL, T, {.07f, 0, .07f}, 0, Y, Y + 3.66f, Y + 3.66f, SF_METAL, true);
     if (pad)  // paths to the pavement
       for (auto &p : gLift.path(i)) {
-        const vec3 d = norm(flat(p.second - p.first)), r = L::right(atan2f(d.z, d.x)) * 1.3f, u{0, Y + .016f, 0};
+        const vec3 d = norm(flat(p.second - p.first)), r = L::right(atan2f(d.z, d.x)) * 1.3f, u{0, Y + (i == 3 ? CURB + .03f : .016f), 0};
         sheet(m, flat(p.first) - r + u, flat(p.second) - r + u, flat(p.second) + r + u, flat(p.first) + r + u, {0, 1, 0}, S(0xb4b0a6, M_SIDEWALK, .88f));
       }
   }
@@ -28069,12 +28222,12 @@ struct Kit {
     typedef LiftMap L;
     const auto &q = gLift.pylon[i];
     const float g = q.p.y < -1 ? RIVERBED : q.p.y, h = gLift.rope(q.D), tall = h - std::max(g, WATER_Y), r1 = .42f, r0 = r1 + tall * .013f;
-    const float slope = atan2f(gLift.rope(q.D + 2.5f) - gLift.rope(q.D - 2.5f), 5);
+    const L::Bank &row = gLift.bank[q.bank];
     MB m = mb();
     const Finish white = S(0xf1f2f1, M_PLAIN, .28f), dark = S(0x24272b, M_METAL, .45f, 0, .5f), steel = S(0xaab0b4, M_METAL, .35f);
     m.X = mAt({q.p.x, 0, q.p.z}, q.yaw);
     const int seg = fine ? 18 : 8;
-    const float fork = h - 4.6f, foot = g < -3 ? 1.4f : g + .35f;
+    const float fork = h - 4.6f, foot = g < -3 ? 1.4f : g + .35f, TIP = 1.9f;  // the horns stay clear of the grips
     m.st = S(0x9a978f, M_STONE, .85f, 0, .5f);
     if (g < -3) m.cyl({0, g, 0}, {0, foot, 0}, 2.7f, 2.5f, seg + 4);
     else m.cyl({0, g - .3f, 0}, {0, foot, 0}, r0 + .7f, r0 + .6f, seg);
@@ -28085,7 +28238,7 @@ struct Kit {
     for (float w : {-1.f, 1.f}) {
       const int N = fine ? 12 : 5;
       auto horn = [&](float t) {  // out and up, and leaning in again at the tip
-        return vec3{0, fork - .4f + 7.4f * powf(t, 1.25f), w * (L::G + .15f) * powf(sinf(t * PI * .5f), 1.7f)};
+        return vec3{0, fork - .4f + 7.4f * powf(t, 1.25f), w * TIP * powf(sinf(t * PI * .5f), 1.7f)};
       };
       m.st = white;
       for (int k = 0; k < N; k++) {
@@ -28093,42 +28246,77 @@ struct Kit {
         const vec3 a = horn(t), b = horn(t1);
         m.cyl(a, b + (b - a) * .06f, lerp(r1 * .92f, .13f, t), lerp(r1 * .92f, .13f, t1), seg / 2 + 2, k + 1 == N);
       }
-      // from the inside of the horn to the beam that carries the wheels; the cabins hang from the other side
-      const float in = w * (L::G - .42f), y = h - .66f;
-      const vec3 top = horn(.80f);
-      m.st = white;
-      m.cyl({0, top.y, top.z - w * .05f}, {0, y, in}, .14f, .11f, 8);
-      const mat4 X = m.X;
-      m.X = X * mTrans({0, h, w * L::G}) * mQuat(qaxis({0, 0, 1}, slope));
+      // The wheels lie against the rope one by one. Two hang from an arm that can tilt, two such arms from a longer one and so on, so that each carries the same. Under the rope
+      // where it presses down on them, and all of it the other way up where the rope would rise. The cabins hang from the other side.
       const Finish arm = S(0x99a5a4, M_METAL, .42f, 0, .4f);
-      // the wheels hang in pairs from arms that can tilt, two pairs from a longer one, and all of them from one beam: so each carries the same
-      const float b = -w * .42f;
+      const float b = w * (L::G - .42f), up = row.over ? 1.f : -1.f;
+      auto bar = [&](vec3 p, vec3 e, float high, float thick) {
+        const vec3 d = e - p;
+        const float n = len(d);
+        const mat4 X = m.X;
+        m.X = X * mTrans((p + e) * .5f) * mQuat(qbasis(d * (1 / n), fabsf(d.y) > n * .9f ? vec3{1, 0, 0} : vec3{0, 1, 0}));
+        m.box({0, 0, 0}, {n * .5f, high, thick});
+        m.X = X;
+      };
+      std::vector<vec3> at;  // what the next arm carries
+      for (int k = 0; k < row.n; k++) {
+        const L::Wheel c = gLift.wheel(row, k);
+        const vec3 o{c.cD - q.D, c.cy, b};
+        at.push_back(o);
+        if (!fine) m.st = dark, m.cyl({o.x, o.y, w * L::G - .06f}, {o.x, o.y, w * L::G + .06f}, L::ROLL, L::ROLL, 9);
+        else if (!row.over) m.st = steel, m.cyl({o.x, o.y, b - w * .08f}, {o.x, o.y, w * (L::G + .10f)}, .05f, .05f, 8);
+      }
       m.st = arm;
-      m.box({0, -.70f, b}, {1.35f, .10f, .07f});
-      for (float x : {-1.26f, 1.26f}) {
-        m.box({x, -.56f, b}, {.75f, .075f, .06f});
-        m.box({x, -.63f, b}, {.07f, .10f, .08f});
-        for (float x1 : {-.63f, .63f}) m.box({x + x1, -.43f, b}, {.38f, .055f, .05f}), m.box({x + x1, -.50f, b}, {.05f, .09f, .07f});
+      for (int level = 0; at.size() > 1 && !(at.size() == 3 && level > 1); level++) {
+        std::vector<vec3> next;
+        const float drop = level ? up * .19f : 0.f, high = level ? .060f + .012f * level : .055f;
+        for (size_t k = 0; k + 1 < at.size(); k += 2) {
+          const vec3 y{0, drop, 0}, p = at[k] + y, e = at[k + 1] + y;
+          if (level || !row.over) bar(p - norm(e - p) * .07f, e + norm(e - p) * .07f, high, .05f);  // the first arms of those that hold it down give way, and are drawn with the wheels
+          if (level)
+            for (vec3 o : {at[k], at[k + 1]}) m.box(o + y * .5f, {.045f, fabsf(drop) * .5f + .04f, .065f});
+          next.push_back((p + e) * .5f);
+        }
+        at = next;
       }
-      m.st = dark;
-      m.box({0, -.70f, b - w * .10f}, {.18f, .18f, .08f});
-      for (int k = 0; k < L::ROLLS; k++) {
-        const float x = L::rollAt(k);
-        m.st = steel;
-        if (fine) m.cyl({x, -.33f, b - w * .08f}, {x, -.33f, w * .10f}, .05f, .05f, 7), m.box({x, -.38f, b}, {.05f, .07f, .05f});
-        if (!fine) m.st = dark, m.cyl({x, -.33f, -.06f}, {x, -.33f, .06f}, L::ROLL, L::ROLL, 7);
+      // the beam that carries them all
+      vec3 hub = at[at.size() / 2] + vec3{0, up * .20f, 0};
+      if (at.size() == 3) {
+        for (vec3 o : at) m.box(o + vec3{0, up * .10f, 0}, {.05f, .14f, .07f});
+        for (int k = 0; k < 2; k++) bar(at[k] + vec3{0, up * .20f, 0}, at[k + 1] + vec3{0, up * .20f, 0}, .10f, .07f);
+      } else {
+        const vec3 d = norm(vec3{1, row.slant, 0});
+        m.box((at[0] + hub) * .5f, {.06f, .14f, .08f});
+        bar(hub - d * .75f, hub + d * .75f, .10f, .07f);
       }
-      if (fine) {  // a grating to stand on beside them, with a rail
-        const float g0 = b - w * .22f, g1 = b - w * .95f, gy = -1.05f;
-        for (float x = -2.6f; x < 2.61f; x += .16f) m.st = arm, m.box({x, gy, (g0 + g1) * .5f}, {.035f, .015f, fabsf(g1 - g0) * .5f});
-        for (float z : {g0, g1}) m.box({0, gy - .05f, z}, {2.65f, .06f, .03f});
-        m.box({0, gy - .16f, (b + g1) * .5f}, {.08f, .08f, fabsf(g1 - b) * .5f});
-        m.box({0, -.90f, b}, {.07f, .24f, .06f});
-        m.st = steel;
-        for (float z : {.5f, 1.f}) m.cyl({-2.6f, gy + z, g1}, {2.6f, gy + z, g1}, .018f, .018f, 5, false);
-        for (float x = -2.6f; x < 2.61f; x += 1.04f) m.cyl({x, gy, g1}, {x, gy + 1, g1}, .018f, .018f, 5, false);
+      m.st = S(0x98a2a4, M_METAL, .38f);
+      m.cyl(hub - vec3{0, 0, .11f}, hub + vec3{0, 0, .11f}, .14f, .14f, 14);
+      m.st = white;
+      const float tw = powf(sat((hub.y - (fork - .4f)) / 7.4f), .8f);
+      for (float x : {-.62f, .62f}) m.cyl(horn(std::min(tw + (row.over ? .05f : -.05f), .97f)), hub + vec3{x, x * row.slant, 0}, .10f, .075f, 8);
+      m.cyl(horn(tw), hub, .14f, .11f, 8);
+      if (fine) {  // a grating to stand on beside them, with a rail; it follows the rope
+        const float g0 = b - w * .22f, g1 = b - w * .95f, R_ = row.half + .15f;
+        auto deck = [&](float x, float z, float y) { return vec3{x, gLift.rope(q.D + clampf(x, -row.half, row.half)) - 1.18f + y, z}; };
+        const int N1 = (int)(2 * R_ / .16f), N2 = (int)ceilf(2 * R_ / 1.04f);
+        for (int k = 0; k <= N1; k++) {
+          const float x = -R_ + 2 * R_ * k / N1;
+          m.st = arm;
+          m.box(deck(x, (g0 + g1) * .5f, 0), {.035f, .015f, fabsf(g1 - g0) * .5f});
+        }
+        for (int k = 0; k < N2; k++) {
+          const float x = -R_ + 2 * R_ * k / N2, x1 = -R_ + 2 * R_ * (k + 1) / N2;
+          m.st = arm;
+          for (float z : {g0, g1}) bar(deck(x, z, -.05f), deck(x1, z, -.05f), .06f, .03f);
+          m.st = steel;
+          for (float y : {.5f, 1.f}) m.cyl(deck(x, g1, y), deck(x1, g1, y), .018f, .018f, 5, false);
+          m.cyl(deck(x, g1, 0), deck(x, g1, 1), .018f, .018f, 5, false);
+        }
+        m.cyl(deck(R_, g1, 0), deck(R_, g1, 1), .018f, .018f, 5, false);
+        m.st = arm;
+        for (float x : {-row.half * .6f, row.half * .6f}) bar(deck(x, g0, -.08f), deck(x, b, -.08f), .05f, .05f), bar(deck(x, b, -.10f), row.over ? deck(x, b, .55f) : deck(x, b, .40f), .04f, .05f);
+        bar(deck(0, w * .9f, -.16f), deck(0, b, -.16f), .08f, .08f);
       }
-      m.X = X;
     }
     if (fine) {
       m.st = steel;  // a ladder
@@ -28142,7 +28330,7 @@ struct Kit {
       else solid(SOL_CYL, q.p, {r0 + .7f, 0, 0}, 0, g - .3f, foot, foot, SF_CONCRETE);
     }
     m.st = S(0xff3020, M_GLOW, .4f, .5f);
-    for (float w : {-1.f, 1.f}) m.ball({0, fork + 7.1f, w * (L::G + .15f)}, {.10f, .10f, .10f}, 8, 5);
+    for (float w : {-1.f, 1.f}) m.ball({0, fork + 7.1f, w * TIP}, {.10f, .10f, .10f}, 8, 5);
     m.X = mat4();
   }
   void shore(int n, bool fine) {
@@ -29941,8 +30129,9 @@ struct Kit {
       docks({b.x0 + 9, y, b.z0 + 32}, {1, 0, 0}, {0, 0, 1}, 52, 7, 5, 4.2f, fine ? 3 : -1);
       sign({b.x0 + 16, y + 5.1f, b.z0 + 32.14f}, {34, 0, 0}, {0, 1.4f, 0}, tTown[19], .2f);
     }
-    carPark(t, {b.x0 + 4, b.x0 + 80, b.z0 + 34, b.z1 - 4}, y, .3f, 19, fine, {b.z0 + 46, b.z0 + 60});
-    carPark(t, {b.x1 - 78, b.x1 - 4, b.z0 + 4, b.z1 - 4}, y, .92f, 20, fine, {b.z0 + 60, b.z0 + 74, b.z0 + 88, b.z0 + 102});
+    carPark(t, {b.x0 + 4, b.x0 + 80, b.z0 + 34, b.z0 + 54.5f}, y, .3f, 19, fine, {b.z0 + 46});
+    carPark(t, {b.x0 + 4, CablePark::YARD_X, CablePark::YARD_Z, b.z1}, y, 0, 19, fine, {});
+    carPark(t, {b.x1 - 78, b.x1 - 4, b.z0 + 4, b.z0 + 106}, y, .92f, 20, fine, {b.z0 + 60, b.z0 + 74, b.z0 + 88, b.z0 + 102});
     vec3 o{b.x1 - 40, y, b.z0 + 24};
     if (t.has(o.x, o.z)) {
       blk({o.x - 12, y, o.z - 8}, {o.x + 12, y + 3.8f, o.z + 4}, S(0xf0ece2, M_PLAIN, .6f), fine);
@@ -29957,6 +30146,193 @@ struct Kit {
           for (float x : {b.x1 - 74, b.x1 - 8}) m.cyl({x, y, b.z0 + 53 + i * 14.f}, {x, y + 5.6f, b.z0 + 53 + i * 14.f}, .06f, .05f, 6, false);
         }
     }
+  }
+  // Cable Park: the ground round the station of the cable line on Bergenline Avenue. A square with trees opens from the avenue, paving follows the bend of the platforms,
+  // and the lawns rise into banks towards the garages and the street; behind a hedge lies the car park for those who ride on.
+  void cablePark(const Rect &t, bool fine) {
+    typedef LiftMap L;
+    typedef CablePark P;
+    const L &l = gLift;
+    const L::Stop &q = l.stop[2];
+    const float Y = NJ_Y, y = Y + CURB, half = l.half(2), V1 = L::G + L::EDGE + L::WIDE;
+    if (!t.meets(P::X0 - 4, -1566, P::Z0 - 2, 194)) return;
+    MB m = mb();
+    const Finish pave = S(0xbab4a6, M_SIDEWALK, .9f), stone = S(0x9d968a, M_STONE, .85f, 0, .7f), purple = S(L::COL, M_PLAIN, .45f), dark = S(0x24272b, M_METAL, .4f, 0, .5f), hedge_ = S(0x3f5426, M_LEAF, .9f, 0, 1);
+    auto C = [&](float u, float v, float h) { return l.place(q.D + u, v, y + h); };
+    auto level = [&](vec3 a, vec3 b, vec3 c, vec3 d, Finish f) {
+      const vec3 o = (a + b + c + d) * .25f;
+      if (t.has(o.x, o.z)) sheet(m, a, b, c, d, {0, 1, 0}, f);
+    };
+    // the land
+    const float st = fine ? 1.5f : 5.0f;
+    auto V = [&](float x, float z) { return vec3{x, y + .034f + P::bump(x, z), z}; };
+    auto N = [&](float x, float z) { return norm(vec3{P::bump(x - .4f, z) - P::bump(x + .4f, z), .8f, P::bump(x, z - .4f) - P::bump(x, z + .4f)}); };
+    m.st = S(0x64783c, M_GRASS, .95f);
+    for (float x = P::X0; x < P::X1 - .01f; x += st)
+      for (float z = P::Z0; z < P::Z1 - .01f; z += st) {
+        const float x1 = std::min(x + st, P::X1), z1 = std::min(z + st, P::Z1);
+        if (!t.has((x + x1) * .5f, (z + z1) * .5f) || (x < P::YARD_X - .1f && z > P::YARD_Z - .1f)) continue;
+        const uint32_t k = m.vert(V(x, z1), N(x, z1), {x, z1});
+        m.vert(V(x1, z1), N(x1, z1), {x1, z1});
+        m.vert(V(x1, z), N(x1, z), {x1, z});
+        m.vert(V(x, z), N(x, z), {x, z});
+        m.tri(k, k + 1, k + 2);
+        m.tri(k, k + 2, k + 3);
+      }
+    // paving: the square, a walk round the outside of the bend, the court inside it, and the ways to the garages, the street and the car park
+    auto flag = [&](float x0, float x1, float z0, float z1, float h, Finish f) {
+      if (t.meets(x0, x1, z0, z1)) floor_(t, {x0, x1, z0, z1}, y + h, f);
+    };
+    flag(-1733.5f, -1696, 143, 160.5f, .046f, pave);
+    flag(P::WALK_N0, P::WALK_N1, P::Z0 - .5f, 143, .046f, pave);
+    flag(P::WALK_S0, P::WALK_S1, 160, 193.5f, .046f, pave);
+    flag(-1677, -1644.5f, 146, 155, .046f, pave);
+    for (float z : {143.3f, 159.9f}) flag(-1733.5f, -1698, z, z + .3f, .058f, purple);
+    const int n = fine ? 22 : 8;
+    const float ue = half + 6.5f;
+    for (int k = 0; k < n; k++) {
+      const float a = lerp(-ue, ue, (float)k / n), b = lerp(-ue, ue, (k + 1.f) / n);
+      level(C(a, -V1 + .3f, .052f), C(b, -V1 + .3f, .052f), C(b, -V1 - 4.6f, .052f), C(a, -V1 - 4.6f, .052f), pave);
+      level(C(a, -V1 - 4.3f, .062f), C(b, -V1 - 4.3f, .062f), C(b, -V1 - 4.6f, .062f), C(a, -V1 - 4.6f, .062f), purple);
+    }
+    // gravel where the cabins hang low
+    for (float w : {-1.f, 1.f}) {
+      const float e = half + 21.5f;
+      for (float u = half + 1.5f; u < e; u += 5) level(C(w * u, -4.1f, .050f), C(w * std::min(u + 5, e), -4.1f, .050f), C(w * std::min(u + 5, e), 4.1f, .050f), C(w * u, 4.1f, .050f), S(0x978d7c, M_ROOF, .95f));
+      level(C(w * (half + 4.4f), -V1 + .4f, .054f), C(w * ue, -V1 + .4f, .054f), C(w * ue, V1, .054f), C(w * (half + 4.4f), V1, .054f), pave);  // from the ramps of either platform to the other
+    }
+    // a low wall to sit on, along the foot of the banks
+    if (fine)
+      for (float w : {-1.f, 1.f})
+        for (int k = 0; k < 7; k++) {
+          const float a = w * (4.6f + 1.25f * k), b = w * (4.6f + 1.25f * (k + 1)), v = -V1 - 5.1f;
+          const vec3 p = C(a, v, 0), r = C(b, v, 0), c = (p + r) * .5f;
+          bool way = (c.x > P::WALK_N0 - .7f && c.x < P::WALK_N1 + .7f) || (c.z > 141.5f && c.z < 162) || (c.x > P::WALK_S0 - .7f && c.x < P::WALK_S1 + .7f && c.z > 150);
+          if (way || !t.has(c.x, c.z)) continue;
+          const vec3 d = norm(r - p);
+          MB s(&mesh);
+          s.X = mAt(c, atan2f(d.z, d.x));
+          s.st = stone;
+          s.bbox({-len(r - p) * .5f - .04f, -.1f, -.22f}, {len(r - p) * .5f + .04f, .42f, .22f}, 4 | 8);
+          s.st = S(0xc3bdb0, M_STONE, .6f, 0, .4f);
+          s.bbox({-len(r - p) * .5f - .06f, .42f, -.26f}, {len(r - p) * .5f + .06f, .49f, .26f});
+          solid(SOL_BOX, c, {len(r - p) * .5f + .04f, 0, .24f}, atan2f(d.z, d.x), y - .2f, y + .49f, y + .49f, SF_CONCRETE);
+        }
+    // hedges: against the cars on two sides, the yard of the paint shop and the car park of the dealer
+    auto hedge = [&](float x0, float x1, float z0, float z1) {
+      const vec3 c{(x0 + x1) * .5f, y, (z0 + z1) * .5f};
+      if (!t.has(c.x, c.z)) return;
+      m.st = hedge_;
+      m.bbox({x0, y, z0}, {x1, y + 1.05f, z1}, 8);
+      if (!fine) return;
+      Rng r((int)(c.x * 3 + c.z * 7));
+      foliage(m, c + vec3{0, 1.02f, 0}, {(x1 - x0) * .56f, .12f, (z1 - z0) * .56f}, (int)((x1 - x0 + z1 - z0) * 9), r, .13f);
+      solidBox({x0, y - .2f, z0}, {x1, y + 1.05f, z1}, SF_WOOD);
+    };
+    auto row = [&](float x0, float x1, float z0, float z1, float gap0 = 0, float gap1 = 0) {
+      const bool ew = x1 - x0 > z1 - z0;
+      const float a = ew ? x0 : z0, b = ew ? x1 : z1;
+      const int k = std::max(1, (int)roundf((b - a) / 6));
+      for (int i = 0; i < k; i++) {
+        const float c = lerp(a, b, (float)i / k), d = lerp(a, b, (i + 1.f) / k);
+        if (d > gap0 && c < gap1) continue;
+        ew ? hedge(c, d, z0, z1) : hedge(x0, x1, c, d);
+      }
+    };
+    row(-1729, P::WALK_N0 - .6f, P::Z0, P::Z0 + .9f);
+    row(P::WALK_N1 + .6f, -1656, P::Z0, P::Z0 + .9f);
+    row(P::X1 - .9f, P::X1, 118, 142);
+    row(P::X1 - .9f, P::X1, 166, 190);
+    row(-1731, P::YARD_X, P::YARD_Z - .9f, P::YARD_Z);
+    row(P::YARD_X - .9f, P::YARD_X, P::YARD_Z, 172);
+    row(-1642, -1572, 152.2f, 153.1f);
+    // trees, on the banks and along the square
+    Rng r(77);
+    auto tree = [&](float x, float z, float h) {
+      const int seed = (int)(x * 5 + z * 11) & 1023;
+      const unsigned c = fall(r);
+      if (t.has(x, z)) grove(x, y + P::bump(x, z), z, h, c, seed, fine);
+    };
+    for (vec3 e : {vec3{-1728.6f, 7.5f, 106}, vec3{-1728.6f, 8, 124}, vec3{-1728.6f, 7, 134}, vec3{-1719, 9, 113}, vec3{-1709, 7.5f, 116}, vec3{-1690, 8.5f, 109}, vec3{-1682, 7, 112}, vec3{-1674, 6.5f, 106}, vec3{-1688, 8.5f, 183},
+                   vec3{-1680, 7.5f, 187}, vec3{-1692, 6.5f, 176}, vec3{-1671, 7, 189}, vec3{-1726, 6.5f, 162.6f}, vec3{-1716, 6.8f, 162.6f}, vec3{-1707, 6.4f, 162.6f}, vec3{-1711, 6.6f, 141}, vec3{-1650, 6, 136}, vec3{-1650, 6.5f, 172}, vec3{-1665, 6, 104}})
+      tree(e.x, e.z, e.y);
+    // the car park for those who go on by cable
+    carPark(t, {-1644.5f, -1570.5f, 153.4f, 189.5f}, y, .42f, 41, fine, {186});
+    if (t.has(-1578, 157)) poleSign({-1578, y, 157}, -PI / 2, 4.2f, 2.1f, tTown[33], 3.4f, fine);
+    // the kiosk: coffee over the counter, and the way to the tables
+    const vec3 k{-1720, y, 138.6f};
+    if (t.has(k.x, k.z)) {
+      blk({k.x - 3.2f, y, k.z - 1.8f}, {k.x + 3.2f, y + 1.05f, k.z + 1.5f}, S(0xf0efea, M_PLAIN, .5f), fine);
+      blk({k.x - 3.2f, y + 1.05f, k.z - 1.8f}, {k.x + 3.2f, y + 2.5f, k.z - .2f}, S(0xf0efea, M_PLAIN, .5f), fine);
+      m.st = S(0x3a2d24, M_WOOD, .6f);
+      m.bbox({k.x - 3.3f, y + 1.03f, k.z - .2f}, {k.x + 3.3f, y + 1.10f, k.z + 1.72f});
+      m.st = S(0xffe3b0, M_GLOW, .5f, .10f);
+      m.bbox({k.x - 2.9f, y + 1.4f, k.z - .2f}, {k.x + 2.9f, y + 2.3f, k.z - .17f});
+      m.st = dark;
+      for (float x : {-3.1f, 0.f, 3.1f}) m.cyl({k.x + x, y + 1.05f, k.z + 1.4f}, {k.x + x, y + 2.5f, k.z + 1.4f}, .04f, .04f, 6, false);
+      m.st = S(0xf4f3ee, M_PLAIN, .35f);
+      m.bbox({k.x - 3.6f, y + 2.5f, k.z - 2.1f}, {k.x + 3.6f, y + 2.72f, k.z + 2.1f});
+      m.st = purple;
+      m.bbox({k.x - 3.61f, y + 2.54f, k.z - 2.11f}, {k.x + 3.61f, y + 2.62f, k.z + 2.11f}, 4 | 8);
+      board({k.x - 2.4f, y + 2.74f, k.z + 1.9f}, {4.8f, 0, 0}, {0, .74f, 0}, tTown[34], .35f);
+      if (fine) {
+        m.st = S(0x8d989a, M_METAL, .3f);
+        for (float x : {-1.9f, -1.3f}) m.bbox({k.x + x, y + 1.10f, k.z + .1f}, {k.x + x + .5f, y + 1.55f, k.z + .5f});
+        m.st = S(0xffffff, M_PLAIN, .3f);
+        for (int i = 0; i < 6; i++) m.cyl({k.x + .4f + i * .16f, y + 1.10f, k.z + .5f}, {k.x + .4f + i * .16f, y + 1.24f, k.z + .5f}, .045f, .055f, 8);
+        lights.push_back({k + vec3{0, 2.3f, 1.0f}, vec3{1, .86f, .62f} * 3.f, 7, {0, 0, 0}, 0});
+      }
+    }
+    if (!fine) return;
+    for (vec2 e : {vec2{-1712.5f, 145.4f}, vec2{-1708, 146.6f}, vec2{-1714.5f, 148.6f}}) {  // tables under parasols
+      if (!t.has(e.x, e.y)) continue;
+      const vec3 o{e.x, y + .05f, e.y};
+      m.st = dark;
+      m.cyl(o, o + vec3{0, 2.5f, 0}, .03f, .03f, 6, false);
+      m.cyl(o, o + vec3{0, .05f, 0}, .32f, .30f, 12);
+      m.st = S(0xe9e7e0, M_PLAIN, .3f);
+      m.cyl(o + vec3{0, .72f, 0}, o + vec3{0, .76f, 0}, .46f, .46f, 16);
+      for (int i = 0; i < 8; i++) {
+        const float a0 = i * TAU / 8, a1 = (i + 1) * TAU / 8;
+        const vec3 p = o + vec3{cosf(a0) * 1.35f, 2.1f, sinf(a0) * 1.35f}, r_ = o + vec3{cosf(a1) * 1.35f, 2.1f, sinf(a1) * 1.35f}, top = o + vec3{0, 2.55f, 0};
+        const Finish f = i & 1 ? S(0xf2f0ea, M_CLOTH, .8f) : S(L::COL, M_CLOTH, .8f);
+        sheet(m, p, r_, top, top, {cosf(a0), 1.6f, sinf(a0)}, f);
+        sheet(m, p, r_, top, top, {0, -1, 0}, f);
+      }
+      m.st = S(0x9a6c40, M_WOOD, .6f);
+      for (int i = 0; i < 3; i++) {
+        const vec3 s = o + vec3{cosf(i * TAU / 3 + e.x) * .85f, 0, sinf(i * TAU / 3 + e.x) * .85f};
+        m.cyl(s + vec3{0, .40f, 0}, s + vec3{0, .45f, 0}, .19f, .19f, 10);
+        m.cyl(s, s + vec3{0, .40f, 0}, .03f, .03f, 5, false);
+      }
+      solid(SOL_CYL, o, {.45f, 0, 0}, 0, y, y + .8f, y + .8f, SF_METAL);
+    }
+    for (vec2 e : {vec2{-1727.5f, 146.2f}, vec2{-1727.5f, 156.6f}, vec2{-1718, 156.6f}})  // tubs with flowers
+      if (t.has(e.x, e.y)) planter({e.x - 2, y + .04f, e.y - .6f}, {e.x + 2, y + .50f, e.y + .6f}, "Cable Park Planter", (int)-e.x);
+    for (int i = 0; i < 5; i++) {  // stands for bicycles
+      const vec3 o{-1708.5f + i * .9f, y + .046f, 158.0f};
+      if (!t.has(o.x, o.z)) continue;
+      m.st = S(0x9aa0a4, M_METAL, .35f, 0, .85f);
+      for (float z : {-.35f, .35f}) m.cyl(o + vec3{0, 0, z}, o + vec3{0, .78f, z}, .025f, .025f, 6, false);
+      m.cyl(o + vec3{0, .78f, -.35f}, o + vec3{0, .78f, .35f}, .025f, .025f, 6);
+      solid(SOL_BOX, o, {.03f, 0, .37f}, 0, y, y + .8f, y + .8f, SF_METAL, true);
+    }
+    auto put = [&](int kind, float x, float z, float yaw) {
+      if (t.has(x, z)) prop(kind, {x, y, z}, yaw);
+    };
+    put(PR_LAMP, -1731, 141.9f, 0);
+    put(PR_LAMP, -1704.5f, 142.2f, PI / 2);
+    put(PR_LAMP, P::WALK_S0 - .8f, 176, 0);
+    put(PR_LAMP, P::WALK_N0 - .8f, 112, 0);
+    put(PR_LAMP, -1646.5f, 144.6f, PI);
+    put(PR_LAMP, -1608, 171, 0);
+    put(PR_BENCH, -1722.5f, 151.4f, PI / 2);
+    put(PR_BENCH, -1713, 156.8f, PI / 2);
+    put(PR_BENCH, -1660, 156.4f, PI / 2);
+    put(PR_BENCH, -1653, 156.4f, PI / 2);
+    put(PR_TRASH, -1710, 157, 0);
+    put(PR_TRASH, -1715.8f, 142.6f, 0);
+    put(PR_TRASH, -1656.5f, 156.5f, 0);
   }
   // A flyover the highway department never finished: up, a broken edge, a gap, and a stump to land on.
   void overpass(const Rect &t, bool fine) {
@@ -31725,6 +32101,7 @@ struct Kit {
           break;
         case 17:
           bodyShop(t, b, fine);
+          cablePark(t, fine);
           break;
         case 18:
           carPark(t, {b.x0 + 4, b.x1 - 4, b.z0 + 60, b.z0 + 84}, y, .4f, 18, fine, {b.z0 + 66, b.z0 + 78});
@@ -32675,7 +33052,7 @@ struct Kit {
   void eastNear(int n) { east(n, true); }
   void eastFar(int n) { east(n, false); }
   // ---- printed matter: two atlas pages ----
-  inline static vec4 tGreen[16], tLine[4], tStars, tSay[64], tTown[32], tRoad[8];
+  inline static vec4 tGreen[16], tLine[4], tStars, tSay[64], tTown[36], tRoad[8];
   // Highway sign: green (or another colour) with a white border. lines: text, size, and an optional shield before it.
   static void highway(Paint &p, unsigned bg, std::vector<std::pair<const char *, float>> lines, const char *foot = nullptr) {
     p.all(bg);
@@ -32868,6 +33245,15 @@ struct Kit {
           float v = i / 39.f;
           p.disc(0xffe0b0, 70 + k * 40 + sinf(v * 7 + k) * 10, 148 + v * 92, 5.5f - v * 2);
         }
+    });
+    tTown[33] = A.add(520, 260, [](Paint &p) {
+      p.all(0x24508f);
+      p.text("PARK & RIDE", F_HELV, 74, 260, 86, 0xffffff, 480);
+      p.text("CABLE LINE C1", F_HELV, 52, 260, 188, 0xe6dcff, 460);
+    });
+    tTown[34] = A.add(780, 120, [](Paint &p) {
+      p.all(0x3a2d24);
+      p.text("CABLE CAFE", F_FUTURA, 78, 390, 62, 0xf6ead2, 740);
     });
     tTown[29] = A.add(1000, 208, [](Paint &p) { p.text("Sparkle Cola", F_BRUSH, 190, 500, 108, 0xff2a2a, 980); });
     tRoad[0] = A.add(140, 140, [](Paint &p) {
@@ -37153,7 +37539,7 @@ struct World {
     }
     for (int i = 0; i < (int)gLift.pylon.size(); i++) {
       const vec3 p = gLift.pylon[i].p;
-      addTile(TK_LIFT, i, 1, p.x - 5, p.x + 5, p.z - 5, p.z + 5);
+      addTile(TK_LIFT, i, 1, p.x - 8, p.x + 8, p.z - 8, p.z + 8);
     }
     addTile(TK_WATER, 0, 0, MAP_X0 - 1500, MAP_X1 + 1500, MAP_Z0 - 1500, MAP_Z1 + 1500);
   }
@@ -73882,7 +74268,7 @@ struct TramArt {
 static TramArt tramArt;
 // ---- drawing the cabins of the cable line ----
 struct LiftArt {
-  GpuMesh body, pane, leaf[2], leafPane[2], far_, night, rope, grip, jaw, tyre, sheave, wheel, pulley;
+  GpuMesh body, pane, leaf[2], leafPane[2], far_, night, rope, grip, jaw, tyre, sheave, wheel, pulley, rocker[2];
   struct Turn {  // something round that turns
     const GpuMesh *g;
     mat4 X;
@@ -73890,8 +74276,15 @@ struct LiftArt {
     float w;       // radians a second
     bool flat_;    // lies on its side
     float R;       // how far off it is still drawn
+    bool over;     // lies on the rope, and gives way when a grip passes under it
+    vec3 on;       // where it touches the rope
   };
   std::vector<Turn> turn;
+  struct Rock {    // the arm that two such wheels share: which of all they are
+    int a, b;
+    bool pylon;
+  };
+  std::vector<Rock> rock;
   typedef LiftNow N;
   static constexpr float W0 = .80f, W1 = 2.02f;
   struct Pt {
@@ -73957,8 +74350,8 @@ struct LiftArt {
   static void clamp_(MB &m) {
     const Finish cast = S(0x596467, M_METAL, .45f, 0, .5f), steel = S(0xb4bbbe, M_METAL, .28f), dark = S(0x24282b, M_METAL, .5f);
     m.st = cast;
-    m.bbox({-.17f, -.115f, .055f}, {.17f, .05f, .19f});
-    m.bbox({-.19f, -.045f, .030f}, {.19f, .045f, .06f});
+    m.bbox({-.17f, -.115f, .072f}, {.17f, .05f, .19f});
+    m.bbox({-.19f, -.002f, .030f}, {.19f, .045f, .08f});
     m.bbox({-.24f, .045f, -.17f}, {-.16f, .068f, .10f});
     m.bbox({.16f, .045f, -.17f}, {.24f, .068f, .10f});
     m.st = steel;
@@ -74090,7 +74483,7 @@ struct LiftArt {
     make(rope, [&](MB &m, MB &) {
       m.st = S(0x3c4044, M_METAL, .5f);
       auto run = [&](const std::vector<vec3> &p) {
-        for (size_t k = 0; k + 1 < p.size(); k++) m.cyl(p[k], p[k + 1], .034f, .034f, 6, false);
+        for (size_t k = 0; k + 1 < p.size(); k++) m.cyl(p[k], p[k + 1], LiftMap::THICK, LiftMap::THICK, 8, false);
       };
       for (float w : {-1.f, 1.f}) run(gLift.haul(w));
       for (int e = 0; e < 2; e++) {  // round the great wheels
@@ -74108,7 +74501,7 @@ struct LiftArt {
     make(grip, [&](MB &m, MB &) { clamp_(m); }, nullptr);
     make(jaw, [&](MB &m, MB &) {  // turns round its pin, which lies along the rope above it
       m.st = S(0x7b8688, M_METAL, .4f, 0, .5f);
-      m.bbox({-.13f, -.10f, -.062f}, {.13f, .0f, -.036f});
+      m.bbox({-.13f, -.077f, -.062f}, {.13f, .0f, -.034f});
       m.bbox({-.13f, -.012f, -.062f}, {.13f, .012f, .10f});
       m.bbox({-.025f, -.012f, .10f}, {.025f, .012f, .245f});
       m.st = S(0x1c1d1f, M_RUBBER, .7f);
@@ -74135,21 +74528,37 @@ struct LiftArt {
           m.cyl({cosf(a) * .08f, sinf(a) * .08f, w * .09f}, {cosf(a) * .08f, sinf(a) * .08f, w * .097f}, .018f, .018f, 7);
         }
     }, nullptr);
-    make(sheave, [&](MB &m, MB &) {
-      const float r = LiftMap::ROLL;
-      round_(m, r, .065f, 18, [&] {
-        m.st = S(0x9aa5a7, M_METAL, .4f);
-        m.cyl({0, 0, -.02f}, {0, 0, .02f}, r * .9f, r * .9f, 16);
+    make(sheave, [&](MB &m, MB &) {  // cheeks of rubber on either side of the groove, a face of alloy bolted between them
+      const float r = LiftMap::ROLL, T_ = LiftMap::TREAD;
+      const Finish rubber = S(0x1d1f21, M_RUBBER, .75f);
+      m.st = rubber;
+      m.cyl({0, 0, -.036f}, {0, 0, .036f}, T_, T_, 24, false);
+      for (float w : {-1.f, 1.f}) {
+        m.cyl({0, 0, w * .036f}, {0, 0, w * .048f}, T_, r + .02f, 24, false);
+        m.cyl({0, 0, w * .048f}, {0, 0, w * .064f}, r + .02f, r + .005f, 24, true);
+        m.st = S(0x98a2a4, M_METAL, .38f);
+        m.cyl({0, 0, w * .060f}, {0, 0, w * .069f}, r * .80f, r * .77f, 24);
+        m.st = S(0x23272a, M_METAL, .6f);
         for (int k = 0; k < 5; k++) {
           const float a = k * 2 * PI / 5;
-          for (float w : {-1.f, 1.f}) m.st = S(0x23272a, M_METAL, .6f), m.cyl({cosf(a) * r * .56f, sinf(a) * r * .56f, w * .02f}, {cosf(a) * r * .56f, sinf(a) * r * .56f, w * .025f}, .055f, .055f, 8);
+          m.cyl({cosf(a) * r * .52f, sinf(a) * r * .52f, w * .066f}, {cosf(a) * r * .52f, sinf(a) * r * .52f, w * .071f}, .048f, .048f, 9);
         }
-        m.st = S(0xb6bdbf, M_METAL, .3f);
-        m.cyl({0, 0, -.08f}, {0, 0, .08f}, .07f, .07f, 10);
-      });
+        m.st = S(0x7f8a8c, M_METAL, .35f);
+        m.cyl({0, 0, w * .066f}, {0, 0, w * .088f}, .075f, .065f, 12);
+        m.st = rubber;
+      }
     }, nullptr);
+    for (int e = 0; e < 2; e++)
+      make(rocker[e], [&](MB &m, MB &) {
+        const float h = LiftMap::PITCH * .5f;
+        m.st = S(0x99a5a4, M_METAL, .42f, 0, .4f);
+        for (float w : {-1.f, 1.f}) m.bbox({-h - .06f, -.05f, std::min(w * .100f, w * .122f)}, {h + .06f, .05f, std::max(w * .100f, w * .122f)});
+        m.st = S(0xaab0b4, M_METAL, .35f);
+        for (float x : {-h, h}) m.cyl({x, 0, -.135f}, {x, 0, .135f}, .04f, .04f, 9);
+        m.cyl({0, 0, e ? -.48f : -.20f}, {0, 0, e ? .14f : .20f}, .05f, .05f, 10);
+      }, nullptr);
     make(pulley, [&](MB &m, MB &) {
-      const float r = LiftMap::PULLEY;
+      const float r = LiftMap::PULLEY;  // its rubber lies as deep in the groove as that of the small ones
       round_(m, r, .07f, 26, [&] {
         m.st = S(0x99a4a6, M_METAL, .4f);
         for (int k = 0; k < 6; k++) {
@@ -74163,7 +74572,7 @@ struct LiftArt {
       });
     }, nullptr);
     make(wheel, [&](MB &m, MB &) {
-      const float r = LiftMap::WHEEL;
+      const float r = LiftMap::WHEEL - LiftMap::THICK + .01f;
       round_(m, r, .10f, 60, [&] {
         const Finish cast = S(0x8d989a, M_METAL, .42f, 0, .5f);
         for (int k = 0; k < 10; k++) {
@@ -74191,9 +74600,25 @@ struct LiftArt {
     typedef LiftMap L;
     const L &l = gLift;
     turn.clear();
-    auto put = [&](const GpuMesh *g, vec3 p, float yaw, float tilt, float w, float far) { turn.push_back({g, mTrans(p) * mQuat(qbasis(vec3{cosf(yaw) * cosf(tilt), sinf(tilt), sinf(yaw) * cosf(tilt)}, {0, 1, 0})), p, w, false, far}); };
-    auto lay = [&](const GpuMesh *g, vec3 p, float w, float far) { turn.push_back({g, mTrans(p) * mQuat(qaxis({1, 0, 0}, -PI * .5f)), p, w, true, far}); };
-    auto slope = [&](float D, float way) { return way * atanf((l.rope(D + .5f) - l.rope(D - .5f)) / 1.f); };
+    rock.clear();
+    auto put = [&](const GpuMesh *g, vec3 p, float yaw, float tilt, float w, float far) { turn.push_back({g, mTrans(p) * mQuat(qbasis(vec3{cosf(yaw) * cosf(tilt), sinf(tilt), sinf(yaw) * cosf(tilt)}, {0, 1, 0})), p, w, false, far, false, {}}); };
+    auto lay = [&](const GpuMesh *g, vec3 p, float w, float far) { turn.push_back({g, mTrans(p) * mQuat(qaxis({1, 0, 0}, -PI * .5f)), p, w, true, far, false, {}}); };
+    for (auto &b : l.bank)  // the rows that carry the rope or hold it down
+      for (float w : {1.f, -1.f})
+        for (int k = 0; k < b.n; k++) {
+          const L::Wheel c = l.wheel(b, k);
+          float a;
+          l.mid(b.D, a);
+          put(&sheave, l.place(c.cD, w * L::G, c.cy), w > 0 ? a : a + PI, w * atanf(c.m), (b.over ? 1.f : -1.f) * L::FAST / L::TREAD, b.stop < 0 ? 175 : 110);
+          turn.back().over = b.over;
+          turn.back().on = l.place(c.D, w * L::G, c.y);
+          if (const int n = (int)turn.size(); b.over && (k & 1)) rock.push_back({w > 0 ? n - 2 : n - 1, w > 0 ? n - 1 : n - 2, b.stop < 0});
+        }
+    for (float w : {1.f, -1.f}) {  // and those that bend it in the stations
+      std::vector<L::Bend> bend;
+      l.haul(w, &bend);
+      for (auto &e : bend) turn.push_back({e.big ? &pulley : &sheave, mTrans(e.c) * mQuat(qbasis(e.d, e.up)), e.c, -L::FAST / (e.big ? L::PULLEY : L::TREAD), !e.big, 70, false, {}});
+    }
     for (int i = 0; i < (int)l.stop.size(); i++) {
       const L::Stop &q = l.stop[i];
       const float half = l.half(i), f = half + L::FRONT, y = q.p.y + L::PLAT + L::ROPE;
@@ -74205,16 +74630,6 @@ struct LiftArt {
           l.mid(q.D + u, a);
           put(&tyre, l.place(q.D + u, w * (L::G + .12f), y + .33f), w > 0 ? a : a + PI, 0, l.pace(q.D + u) / .24f, 60);
         }
-        for (float e : {-1.f, 1.f}) {
-          if (end && e != end) continue;
-          for (int k = 0; k < L::HOLD; k++) {
-            const float D = q.D + e * (f + L::holdAt(k));
-            float a;
-            l.mid(D, a);
-            put(&sheave, l.place(D, w * L::G, l.rope(D) + .034f + L::ROLL), w > 0 ? a : a + PI, slope(D, w), L::FAST / L::ROLL, 90);
-          }
-        }
-        for (int k = 0; k < l.pulleys(i); k++) lay(&pulley, l.place(q.D + l.bent(i, k), w * L::INNER + sgn(q.turn) * L::PULLEY, y - L::DIP), -w * sgn(q.turn) * L::FAST / L::PULLEY, 70);
       }
       if (!end) continue;
       float a;
@@ -74226,13 +74641,6 @@ struct LiftArt {
         put(&tyre, c + n * (L::G + .12f) + vec3{0, y + .33f, 0}, atan2f(d.z, d.x), 0, L::CREEP / .24f, 60);
       }
     }
-    for (auto &q : l.pylon)
-      for (float w : {1.f, -1.f})
-        for (int k = 0; k < L::ROLLS; k++) {
-          const float t = atan2f(l.rope(q.D + 2.5f) - l.rope(q.D - 2.5f), 5), x = L::rollAt(k), h = l.rope(q.D);
-          const vec3 p = l.place(q.D, w * L::G) + yawDir(q.yaw) * (x * cosf(t) + .33f * sinf(t)) + vec3{0, h + x * sinf(t) - .33f * cosf(t), 0};
-          put(&sheave, p, w > 0 ? q.yaw : q.yaw + PI, w * t, -L::FAST / L::ROLL, 175);
-        }
   }
   void draw(const Snap &s, const View &v) {
     if (R.below >= 1 && gMetro.under(v.eye)) return;
@@ -74240,9 +74648,30 @@ struct LiftArt {
     LiftNow::around(s.metro, v.eye, 1700, car);
     if (v.eye.x < 500) R.inst(&rope, mat4());
     const bool lit = gEnv.lamps();
+    // the wheels that lie on the rope are pushed up by each grip that passes under them
+    static std::vector<vec3> pin;
+    pin.clear();
+    for (auto &c : car) {
+      const vec3 p = gLift.when(gLift.phase(s.metro, c.id)).p;
+      if (len(p - v.eye) < 190) pin.push_back(p);
+    }
+    auto lift = [&](const Turn &q) {
+      float y = 0;
+      for (auto &p : pin)
+        if (const float d = len(p - q.on); d < 1.05f) y = std::max(y, LiftMap::yield(d));
+      return y;
+    };
     for (auto &q : turn) {
       if (len(q.p - v.eye) > q.R) continue;
-      R.inst(q.g, q.X * mQuat(qaxis({0, 0, 1}, (float)fmod(s.metro * q.w, 2 * PI))));
+      const mat4 X = q.X * mQuat(qaxis({0, 0, 1}, (float)fmod(s.metro * q.w, 2 * PI)));
+      const float y = q.over ? lift(q) : 0;
+      R.inst(q.g, y > 0 ? mTrans({0, y, 0}) * X : X);
+    }
+    for (auto &q : rock) {
+      const Turn &a = turn[q.a], &b = turn[q.b];
+      if (len(a.p - v.eye) > a.R * .7f) continue;
+      const vec3 e = a.p + vec3{0, lift(a), 0}, f = b.p + vec3{0, lift(b), 0};
+      R.inst(&rocker[q.pylon], mTrans((e + f) * .5f) * mQuat(qbasis(norm(f - e), {0, 1, 0})));
     }
     for (auto &c : car) {
       const mat4 X = c.P.X();
@@ -81862,7 +82291,7 @@ static const Def DEF[] = {
 static const int DEF_N = sizeof DEF / sizeof *DEF;
 // Places the jobs use.
 static const vec3 AT_POUND{-184, 1, 121}, AT_MURRAY{-82.6f, 1, 26}, AT_GT{301, 1, -299.3f}, AT_COINS{-174.5f, 1, 124}, AT_OFFICE{1131, 1, -90},
-    AT_BINGO{-101.5f, 1, -300}, AT_LIMO{136, 1, 117}, AT_BUS{-1651, 41, 172}, DECK_END{-698, 19, 46}, AT_TURN{-1560, 41, -440}, AT_CLIFF{-1384, 44, -440},
+    AT_BINGO{-101.5f, 1, -300}, AT_LIMO{136, 1, 117}, AT_BUS{-1577, 41, 169}, DECK_END{-698, 19, 46}, AT_TURN{-1560, 41, -440}, AT_CLIFF{-1384, 44, -440},
     AT_RIVER{-1250, 3, -440};
 static const vec3 DROPS[] = {{626.5f, 1, 40}, {781.5f, 1, -114}, {978.4f, 1, -118}, {1157, 1, -566}, {870, 1, -771}};
 static const float DROP_T[] = {145, 110, 85, 150, 135};
@@ -81883,7 +82312,7 @@ static const struct {
     {VK_COUNTACH, 115000, 0xf0b400, "You can't see out of the back. The man said what's behind you doesn't matter. It's outside your place."},
 };
 static const int STOCK_N = sizeof STOCK / sizeof *STOCK;
-static const vec3 FLEET[] = {{-1676, 41, 128}, {-1692, 41, 128}, {-1708, 41, 128}, {-1676, 41, 157}, {-1692, 41, 157}, {-1716, 41, 143}};
+static const vec3 FLEET[] = {{-1602, 41, 161}, {-1618, 41, 161}, {-1634, 41, 161}, {-1604, 41, 177}, {-1620, 41, 177}, {-1638, 41, 170}};
 static const std::vector<vec3> RUN_BIKES = {{440, 1, 166},    {440, 1, 330},     {352, 1, 375},     {0, 1, 375},       {-350, 1, 375},
                                             {-434, 1, 260},   {-434, 1, -38},    {-434, 1, -330},   {-499, 22, -600},  {-640, 36, -766},
                                             {-960, 44, -766}, {-1290, 43, -766}, {-1385, 41, -766}, {-1425, 41, -690}, {-1425, 41, -590}};
@@ -83064,7 +83493,7 @@ void Missions::script(float dt) {
           if (cnt >= 1 && i >= 3 && !(n >= 5 && i == 5)) {
             c->driver = DR_GANG;
             if (c->mode == VM_PARKED && !drv[i].ghost) c->mode = VM_SIM;
-            vec3 away{-1692 + 34 * cosf(t * .2f + i * 2.f), NJ_Y, 145 + 24 * sinf(t * .2f + i * 2.f)};
+            vec3 away{-1609 + 27 * cosf(t * .2f + i * 2.f), NJ_Y, 169 + 9 * sinf(t * .2f + i * 2.f)};
             drv[i].drive(*c, away, {0, 0, 0}, 8.5f, true, dt);
           }
         }
@@ -87048,6 +87477,7 @@ struct Chart {
           }
         }
       }
+    rect(CablePark::X0, CablePark::Z0, CablePark::X1, CablePark::Z1, C(0x3d4a34));  // the park at the cable line
     {  // the airport
       typedef Airport A;
       rect(A::X0, A::Z0, A::X1, A::Z1, C(0x34452f));

@@ -79,7 +79,7 @@ Change lines on foot, underground, at Times Square (1, 12, RER A), Grand Central
 | **T9** | 34th Street, from river to river | 12 Av, 10 Av, 8 Av, Herald Square, 5 Av, Lexington Av, 2 Av, 1 Av |
 | **C1** | Cabins for ten on a rope over the Hudson | Javits-34 St, Pershing Road, Bergenline Av, Boulevard East |
 
-The cabins of the C1 never stop. In a station each one lets go of the rope, rolls on a rail and creeps along the platform under a row of driven tyres: step in while its doors are open. One comes about every half minute, and the whole way across takes about seven minutes.
+The cabins of the C1 never stop. In a station each one lets go of the rope, rolls on a rail and creeps along the platform under a row of driven tyres: step in while its doors are open. One comes about every half minute, and the whole way across takes about seven minutes. Between the stations the rope lies in the grooves of the wheels on the poles, and where it would pull upwards the wheels hold it down from above. The stop on Bergenline Avenue stands in a small park with a cafe, and next to it is a car park for those who ride on.
 
 The city map (**M**) marks the stations. Press **T** there for the transport map, which shows only the lines, stops and changes.
 
