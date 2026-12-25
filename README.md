@@ -66,10 +66,10 @@ A metro modelled on Paris runs under the city: six lines that bend, climb and di
 | **6** | MP 73 on tyres, over the Hudson on a bridge | Rampart St, Union Hill, Bergenline, Boulevard East (all New Jersey), 10 Av-47 (at the skate block), 8 Av-47, Rockefeller, Lexington-47 |
 | **10** | MF 19, the newest trains | 59 Street, 3 Av-53, Lexington-47, Grand Central, 2 Av-34 |
 | **12** | MF 67, the old classic | Columbus Circle, 7 Av-53, 8 Av-47, Times Square, 5 Av-34 |
-| **14** | Driverless MP 05, platform doors | Rampart St, Valley Market, Temple Park, Hilltop, Pleasant Av (all New Jersey) |
-| **RER A** | Double-deck MI 09, under the river from one side of the map to the other | Bergenline (New Jersey), Times Square, Grand Central, 2 Av-41 |
+| **14** | Driverless MP 05, platform doors | Airport, Rampart St, Valley Market, Temple Park, Hilltop, Pleasant Av (all New Jersey) |
+| **RER A** | Double-deck MI 09, under the river from one side of the map to the other | Airport, Bergenline (both New Jersey), Times Square, Grand Central, 2 Av-41 |
 
-Change lines on foot, underground, at Times Square (1, 12, RER A), Grand Central (1, 10, RER A), 8 Av-47 (6, 12), Lexington-47 (6, 10), Bergenline (6, RER A) and Rampart St (6, 14). Yellow signs and coloured lines on the floor show the way. The ticket halls have small shops, murals and, in some of them, somebody playing the keyboard.
+Change lines on foot, underground, at Times Square (1, 12, RER A), Grand Central (1, 10, RER A), 8 Av-47 (6, 12), Lexington-47 (6, 10), Bergenline (6, RER A), Rampart St (6, 14) and Airport (14, RER A). Yellow signs and coloured lines on the floor show the way. The ticket halls have small shops, murals and, in some of them, somebody playing the keyboard.
 
 ## Trams and the cable line
 
@@ -86,6 +86,14 @@ The city map (**M**) marks the stations. Press **T** there for the transport map
 ## Union Hill
 
 West of Bergenline Avenue in New Jersey stand two hills with narrow, winding streets in the manner of Montmartre: tall houses wall to wall, lanes and long stairs. The south one has a square with a white domed church at the top. In the valley between them is a covered market. The north one has a vineyard, a wide square with a fountain on the summit, and a park with a lake: a footbridge hangs across the water to a rock with a small round temple on it. Metro line 14 climbs from one hill to the other.
+
+## Palisade Airport
+
+South-west of Union Hill, at the end of Airport Rd, lies an airport with one runway. Walk in from the forecourt, past check-in and security, to the six gates; the board in the hall shows which flight is boarding. Six jets of four invented airlines land, park, take passengers and leave again on a timetable that repeats every twelve minutes.
+
+Walk through the jet bridge while the doors are open and you are on the flight: it taxis, takes off, and after a short fade comes back in to land at the same gate. You cannot fly a jet yourself. On the apron stand baggage tugs, fuel trucks and boarding stairs that you can drive. Go onto the runway and the police come. There is also a control tower, hangars, cargo sheds, a fire station, and a taxi rank outside arrivals.
+
+Line 14 and the RER A both start under the forecourt; the RER A is the quick way to Times Square.
 
 ## Cars
 
