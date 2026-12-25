@@ -1529,7 +1529,7 @@ void main(){
   float close=1.-smoothstep(.008,.05,fw);
 
 #ifdef P_WALL
-  bool lid=(id==29||id==28)&&abs(N.y)>.7,fac=id==29&&!lid,cur=id==28&&!lid,brick=id==1,stone=id==14; float open=0.,pane=0.,sh=-1.,sunk=1.; vec3 glass=vec3(0.);
+  bool lid=(id==29||id==28)&&abs(N.y)>.7,fac=id==29&&!lid,cur=id==28&&!lid,brick=id==1,stone=id==14; float open=0.,pane=0.,sh=-1.,sunk=1.; vec3 glass=vec3(0.),dye=vec3(0.);
 #ifndef PARIS
   if(fac||cur){                                    // a whole wall of windows on one quad
     vec3 R3=normalize(cross(vec3(0,1,0),N)+vec3(1e-4,0,0)); vec3 d=vec3(dot(-V,R3),-V.y,max(dot(V,N),.05)),sl=vec3(dot(uSun,R3),uSun.y,-dot(uSun,N)); sh=dot(N,uSun)>0.?shadowAt(vP,Ng):0.; float bh=h11(floor(uv.x/64.)*1.7+3.),day=uPal[16].w; int st=int(par*8.+.5);
@@ -1701,7 +1701,7 @@ R"GLSL(  if(lid){ float g=texture(uNoise,vP.xz*.9).b,l=ns(vP.xz*.031); alb=mix(v
     float back=max(dot(-N,uSun),0.)*.55+pow(max(dot(-V,uSun),0.),4.)*.8; if(uSunCol.g>.002) emi+=alb*vec3(1.05,1.,.55)*uSunCol*back*shadowAt(vP+uSun*.35,uSun)*.62;      // the sun shining through
   } else if(par>.7&&par<.9){                       // the cast iron of a Paris balcony: bars, a band of rings, scrolls that cross between them
     float w=max(fw,.0005),k=smoothstep(.10,.03,w); vec2 c=vec2((fract(uv.x/.26)-.5)*.26,uv.y); float a=1.-smoothstep(.008,.008+w,abs(fract(uv.x/.13)-.5)*.13),b=1.-smoothstep(.015,.015+w,min(min(abs(uv.y-.03),abs(uv.y-.82)),min(abs(uv.y-.20),abs(uv.y-.64)))); a=max(a,1.-smoothstep(.010,.010+w,abs(length(c-vec2(0.,.42))-.105))); a=max(a,1.-smoothstep(.008,.008+w,abs(length(vec2(abs(c.x)-.065,c.y-.73))-.055))); a=max(a,1.-smoothstep(.008,.008+w,abs(length(vec2(abs(c.x)-.065,c.y-.115))-.055)));
-    alpha=max(mix(.34,a,k),b)*step(uv.y,.84); if(alpha<.06) discard; metal=.3; rough=.55;
+    alpha=max(mix(.38,a,smoothstep(.030,.006,w)),b*(1.-smoothstep(.01,.10,w)))*step(uv.y,.84); if(alpha<.06) discard; metal=.3; rough=.55;
   } else if(par>.5){                               // a railing of thin iron bars, a hand apart, between two rails; uv in metres from its foot, blue tint left to the caller
     float q=abs(fract(uv.x/.13)-.5)*.13,w=max(fw,.0005),a=1.-smoothstep(.009,.009+w,q),b=1.-smoothstep(.016,.016+w,min(min(abs(uv.y-.03),abs(uv.y-.80)),abs(uv.y-.66))); alpha=max(mix(a,.15,smoothstep(.03,.09,w)),b); if(alpha<.06) discard; metal=.4; rough=.5;
   } else {                                         // chain link
@@ -1774,7 +1774,7 @@ R"GLSL(  if(lid){ float g=texture(uNoise,vP.xz*.9).b,l=ns(vP.xz*.031); alb=mix(v
   }
 #endif
 #ifdef P_WALL
-  c=mix(c,glass+ls*.5,pane);
+  c=mix(c,glass+dye*ld+ls*.5,pane);
 #endif
   c+=emi;
 #ifdef P_CUT
@@ -40530,6 +40530,7 @@ struct ParisBay {  // a parking space at a kerb: its middle, the way the car fac
 };
 static const std::vector<std::vector<ParisBay>> &parisBays();
 static const std::vector<std::pair<int, int>> &wardBays();
+#include "paris/afloat.inc"
 #include "paris/plant.inc"
 #include "paris/signs.inc"
 #include "paris/build.inc"
@@ -40692,6 +40693,8 @@ struct World {
       if (const float y = gHalls.floor(x, z, yMax); y > g.y) g = {y, {0, 1, 0}, SF_WOOD, -1};
     if (!wheels && gParks.near({x, yMax, z}))
       if (const float y = gParks.floor(x, z, yMax); y > g.y) g = {y, {0, 1, 0}, SF_WOOD, -1};
+    if (!wheels && gAfloat.near({x, yMax, z}))
+      if (const float y = gAfloat.floor(x, z, yMax); y > g.y) g = {y, {0, 1, 0}, SF_WOOD, -1};
     if (Ground q{}; gPark.spiral(x, z, yMax, q.y, q.n) && q.y > g.y) g = {q.y, q.n, SF_CONCRETE, -1};
     return g;
   }
@@ -40722,6 +40725,7 @@ struct World {
     if (gJets.near(p)) hit |= gJets.collide(p, r, step, height, nOut);
     if (gHalls.near(p)) hit |= gHalls.collide(p, r, step, height, nOut);
     if (gParks.near(p)) hit |= gParks.collide(p, r, step, height, nOut);
+    if (gAfloat.near(p)) hit |= gAfloat.collide(p, r, step, height, nOut);
     if (hit) nOut = norm(nOut);
     return hit;
   }
@@ -40768,6 +40772,11 @@ struct World {
     }
     if (gJets.near(o)) {
       const float h = gJets.ray(o, d, best);
+      if (h < best && who) *who = -1;
+      best = h;
+    }
+    if (gAfloat.near(o)) {
+      const float h = gAfloat.ray(o, d, best);
       if (h < best && who) *who = -1;
       best = h;
     }
@@ -40822,6 +40831,7 @@ struct World {
                     std::vector<Emitter> *em) {  // a prototype's solids and edges, moved into place
     float c = cosf(q.yaw), s = sinf(q.yaw);
     for (Solid o : k.sol) {
+      if (q.kind >= PR_TREES) o.hx *= q.wide, o.hz *= q.wide;
       float x = o.cx * c - o.cz * s, z = o.cx * s + o.cz * c, cs = o.cs * c - o.sn * s, sn = o.sn * c + o.cs * s;
       o.cx = x + q.p.x;
       o.cz = z + q.p.z;
@@ -41378,7 +41388,7 @@ struct World {
         if (q.broken && gTime >= q.brokenAt) continue;
         vec3 d = q.p - eye;
         float L = len(d);
-        if (L > far_p || (PROPS[q.kind].h < 1.6f && L > far_p * .524f) || (dot(d, fwd) < -30)) continue;
+        if ((q.kind < PR_TREES && (L > far_p || (PROPS[q.kind].h < 1.6f && L > far_p * .524f))) || dot(d, fwd) < -30) continue;  // trees stand as far as the tile does
         mat4 X = mAt(q.p, q.yaw);
         if (q.kind >= PR_TREES) {
           R.inst(L > 58 ? &treeFar[q.kind - PR_TREES] : &propMesh[q.kind], X * mStretch({q.wide, q.tall, q.wide}));
@@ -61466,6 +61476,10 @@ struct Debris {
     const PropDef &d = PROPS[q.kind];
     vec3 h{d.r, d.h * .5f, d.r}, off{0, d.h * .5f, 0};
     if (q.kind == PR_BENCH || q.kind == PR_SAWHORSE || q.kind == PR_HOTDOG || q.kind == PR_BIKERACK) h.z = d.r * .45f;
+    if (q.kind == PR_DBENCH) h.x = .40f;
+    if (q.kind == PR_WHEELIE) h.x = .32f;
+    if (q.kind == PR_CABINET) h.x = .21f;
+    if (q.kind == PR_BOLLARDS) h.x = .08f;
     if (q.kind == PR_SHED) {
       h = {1.9f, 1.75f, 1.5f};
       off.x = 1.95f;
@@ -75909,8 +75923,10 @@ void Police::barricade(float left) {
   if (!n) return;
   {
     const size_t w = (size_t)(leg >> 1);
-    const int far = std::max(1, (int)(len(p - hero.p) / Town::BLOCK + .5f));
-    static const char *N[] = {"", "one block", "two blocks", "three blocks", "four blocks", "five blocks"};
+    const int far = std::max(1, (int)(len(p - hero.p) / (NEW_YORK ? Town::BLOCK : 100) + .5f));
+    static const char *const BLOCKS[] = {"", "one block", "two blocks", "three blocks", "four blocks", "five blocks"},
+                      *const METRES[] = {"", "a hundred metres", "two hundred metres", "three hundred metres", "four hundred metres", "five hundred metres"};
+    const char *const *N = NEW_YORK ? BLOCKS : METRES;
     gDash.talk("DISPATCH", fmt("Roadblock is up%s%s, %s ahead of him.", w < gMap.road.size() ? " on " : "", w < gMap.road.size() ? gMap.road[w].name : "",
                                N[std::min(far, 5)]));
   }
@@ -94517,7 +94533,7 @@ void Saves::apply(const SaveData &d) {
   gDash.pinOn = d.pinned;
   gDash.pin = {d.pin[0], 0, d.pin[1]};
   for (int i = 0; i < Hud::L_N; i++) {
-    hud.book[i].done = d.known >> i & 1;
+    hud.book[i].done = (d.known >> i & 1) || (!NEW_YORK && (i == Hud::L_HURT || i == Hud::L_SPRAY));
     hud.book[i].told = d.told[i];
     hud.book[i].at = -999;
   }
@@ -94740,7 +94756,8 @@ struct Game {
     gHalls.step(DT, gTrains.clock, hero.p, hero.mode == PM_FOOT && mode != TITLE && !hero.dead && !gMetro.under(hero.p));
     gParks.step(gTrains.clock, DT, hero.p, hero.mode == PM_FOOT && mode != TITLE && !hero.dead && !gMetro.under(hero.p));
     gTrams.step(DT, gTime, hero.p, hero.yaw, hero.mode == PM_FOOT && mode != TITLE && !gMetro.under(hero.p));
-    }
+    } else
+      seine.step(DT, hero.p, hero.yaw, hero.mode == PM_FOOT && mode != TITLE && !hero.dead && !gMetro.under(hero.p));
     if (hero.mode == PM_FOOT && !hero.dead && gMetro.under(hero.p))
       for (auto &q : gMetro.moving)
         if (vec3 v; q.carries(hero.p, v)) {

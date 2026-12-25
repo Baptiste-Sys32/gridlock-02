@@ -45,12 +45,12 @@ R"GLSL(
           float edge_=(smoothstep(lw*.25,lw*.30,pq.x)+smoothstep(.23,.27,pq.y))*inP; vec3 lc3=dc*(.80+.35*ns(g*vec2(1.7,.25)+bh))*(1.-.30*edge_*near)*(1.+.18*pn); lc3*=1.-.75*bar(lx,0.,.010,f2.x)*step(.8,up.x);
           lc3=mix(lc3,vec3(.45,.33,.12),smoothstep(.035+fw,.03,length(vec2(lx-lw*.10-.03,e.y-1.08)))*near); float shade=mix(.62,1.,clamp((up.y-g.y)*.8,0.,1.)); vec3 lc4=lc3*(lightA*.75*shade+lightS*shg);
           if(e.y>fan&&kind==1){ vec3 fg=mix(vec3(.03,.034,.04)*day,vec3(1.,.72,.42)*uGain*.35,step(.45,bh)*step(.02,uHomes)); float fb=max(bar(e.y,fan+.03,.04,f2.y),pline(atan(e.x,e.y-fan+.1)/.52,.03,.03)); lc4=mix(fg+ENV(reflect(-V,N),.1)*.10,lc3*(lightA+lightS*shg),fb); }
-          glass=lc4; rough=.6;
+          glass=lc4; dye=lc3*(e.y>fan?max(bar(e.y,fan+.03,.04,f2.y),pline(atan(e.x,e.y-fan+.1)/.52,.03,.03)):1.); rough=.6;
         } else {
           float shut_=plas||st==1?1.:0.; bool closed=h11(r*29.)<(gr?.34:cut?.07:.09)&&st<7;
           vec3 sc=bh<.16?vec3(.30,.36,.36):bh<.30?vec3(.24,.31,.26):bh<.40?vec3(.34,.32,.27):bh<.46?vec3(.13,.075,.04):vec3(.60,.59,.54); if(yard) sc=vec3(.52,.51,.47);
           if(closed){                              // shutters drawn: slats across the whole opening
-            float s=fract(g.y/.055),k=smoothstep(.030,.010,f2.y); vec3 c=sc*(.92-.40*k*smoothstep(.55,1.,s))*(1.-.6*bar(g.x,0.,.008,f2.x))*(1.-.35*max(bar(abs(g.x),up.x*.5,.012,f2.x),0.)); glass=c*(lightA*.82+lightS*shg); if(lit>.5) glass+=vec3(1.,.72,.42)*uGain*.05*k*step(s,.18);
+            float s=fract(g.y/.055),k=smoothstep(.030,.010,f2.y); vec3 c=sc*(.92-.40*k*smoothstep(.55,1.,s))*(1.-.6*bar(g.x,0.,.008,f2.x))*(1.-.35*max(bar(abs(g.x),up.x*.5,.012,f2.x),0.)); glass=c*(lightA*.82+lightS*shg); dye=c; if(lit>.5) glass+=vec3(1.,.72,.42)*uGain*.05*k*step(s,.18);
           } else {
             glass=windowCol(g,lo,up,r,d,N,V,shg,fw,lit,0.,far);
             vec2 e=g,dm=up-lo; float fr=1.-inside(e,lo+vec2(.055,.055),up-vec2(.055),f2); vec3 fc=h11(bh*17.)<.62?vec3(.60,.585,.53):h11(bh*17.)<.84?vec3(.36,.37,.35):vec3(.12,.075,.045);
@@ -60,8 +60,8 @@ R"GLSL(
             else if(st==9){ fr=max(fr,max(bar(e.x,.0,.03,f2.x),bar(e.x,-.70,.02,f2.x))); fc=vec3(.42,.43,.42); }
             else if(st==11){ fr=max(fr,bar(e.x,0.,.045,f2.x)); fc=bh<.5?vec3(.08,.085,.09):vec3(.55); }
             fr=mix(fr,st<=6?.27:.16,far); vec2 tl=(h22(id2+bh*9.)-.5)*.014*(1.-far); float wob=(nsl(g*vec2(.055,.04)+r,3.)-.5)*.03*near; vec3 n2=normalize(N+R3*(tl.x+wob)+vec3(0,1,0)*(tl.y+wob*.6)),R=reflect(-V,n2); float F=.05+.95*pow(1.-clamp(dot(N,V),0.,1.),5.); F=mix(F,1.,.11);
-            glass=mix(glass,ENV(R,mix(.14,.40,smoothstep(.03,.25,fw))),F)+uSunCol*pow(max(dot(R,uSun),0.),mix(900.,120.,far))*shg*mix(7.,1.2,far); glass=mix(glass,fc*(lightA*.8+lightS*shg),fr);
-            if(st>=9&&!gr&&fract(r*7.7)<.30){ float dn=mix(.25,1.,fract(r*31.)),bl=above(up.y-dm.y*dn,g.y,f2.y); glass=mix(glass,vec3(.55,.54,.50)*(.85+.15*smoothstep(.2,.4,abs(fract(g.y/.05)-.5)))*(lightA*.8+lightS*shg),bl*(1.-far*.4)); }      // roller blinds
+            glass=mix(glass,ENV(R,mix(.14,.40,smoothstep(.03,.25,fw))),F)+uSunCol*pow(max(dot(R,uSun),0.),mix(900.,120.,far))*shg*mix(7.,1.2,far); glass=mix(glass,fc*(lightA*.8+lightS*shg),fr); dye=fc*fr;
+            if(st>=9&&!gr&&fract(r*7.7)<.30){ float dn=mix(.25,1.,fract(r*31.)),bl=above(up.y-dm.y*dn,g.y,f2.y); bl*=1.-far*.4; vec3 bc=vec3(.55,.54,.50)*mix(.85+.15*smoothstep(.2,.4,abs(fract(g.y/.05)-.5)),.91,smoothstep(.012,.030,f2.y)); glass=mix(glass,bc*(lightA*.8+lightS*shg),bl); dye=mix(dye,bc,bl); }      // roller blinds
           }
           // shutters folded back against the wall
           if(plas||(st==1&&bh<.7)){ float sw=min(up.x*.90,P.x*.5-up.x-.03),ax=abs(q.x)-up.x-.03; float sp=inside(vec2(ax,q.y),vec2(0.,lo.y-.02),vec2(sw,up.y+.02),f2); if(gr||(yard&&h11(r*3.)<.4)) sp=0.; sp*=(bh<.90&&!closed)?1.:0.;
@@ -76,9 +76,10 @@ R"GLSL(
       }
       float solid_=1.-clamp(open,0.,1.); if(kind==2) solid_=0.;
       // ---- the wall itself
+      float hb=0.;
       if(solid_>.01){
         float gn=texture(uNoise,uv*1.1).b,l=ns(uv*.031+bh*3.),m=ns(uv*.13+.4),tr=0.,dk=0.;
-        if(cut){ vec2 bs=vec2(.92,.40),b=vec2(x0,uv.y)/bs; b.x+=.5*mod(floor(b.y),2.); float fs=smoothstep(.3,1.,f2.y/bs.y),jx=pline(b.x,.004/bs.x,f2.x/bs.x),jy=pline(b.y,.0045/bs.y,f2.y/bs.y); alb*=.91+.15*mix(h21(floor(b)+S64),.5,fs); alb*=1.-.30*max(jx,jy)*near;
+        if(cut){ vec2 bs=vec2(.92,.40),b=vec2(x0,uv.y)/bs; b.x+=.5*mod(floor(b.y),2.); float fs=smoothstep(.3,1.,max(f2.x/bs.x,f2.y/bs.y)),jx=pline(b.x,.004/bs.x,f2.x/bs.x),jy=pline(b.y,.0045/bs.y,f2.y/bs.y); alb*=.91+.15*mix(h21(floor(b)+S64),.5,fs); alb*=1.-.30*max(jx,jy)*near;
           if(st!=1?(gr||fl==0.):gr){ float gv=pline(uv.y/.40+.0,.050,f2.y/.40),hl=pline((uv.y-.030)/.40,.018,f2.y/.40); alb*=1.-.48*gv; alb*=1.+.10*hl; } }      // deep joints across the lower floors
         else if(plas) alb*=.93+.10*gn;
         else if(st>=8){ float jt=max(pline(x0/P.x,.0022,f2.x/P.x),pline(uv.y/P.y,.0026,f2.y/P.y)); alb*=(1.-.35*jt)*(.92+.12*gn); }
@@ -95,8 +96,9 @@ R"GLSL(
         if(gr){ float pl=1.-above(.50,q.y,f2.y); alb=mix(alb,base*.70*vec3(.96,.98,1.),pl*.8); alb*=1.-.22*smoothstep(1.3,0.,q.y)*(.5+m); }
         if(tr>0.&&st!=7) alb=mix(alb,base*1.13,min(tr,1.)*.85);
         alb*=1.-dk; alb*=(.84+.20*l)*(.90+.18*m); float str=ns(vec2(x0*.9+r*3.,uv.y*.05)); if(st!=11) alb*=1.-(plas?.24:.16)*smoothstep(.45,.75,str)*(kind==0?step(abs(q.x),up.x+.12)*smoothstep(lo.y,lo.y-.9,q.y)*step(q.y,lo.y):.5)*(1.-far); alb*=1.-.14*smoothstep(.55,.85,ns(vec2(x0*.21,uv.y*.018)+bh));      // rain under the sills, soot down the wall
-        if(hi&&near>0.) N=bump(N,gn*.25*close+tr*.6,.0035*near);
+        hb=(gn*.25*close+tr*.6)*solid_;
       }
+      if(hi&&near>0.){ vec3 nb=bump(N,hb,.0035*near); if(solid_>.01) N=nb; }      // the slope is taken out here: next to an opening the neighbour pixel has no height in there
       alb=mix(alb,shc,shk); if(shk>.5) brick=false;
       // ---- iron
       if(kind==0&&!gr&&!yard&&!band&&lo.y<.60&&st<=6){ float t=1.02,bx1=inside(q,vec2(lo.x-.02,lo.y-.02),vec2(up.x+.02,t),f2),k=smoothstep(.09,.03,fw),b=max(pline(q.x/.115,.075,f2.x/.115),max(bar(q.y,t-.025,.028,f2.y),bar(q.y,lo.y+.04,.014,f2.y))); vec2 o=vec2((fract(q.x/.23)-.5)*.23,q.y-(st>=5?.62:.80)); b=max(b,smoothstep(.012+fw*.6,.004,abs(length(o)-.075))); b=mix(.42,b,k)*bx1; alb=mix(alb,iron,b); pane*=1.-b; open=max(open*(1.-b),0.); }

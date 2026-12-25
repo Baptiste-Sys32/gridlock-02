@@ -304,6 +304,7 @@ void wheelieBins() {  // out for the dustmen: green, one with a yellow lid for p
     m.st = S(0x1f5436, M_PLAIN, .55f);
     const float a = .24f, b = .30f, y = .12f, t = .98f;
     m.quad({a, y, a}, {a, y, -a}, {b, t, -b}, {b, t, b}), m.quad({-a, y, -a}, {-a, y, a}, {-b, t, b}, {-b, t, -b}), m.quad({-a, y, a}, {a, y, a}, {b, t, b}, {-b, t, b}), m.quad({a, y, -a}, {-a, y, -a}, {-b, t, -b}, {b, t, -b});
+    m.box({.20f, .06f, 0}, {.04f, .06f, .22f}, 4);  // it stands on its front edge
     m.box({0, .99f, 0}, {.32f, .02f, .31f});
     m.st = S(i == 1 ? 0xe8c02a : 0x1f5436, M_PLAIN, .5f);
     m.quad({-.33f, 1.10f, .31f}, {.34f, 1.02f, .31f}, {.34f, 1.02f, -.31f}, {-.33f, 1.10f, -.31f});
@@ -342,7 +343,7 @@ void toiletCabin() {  // grey and ribbed, rounded at both ends
 void bottleBank() {
   MB m = mb();
   m.st = S(0x1c5a3a, M_PLAIN, .5f);
-  m.cyl({0, .05f, 0}, {0, 1.20f, 0}, .70f, .66f, 14, false), m.cyl({0, 1.20f, 0}, {0, 1.62f, 0}, .66f, .42f, 14, false), m.cyl({0, 1.62f, 0}, {0, 1.76f, 0}, .42f, .10f, 14);
+  m.cyl({0, 0, 0}, {0, 1.20f, 0}, .70f, .66f, 14, false), m.cyl({0, 1.20f, 0}, {0, 1.62f, 0}, .66f, .42f, 14, false), m.cyl({0, 1.62f, 0}, {0, 1.76f, 0}, .42f, .10f, 14);
   m.st = S(0x17191b, M_PLAIN, .8f);
   for (int i = 0; i < 4; i++) {
     const vec3 d = yawDir(i * PI / 2 + .3f);

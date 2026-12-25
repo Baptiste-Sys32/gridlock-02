@@ -3,19 +3,9 @@
 //     All of it follows from the time alone, so that a replay shows the same boats. The courses keep to the one-way arms round the islands and
 //     to the arches of every bridge; no boat is more than 5.2 m high. Names and colours are made up.
 // ============================================================================
-struct Seine {
-  enum { OPEN_, GLASS_, BARGE_, SAND_, HOUSE_A, HOUSE_B, LAUNCH_, MOTOR_A, MOTOR_B, N };
-  static constexpr float Y = Paris::RIVER;  // of the water
+struct Seine : BoatHull {  // paris/afloat.inc
   GpuMesh mesh[N], lamps[N];
   bool built = false;
-  static float longOf(int k) {
-    static const float L[N] = {59.6f, 46.3f, 38.5f, 38.5f, 38.5f, 26.1f, 11, 7, 7};
-    return L[k];
-  }
-  static float beamOf(int k) {
-    static const float B[N] = {9.4f, 9, 5.05f, 5.05f, 5.05f, 4.7f, 3.4f, 2.4f, 2.4f};
-    return B[k];
-  }
 
   // ---- courses ----
   struct Course {
@@ -151,10 +141,9 @@ struct Seine {
     m.st = S(0x24343a, M_METAL, .1f, 0, .9f);
     m.bbox({x0 + .04f, y + h * .45f, -w + .04f}, {x1 - .04f, y + h - .1f, w - .04f}, 4 | 8);
   }
-  void build() {
-    built = true;
+  void chart() {  // the courses, and who is on them
     static const std::vector<vec2> D = {
-      {5124, 3860}, {4959, 3778}, {4790, 3691}, {4615, 3594}, {4534, 3545}, {4381, 3440}, {4333, 3397}, {4175, 3236}, {3994, 3056}, {3888, 2936}, {3737, 2777},
+      {5380, 3860}, {5124, 3860}, {4959, 3778}, {4790, 3691}, {4615, 3594}, {4534, 3545}, {4381, 3440}, {4333, 3397}, {4175, 3236}, {3994, 3056}, {3888, 2936}, {3737, 2777},
       {3588, 2595}, {3437, 2409}, {3288, 2226}, {3137, 2040}, {2985, 1854}, {2868, 1698}, {2753, 1541}, {2633, 1380}, {2466, 1194}, {2296, 1004}, {2154, 850},
       {2001, 678}, {1848, 506}, {1812, 464}, {1783, 418}, {1764, 366}, {1747, 273}, {1733, 169}, {1726, 140}, {1708, 105}, {1684, 80}, {1646, 57}, {1551, 12},
       {1436, -48}, {1319, -105}, {1248, -142}, {1195, -179}, {1088, -277}, {1015, -330}, {886, -406}, {723, -481}, {642, -510}, {454, -561}, {263, -618}, {214, -629},
@@ -162,8 +151,8 @@ struct Seine {
       {-1389, -1261}, {-1453, -1272}, {-1533, -1276}, {-1788, -1275}, {-1963, -1271}, {-2048, -1265}, {-2257, -1242}, {-2426, -1230}, {-2596, -1222}, {-2721, -1210},
       {-2755, -1204}, {-2793, -1193}, {-2948, -1136}, {-3045, -1085}, {-3146, -1019}, {-3267, -915}, {-3334, -848}, {-3378, -787}, {-3487, -608}, {-3529, -545},
       {-3562, -502}, {-3718, -326}, {-3878, -147}, {-4035, 28}, {-4195, 207}, {-4304, 344}, {-4382, 460}, {-4474, 559}, {-4558, 683}, {-4656, 822}, {-4767, 1000},
-      {-4879, 1178}, {-4993, 1360}, {-5130, 1575}}, U = {
-      {-5106, 1591}, {-4985, 1401}, {-4866, 1210}, {-4746, 1019}, {-4624, 825}, {-4595, 784}, {-4529, 702}, {-4451, 586}, {-4394, 516}, {-4350, 450}, {-4326, 425},
+      {-4879, 1178}, {-4993, 1360}, {-5130, 1575}, {-5380, 1575}}, U = {
+      {-5380, 1591}, {-5106, 1591}, {-4985, 1401}, {-4866, 1210}, {-4746, 1019}, {-4624, 825}, {-4595, 784}, {-4529, 702}, {-4451, 586}, {-4394, 516}, {-4350, 450}, {-4326, 425},
       {-4237, 352}, {-4182, 300}, {-4041, 152}, {-3897, -1}, {-3756, -150}, {-3612, -303}, {-3594, -327}, {-3581, -353}, {-3553, -454}, {-3541, -482}, {-3459, -594},
       {-3334, -799}, {-3307, -835}, {-3275, -867}, {-3185, -947}, {-3127, -994}, {-3031, -1056}, {-2938, -1105}, {-2782, -1160}, {-2748, -1169}, {-2714, -1175},
       {-2590, -1186}, {-2425, -1194}, {-2250, -1206}, {-2041, -1228}, {-1962, -1234}, {-1897, -1232}, {-1794, -1213}, {-1739, -1208}, {-1639, -1212}, {-1455, -1229},
@@ -172,7 +161,7 @@ struct Seine {
       {1052, 93}, {1108, 114}, {1270, 164}, {1384, 217}, {1426, 243}, {1514, 308}, {1677, 397}, {1755, 450}, {1806, 498}, {1946, 662}, {2090, 827}, {2184, 931},
       {2283, 1038}, {2439, 1213}, {2599, 1392}, {2643, 1447}, {2746, 1588}, {2849, 1730}, {2957, 1874}, {3100, 2048}, {3242, 2222}, {3383, 2397}, {3525, 2572},
       {3669, 2751}, {3709, 2796}, {3788, 2872}, {3854, 2941}, {3977, 3079}, {4155, 3255}, {4319, 3423}, {4349, 3450}, {4385, 3477}, {4529, 3575}, {4620, 3629},
-      {4782, 3718}, {4946, 3803}, {5112, 3886}}, EAST = {
+      {4782, 3718}, {4946, 3803}, {5112, 3886}, {5380, 3888}}, EAST = {
       {1824, 517}, {1915, 623}, {1927, 630}, {1935, 630}, {1944, 628}, {1954, 620}, {1957, 603}, {1950, 588}, {1892, 550}, {1873, 534}}, WEST = {
       {-4367, 439}, {-4382, 452}, {-4432, 484}, {-4446, 497}, {-4451, 513}, {-4447, 526}, {-4434, 536}, {-4421, 536}, {-4413, 532}, {-4402, 523}, {-4362, 466},
       {-4322, 422}};
@@ -198,6 +187,10 @@ struct Seine {
     static const int CARGO[8] = {BARGE_, MOTOR_A, SAND_, LAUNCH_, BARGE_, MOTOR_B, SAND_, MOTOR_A};
     for (int i = 0; i < n; i += 2)
       for (int c : {1, 2}) fleet.push_back({CARGO[(i / 2 + c * 3) % 8], c, (i + .5f) * gap + (c == 1 ? dn : un)});
+  }
+  void build() {
+    built = true;
+    if (fleet.empty()) chart();
     for (int i = 0; i < N; i++) {
       Kit k, l;
       MB m = k.mb(), g(&k.mesh), e = l.mb();
@@ -430,22 +423,36 @@ struct Seine {
     Harbor::bulb(b, fore + s * (beamOf(kind) * .5f), v.eye, rgb(0x20ff70), .07f, night), Harbor::bulb(b, fore - s * (beamOf(kind) * .5f), v.eye, rgb(0xff3020), .07f, night);
     Harbor::bulb(b, p + f * (longOf(kind) * .85f) + vec3{0, Y + 4.6f, 0}, v.eye, rgb(0xfff2d8), .08f, night);
   }
+  bool pose(size_t i, float time, CarPose &o, vec2 *f_ = nullptr) const {  // false: out of town
+    const Boat &q = fleet[i];
+    const Course &c = q.course == 0 ? loop : q.course == 1 ? down : up_;
+    const float L = longOf(q.kind);
+    float s = (float)fmod((double)q.s0 + (double)V * time, (double)loop.L);
+    if (s < 0) s += loop.L;
+    if (q.course && s + L > c.L) return false;
+    const vec2 a = c.at(s), e = c.at(s + L > c.L ? s + L - c.L : s + L), f = norm(e - a);
+    o.p = {a.x, .035f * sinf(time * .7f + i * 2), a.y}, o.yaw = atan2f(f.y, f.x);
+    if (f_) *f_ = f;
+    return true;
+  }
+  void step(float dt, vec3 &p, float &yaw, bool walks) {  // what the player can stand on or bump into
+    if (fleet.empty()) chart();
+    static std::vector<AfloatNow::Hull> now;
+    now.clear();
+    if (p.y < 14)
+      for (size_t i = 0; i < fleet.size(); i++)
+        if (CarPose q; pose(i, gTime, q) && fabsf(q.p.x - p.x) < 110 && fabsf(q.p.z - p.z) < 110) q.p.y += Y, now.push_back({(int)i, fleet[i].kind, q});
+    gAfloat.step(dt, now, p, yaw, walks);
+  }
   void draw(MB &b, const View &v) {
     if (!built) build();
     const float night = gEnv.lamps() ? std::max(.4f, gEnv.night()) : 0;
     for (size_t i = 0; i < fleet.size(); i++) {
-      const Boat &q = fleet[i];
-      const Course &c = q.course == 0 ? loop : q.course == 1 ? down : up_;
-      const float L = longOf(q.kind);
-      float s = (float)fmod((double)q.s0 + (double)V * gTime, (double)loop.L);
-      if (s < 0) s += loop.L;
-      if (q.course && s + L > c.L) continue;  // out of town
-      const vec2 a = c.at(s), e = c.at(s + L > c.L ? s + L - c.L : s + L);
-      const vec3 p{a.x, .035f * sinf(gTime * .7f + i * 2), a.y};
-      if (len(p - v.eye) > 1500) continue;
-      const vec2 f = norm(e - a);
-      show(b, v, q.kind, p, atan2f(f.y, f.x), true, night);
-      if (len(p - v.eye) < 500) wake(b, a, f, beamOf(q.kind), V);
+      CarPose q;
+      vec2 f;
+      if (!pose(i, gTime, q, &f) || len(q.p - v.eye) > 1500) continue;
+      show(b, v, fleet[i].kind, q.p, q.yaw, true, night);
+      if (len(q.p - v.eye) < 500) wake(b, {q.p.x, q.p.z}, f, beamOf(fleet[i].kind), V);
     }
     for (size_t i = 0; i < moored().size(); i++) {
       const Moored &q = moored()[i];
@@ -458,10 +465,10 @@ static void moorings(Kit &k, vec2 lo, vec2 hi) {  // to stand on, and to bump in
   for (auto &q : Seine::moored()) {
     const vec3 f = yawDir(q.yaw), c = q.p + f * (Seine::longOf(q.kind) * .5f);
     if (c.x < lo.x || c.x >= hi.x || c.z < lo.y || c.z >= hi.y) continue;
-    static const float DECK[Seine::N] = {1.3f, .8f, 1.5f, .62f, 1.25f, 1.25f, 1.0f, .5f, .5f}, TOP[Seine::N] = {3.3f, 3.7f, 2.2f, 1.6f, 2.7f, 2.7f, 1.9f, .5f, .5f};
-    const float L = Seine::longOf(q.kind) * .5f, B = Seine::beamOf(q.kind) * .5f;
-    k.solid(SOL_BOX, {c.x, 0, c.z}, {L - .8f, 0, B - .1f}, q.yaw, Seine::Y - 1.5f, Seine::Y + DECK[q.kind], Seine::Y + DECK[q.kind], SF_WOOD);
-    const vec3 m = q.p + f * (Seine::longOf(q.kind) * .5f - (q.kind == Seine::GLASS_ ? 1.f : 0.f));
-    k.solid(SOL_BOX, {m.x, 0, m.z}, {L * .74f, 0, B - .5f}, q.yaw, Seine::Y, Seine::Y + TOP[q.kind], Seine::Y + TOP[q.kind], SF_WOOD);
+    const vec3 s{-f.z, 0, f.x};
+    BoatHull::boxes(q.kind, [&](float x0, float x1, float y0, float y1, float z0, float z1) {
+      const vec3 m = q.p + f * ((x0 + x1) * .5f) + s * ((z0 + z1) * .5f);
+      k.solid(SOL_BOX, {m.x, 0, m.z}, {(x1 - x0) * .5f, 0, (z1 - z0) * .5f}, q.yaw, Seine::Y + y0, Seine::Y + y1, Seine::Y + y1, SF_WOOD, z1 - z0 < .2f);
+    });
   }
 }

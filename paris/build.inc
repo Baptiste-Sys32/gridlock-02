@@ -937,7 +937,7 @@ struct CityKit {
           crest[i] = p.out + e * (std::min(f.run, p.d * .6f) / std::max(.05f, 1.3f * p.h)), top[i] = back[i] = h.y1 + f.rise * std::min(1.f, p.d * .6f / f.run);
       }
     }
-    const float parapet = f.roof == Facade::FLAT ? .95f : 0;
+    const float parapet = f.roof == Facade::FLAT ? n < 15 ? .95f : .72f : 0;  // the shader counts fifteen floors at most: no sills of a next one
     const int skirt = nr ? 0 : AFAR;
     const float pitch = f.roof == Facade::GABLE ? sqrtf(1 + f.rise * f.rise) : 1;
     const bool dorm = f.roof == Facade::MANSARD && n > 1;
@@ -990,11 +990,11 @@ struct CityKit {
         if (len(c[i].in - c[i - 1].in) > .05f) {  // the back: windows only on to a yard. Where it stands back to back with another house the wall is bare
           const bool yard = c[i - 1].d > City::DEEP - .3f && c[i].d > City::DEEP - .3f && look != SHELL;
           const vec2 p = c[i].in, s = c[i - 1].in;
-          const float l = std::min(low(p), low(s)), tp = f.roof == Facade::FLAT ? h.y1 + .5f : back[i], ts = f.roof == Facade::FLAT ? h.y1 + .5f : back[i - 1];
+          const float l = std::min(low(p), low(s)), edge = h.y1 + (n < 15 ? .5f : .38f), tp = f.roof == Facade::FLAT ? edge : back[i], ts = f.roof == Facade::FLAT ? edge : back[i - 1];
           if (yard) {
             const Facade &y = Facade::of(HS_RENTAL);
             const float kx = std::max(1.f, roundf(q.L / y.bay)) * y.bay / q.L, ky = y.F / f.F, u1 = q.u0 + (q.L - q.at[i - q.a]) * kx, u2 = q.u0 + (q.L - q.at[i - 1 - q.a]) * kx;
-            m.st = front(bareCol * 1.08f, HS_RENTAL, YARD_, 15, 0);
+            m.st = front(bareCol * 1.08f, HS_RENTAL, YARD_, f.roof == Facade::FLAT ? std::min(n, 15) : 15, 0);
             face(up(p, l), up(s, l), up(s, ts), up(p, tp), {u1, (l - first) * ky}, {u2, (l - first) * ky}, {u2, (ts - first) * ky}, {u1, (tp - first) * ky});
           } else {
             m.st = bare;
@@ -1012,7 +1012,9 @@ struct CityKit {
       const float tall = std::max(top[i], h.y1 + parapet);
       if (o && (tall < o->y1 || (o->style == h.style && fabsf(o->y1 - h.y1) < .05f))) continue;
       const float b = (o ? std::min(h.y1, o->y1) : low(c[i].out)) - .1f;
-      const vec2 in = e ? c[i - 1].out : c[1].out;
+      int j = e ? i - 1 : 1;  // the next point of the front that is another place: at an inner corner two of them coincide
+      while (j > 0 && j < N - 1 && len(c[j].out - c[i].out) < .05f) j += e ? -1 : 1;
+      const vec2 in = c[j].out;
       std::vector<vec3> p{up(c[i].out, b), up(c[i].out, h.y1 + parapet)};
       if (f.roof == Facade::SETBACK) p.push_back(up(crest[i], h.y1));
       if (f.roof != Facade::FLAT && look != SHELL) p.push_back(up(crest[i], top[i]));
@@ -1026,7 +1028,7 @@ struct CityKit {
     if (look == SHELL) return;
     // chimneys on the wall it shares with the house to its left, a row of clay pots on each
     if (h.next >= 0 && C.house[h.next].mid.x != h.mid.x && !modern && c[0].d > 6 && h.seed % 7) {
-      const vec2 in = norm(c[0].in - c[0].out), side{-in.y, in.x};
+      const vec2 in = norm(c[0].in - c[0].out), side{in.y, -in.x};
       const float D = len(c[0].in - c[0].out), l = std::min(D * .5f, r.r(2.2f, 4.6f)), s = f.roof == Facade::GABLE ? D * .5f - l * r.r(.2f, .9f) : std::min(D - l, f.run + r.r(.3f, 1.6f)), t = std::max(top[0], h.y1 + 1) + r.r(1.0f, 1.7f), y = h.y1 - .3f;
       const vec2 o = c[0].out + in * s;
       const vec3 A = up(o, y), I = up(in * l, 0), W = up(side * .27f, 0), H{0, t - y, 0};
@@ -1091,7 +1093,9 @@ struct CityKit {
       for (int e : {0, N - 1}) {  // its two ends
         std::vector<vec3> w;
         for (vec2 q : p) w.push_back(at(e, q));
-        sheetOf(w, up(c[e].out * 2.f - c[e ? N - 2 : 1].out, y));
+        int j = e ? N - 2 : 1;
+        while (j > 0 && j < N - 1 && len(c[j].out - c[e].out) < .05f) j += e ? -1 : 1;
+        sheetOf(w, up(c[e].out * 2.f - c[j].out, y));
       }
     };
     m.st = trim;
@@ -1323,10 +1327,10 @@ struct CityKit {
       if (L > 4) {
         m.st = S(0x3a3f44, M_METAL, .5f, 0, .4f);
         const float t = L * 60 / 420;
+        const float cx = clampf(q->L * .5f, L * .5f, q->L - L * .5f) - x;  // over the middle of the front, wherever the entrance is
+        m.X = frameAt(spot(c, *q, (x + cx) * k_), y, u);
         for (float s = -L * .5f + .4f; s < L * .5f; s += 1.4f) m.bbox({s - .03f, hy - .1f, -.10f}, {s + .03f, hy + .35f + t, -.04f}, 4);
         m.bbox({-L * .5f, hy + .30f, -.09f}, {L * .5f, hy + .35f, -.03f}, 0), m.bbox({-L * .5f, hy + .33f + t, -.09f}, {L * .5f, hy + .38f + t, -.03f}, 0);
-        const float cx = clampf(q->L * .5f, L * .5f, q->L - L * .5f) - x;
-        m.X = frameAt(spot(c, *q, (x + cx) * k_), y, u);
         print(ParisSigns::hospital, {0, hy + .34f + t * .5f, 0}, {1, 0, 0}, L, t, .16f, rgb(0x2f6fd8));
       }
     }
@@ -1453,7 +1457,11 @@ struct CityKit {
       }
       if (trade == 5 || trade == 16)  // crates of fruit, buckets of flowers
         for (float s = .45f; s < w - .4f; s += .72f)
-          if (fabsf(s - dx - dw * .5f) > .85f && open(s, .5f, g)) stall(s, g - y, trade == 16, r);
+          if (fabsf(s - dx - dw * .5f) > .85f && open(s, .5f, g)) {
+            stall(s, g - y, trade == 16, r);
+            const vec2 q = A + u * s + o * (bulge + .6f);
+            k.solid(SOL_BOX, {q.x, 0, q.y}, {.34f, 0, .38f}, atan2f(u.y, u.x), g - .1f, g + .6f, g + .6f, SF_WOOD, true);
+          }
     }
     if (t.blade && !closed) ParisSigns::blade(m, t.blade, {r.chance(.5f) ? .05f : w - .05f, std::min(H + .42f, room + .5f), 0});
     m.X = mat4();
@@ -1829,7 +1837,7 @@ struct CityKit {
         const float g = (j + w) & 1 ? 1.f : -1.f;
         float to = s;
         for (float o : {0.f, 1.7f, -1.7f, 3.f})
-          if (to = s + o; !plants().treeBy(spot(to, g, .55f), 1.2f) && !plants().itemBy(spot(to, g, .55f), 1.1f)) break;
+          if (to = s + o; !plants().treeBy(spot(to, g, .55f), 1.2f) && !plants().itemBy(spot(to, g, .55f), 1.1f) && !plants().cabinBy(spot(to, g, .55f), .3f)) break;
         put(lamp, to, g, .55f, 0);
       }
     furnish(i, a, e, over);
@@ -1846,7 +1854,7 @@ struct CityKit {
       const vec2 c = q.at(s, &d), nn = vec2{-d.y, d.x} * g, p = c + nn * (q.hw + in);
       if (!mine(p) || over(s) || P.byMouth(p, 3.4f) || P.zone(p.x, p.y) < 0 || P.zone(p.x + nn.x * room, p.y + nn.y * room) < 0) return;
       const Plants &T = plants();
-      if (T.treeBy(p, 1.2f) || T.itemBy(p, 1.6f)) return;
+      if (T.treeBy(p, 1.2f) || T.itemBy(p, 1.6f) || T.cabinBy(p, kind == PR_WHEELIE || kind == PR_BOLLARDS ? 1.6f : .8f)) return;
       const int g_ = C.soilAt(p.x, p.y);
       if (g_ > City::COVER) return;
       for (auto &o : k.props)
@@ -1950,16 +1958,17 @@ struct CityKit {
       }
       k.treeAt(q.kind, q.p, q.turn, q.wide, q.tall);
       if (!q.pit) continue;
-      m.X = mAt(q.p, floorf(q.turn * 1.6f) * .1f);  // a square of earth in an iron frame
+      float w = 0;
+      if (vec2 g, u; plants().kerb.near({q.p.x, q.p.z}, 9, g, &u)) w = atan2f(u.y, u.x);
+      const float co = cosf(w), si = sinf(w);  // a square of earth in an iron frame, lying as the pavement does and along its kerb
+      auto v = [&](float x, float z, float lift) { return on({q.p.x + x * co - z * si, q.p.z + x * si + z * co}, CURB + lift); };
       m.st = S(0x4a3b2c, M_ROOF, .95f);
-      m.quad({-.62f, .008f, .62f}, {.62f, .008f, .62f}, {.62f, .008f, -.62f}, {-.62f, .008f, -.62f});
+      m.quad(v(-.62f, .62f, .012f), v(.62f, .62f, .012f), v(.62f, -.62f, .012f), v(-.62f, -.62f, .012f));
       m.st = S(0x24282a, M_METAL, .6f);
-      for (int e = 0; e < 4; e++) {
-        const float a = e * PI / 2;
-        const vec3 u{cosf(a), 0, sinf(a)}, w{-u.z, 0, u.x};
-        m.quad(u * .60f - w * .72f + vec3{0, .014f, 0}, u * .60f + w * .72f + vec3{0, .014f, 0}, u * .72f + w * .72f + vec3{0, .014f, 0}, u * .72f - w * .72f + vec3{0, .014f, 0});
-      }
-      m.X = mat4();
+      m.quad(v(-.72f, .72f, .018f), v(.72f, .72f, .018f), v(.60f, .60f, .018f), v(-.60f, .60f, .018f));
+      m.quad(v(.72f, .72f, .018f), v(.72f, -.72f, .018f), v(.60f, -.60f, .018f), v(.60f, .60f, .018f));
+      m.quad(v(.72f, -.72f, .018f), v(-.72f, -.72f, .018f), v(-.60f, -.60f, .018f), v(.60f, -.60f, .018f));
+      m.quad(v(-.72f, -.72f, .018f), v(-.72f, .72f, .018f), v(-.60f, .60f, .018f), v(-.60f, -.60f, .018f));
     }
     if (nr)
       for (auto &q : plants().item[t]) k.prop(q.kind, q.p, q.yaw);

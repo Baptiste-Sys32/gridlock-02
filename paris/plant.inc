@@ -122,6 +122,13 @@ struct Plants {
       if (fabsf(q.p.x - p.x) < r && fabsf(q.p.z - p.y) < r) return true;
     return false;
   }
+  bool cabinBy(vec2 p, float r) const {  // closer than r to the walls of something one can walk round
+    const int t = City::tileOf(p.x, p.y);
+    if (t < 0) return false;
+    for (auto &q : item[t])
+      if (const float w = q.kind == PR_KIOSK ? 1.6f : q.kind == PR_TOILET ? 1.25f : q.kind == PR_COLUMN ? .9f : 0; w > 0 && len(vec2{q.p.x, q.p.z} - p) < w + r) return true;
+    return false;
+  }
   bool itemBy(vec2 p, float r) const {
     const int t = City::tileOf(p.x, p.y);
     if (t < 0) return false;
