@@ -640,7 +640,7 @@ struct City {
     auto dry = [&](vec2 p, float far) {  // no bridge near
       for (auto &b : P.span) {
         const auto &q = P.street[b.street];
-        if (len(q.at((b.s0 + b.s1) * .5f) - p) > (b.s1 - b.s0) + 40) continue;
+        if (b.low || len(q.at((b.s0 + b.s1) * .5f) - p) > (b.s1 - b.s0) + 40) continue;
         for (float s = b.s0; s <= b.s1; s += 2)
           if (len(q.at(s) - p) < q.hw + q.sw + far) return false;
       }
@@ -672,6 +672,12 @@ struct City {
           lay(.6f + room * .5f);
           bool ok = dry(f.a, 4) && dry(f.at(f.L * .5f, 0), 4) && dry(f.at(f.L + 2, 0), 4);
           for (auto &o : flight) ok = ok && !(len(o.a - f.a) < 190 && dot(o.w, f.w) > .2f);
+          for (auto &b : P.span)  // clear of the riverside road, and none beside its ramps
+            if (b.low && ok)
+              for (float s : {0.f, f.L + Flight::LAND}) {
+                const vec2 q = f.at(s, Flight::WIDE + .28f);
+                ok = ok && Paris::toLine(P.street[b.street].p, q) > P.street[b.street].hw + .35f && len(q - P.street[b.street].at(b.s0)) > 130 && len(q - P.street[b.street].at(b.s1)) > 150;
+              }
           for (float s = 0; s < f.L + Flight::LAND + 2 && ok; s += 1)
             for (float v : {.3f, 1.2f, 2.6f}) {
               const vec2 q = f.at(s, v);

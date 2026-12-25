@@ -13,6 +13,30 @@ BRIDGES = [("PONT D'IENA", "primary", 2, 2, [(2.29108, 48.86056), (2.29330, 48.8
 FOOT = [("PONT DES ARTS", [(2.33790, 48.85905), (2.33700, 48.85760)]), ("PASSERELLE DEBILLY", [(2.29655, 48.86325), (2.29750, 48.86205)]),
         ("PASSERELLE SENGHOR", [(2.32430, 48.86250), (2.32530, 48.86110)]), ("PASSERELLE SIMONE DE BEAUVOIR", [(2.37580, 48.83440), (2.37890, 48.83620)])]
 
+# Ground at the height of the town where the rule for the quays would make lower ones, in metres, with half its width: the square on the Pont Neuf,
+# and the long narrow Ile aux Cygnes.
+SOLID = [((307, -496), (295, -474), 7.4), ((295, -474), (314, -485), 7.4), ((307, -492), (311, -488), 7.4),
+         ((-3645, -323.5), (-3854, -100), 6), ((-3854, -100), (-3976, 29), 6), ((-3976, 29), (-4103, 166), 6), ((-4103, 166), (-4139, 206), 6)]
+
+# The Voie Georges-Pompidou, open to cars in 2002 and a promenade today: from the Quai des Tuileries down to the lower quay, along the water under
+# all the bridges and up again to the Voie Mazas. Metres, a line drawn 6.5 m out from the quay wall; the real one runs through a tunnel at first.
+VOIE = [(-1152, -1244), (-1131.2, -1225.9), (-1124.9, -1220.8), (-1118.4, -1215.9), (-1111.5, -1211.2), (-1103.8, -1206.4), (-1095, -1201.5), (-1081, -1194),
+        (-1020.4, -1163.6), (-805.5, -1056.9), (-704.9, -1007.7), (-603.8, -959.5), (-586, -950.6), (-572, -943.3), (-561.8, -937.5), (-555.2, -933.5), (-545.7, -927.1),
+        (-539.6, -922.6), (-533.7, -917.9), (-525.3, -910.4), (-517.4, -902.4), (-507.3, -891.4), (-504.6, -888.8), (-501.5, -886.7), (-498.1, -885.3), (-494.5, -884.5),
+        (-476.1, -883.1), (-465.2, -881.8), (-454.4, -879.8), (-447.3, -878.1), (-440.2, -876.1), (-429.6, -872.6), (-412, -866), (-404.9, -863.6), (-353.3, -848.6),
+        (-331.2, -841.5), (-312.9, -834.9), (-287.5, -824.9), (-265.4, -817), (-235.2, -808.3), (-216.4, -802.6), (-193.7, -795.4), (-129.1, -774.2), (-71.7, -756.9),
+        (-44.5, -750.3), (-25, -746.1), (-5.3, -742.6), (30.1, -736.9), (53.6, -732.4), (65.3, -729.8), (76.9, -727), (111.5, -717.7), (170.2, -705.5), (205.3, -697.5),
+        (220.8, -693.7), (240.1, -688.5), (324.7, -664.6), (359.2, -654.6), (385.9, -646.2), (401, -641), (416.1, -635.6), (445.8, -623.9), (486.4, -606.9),
+        (611.4, -553.3), (656.3, -536.6), (686.2, -525.1), (715.8, -512.9), (759.9, -494.1), (829.6, -463.9), (847.9, -455.7), (865.9, -447.2), (880.3, -440.2),
+        (897.9, -430.9), (915.4, -421.3), (936.1, -409.5), (956.3, -397.4), (966, -391.2), (972.2, -386.9), (984.3, -377.9), (992.9, -370.8), (1004.1, -361.1),
+        (1007.1, -359), (1010.3, -357.3), (1030.8, -349.2), (1040.8, -344.8), (1050.8, -339.7), (1063.8, -332.2), (1076.5, -323.9), (1089, -314.9), (1101, -305.3),
+        (1118.7, -290.4), (1125, -285.8), (1141.4, -275.3), (1178.5, -252.6), (1253.4, -207.3), (1260.2, -203.3), (1280.9, -192.1), (1298.2, -182.5), (1377.3, -137.2),
+        (1528.1, -55.3), (1601.6, -14.6), (1646.9, 10.8), (1670.9, 24.9), (1687.5, 35.5), (1700.2, 44.5), (1706.3, 49.3), (1712.1, 54.3), (1720.4, 62.2), (1725.5, 67.8),
+        (1730.2, 73.7), (1734.5, 79.8), (1738.5, 86.2), (1742, 92.8), (1745.1, 99.7), (1749, 110.3), (1751.1, 117.6), (1752.9, 125.1), (1754.4, 132.7), (1755.6, 140.4),
+        (1756.9, 152), (1757.9, 163.8), (1758.9, 179.6), (1760.2, 207.4), (1760.9, 215.3), (1767, 258.8), (1768.5, 266.7), (1771.1, 278.4), (1773.1, 286.1),
+        (1776.3, 297.6), (1786.9, 331.8), (1789.5, 339.2), (1791.1, 342.8), (1794.6, 349.7), (1815.3, 386.4), (1817.3, 389.7), (1819.6, 392.9), (1824.8, 398.8),
+        (1852.6, 427.5), (2028.7, 607.2), (2034.7, 612.5), (2040.9, 616.5), (2047.1, 619.4), (2066.3, 626.5), (2073, 629.7), (2080, 634)]
+
 # Squares and forecourts that stay open though the data shows no square there: (lon, lat, radius)
 OPEN = [(2.32115, 48.86555, 175), (2.36915, 48.85300, 75), (2.36880, 48.85160, 60), (2.28760, 48.86270, 120), (2.39590, 48.84840, 105), (2.34700, 48.85800, 45),
         (2.33170, 48.87110, 60), (2.31370, 48.86050, 130), (2.31300, 48.85830, 130), (2.29450, 48.85820, 110), (2.34880, 48.85330, 70), (2.32960, 48.86750, 62),
@@ -48,6 +72,23 @@ def add_bridge(E, at, name, cls, nf, nb, line):
     e.ids = list(ends)
     e.name, e.cls, e.one, e.nf, e.nb, e.ring, e.bridge, e.link, e.sett, e.low, e.dead, e.way = name, cls, False, nf, nb, False, True, False, False, False, False, {}
     E.append(e)
+
+def add_voie(E, at):
+    k = min(((math.dist(VOIE[0], c), e, i) for e in E for i, c in enumerate(e.pts) if e.name == "QUAI DES TUILERIES"), key=lambda t: t[0])
+    j = min(((math.dist(VOIE[-1], p), n) for e in E for n, p in ((e.a, e.pts[0]), (e.b, e.pts[-1]))), key=lambda t: t[0])
+    _, e, i = k
+    f = S.Edge()
+    for s in S.Edge.__slots__: setattr(f, s, getattr(e, s, None))
+    n = e.ids[i]
+    f.a, f.pts, f.ids = n, e.pts[i:], e.ids[i:]
+    e.b, e.pts, e.ids = n, e.pts[:i + 1], e.ids[:i + 1]
+    at[n] = e.pts[-1]
+    g = S.Edge()
+    g.a, g.b = n, j[1]
+    g.pts = [at[n]] + VOIE[1:-1] + [at[j[1]]]
+    g.ids = [n] + [-7000 - q for q in range(len(VOIE) - 2)] + [j[1]]
+    g.name, g.cls, g.one, g.nf, g.nb, g.ring, g.bridge, g.link, g.sett, g.low, g.dead, g.way = "VOIE GEORGES-POMPIDOU", "primary", True, 2, 0, False, True, False, False, True, False, {}
+    E += [f, g]
 
 HOUSE = 8.0  # the least depth of ground, in metres, that gets a house
 
@@ -110,13 +151,49 @@ def build(raw, log=print):
             if not e.one: e.nb = max(1, nb)
     E = S.join(E, at)
     for b in BRIDGES: add_bridge(E, at, *b)
+    add_voie(E, at)
     E, J = S.usable(E, at, log)
     for e in E:
         S.widths(e)
+        if e.low: e.sw = .5
         if e.ring and e.name == "PLACE CHARLES DE GAULLE": e.hw, e.sw, e.off = 14.0, 9.0, [round(-13.6 + 5.44 * (i + .5), 2) for i in range(5)]  # round the arch without lanes
     seine, canal, lakes = G.water(raw)
     wet = signed(*seine)
     can = signed(*canal, reach=8) if canal[0] else field()
+    # A street that is no bridge has ground under it: where the plan lets it reach over the water, the bank does too.
+    bank = field()
+    for e in E:
+        for k in range(1, len(e.pts)):
+            a, b = e.pts[k - 1], e.pts[k]
+            if e.low or frozenset(e.ids[k - 1:k + 1]) in S.BRIDGED or (e.bridge and len(e.pts) < 3) or min(val(wet, a), val(wet, b), val(can, a), val(can, b)) > 16: continue
+            lay(bank, a, b, e.hw, 6)
+    ends = Counter(q for e in E for q in (J[e.a], J[e.b]))
+    for e in E:
+        for q in (e.a, e.b):
+            if ends[J[q]] > 2 and not e.low and min(val(wet, at[q]), val(can, at[q])) < 8: lay(bank, at[q], at[q], e.hw, 6)  # nor does a junction hang in the air
+    for e in E:  # but where the plan says bridge, the water keeps its way through
+        for k in range(1, len(e.pts)):
+            a, b = e.pts[k - 1], e.pts[k]
+            if e.low or frozenset(e.ids[k - 1:k + 1]) not in S.BRIDGED or math.dist(a, b) < 14 or min(val(wet, ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)), val(can, ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2))) > 0: continue
+            r = e.hw + 9
+            i0, i1, j0, j1 = [int(v) for v in (min(a[0], b[0]) - r - X0, max(a[0], b[0]) + r - X0, min(a[1], b[1]) - r - Z0, max(a[1], b[1]) + r - Z0)]
+            if i0 < 0 or j0 < 0 or i1 >= NX or j1 >= NZ: continue
+            u, v, L2 = (np.arange(i0, i1) + X0 - a[0])[None, :], (np.arange(j0, j1) + Z0 - a[1])[:, None], math.dist(a, b) ** 2
+            t, w = (u * (b[0] - a[0]) + v * (b[1] - a[1])) / L2, np.abs(u * (b[1] - a[1]) - v * (b[0] - a[0])) / math.sqrt(L2)
+            bank[j0:j1, i0:i1][(t > .22) & (t < .78) & (w < r)] = G.BIG
+    low = [q for q in VOIE if -1112 < q[0] < 2036]
+    way = field()
+    shore = field()
+    for a, b in zip(low, low[1:]):
+        lay(way, a, b, 4.6, 6)  # the riverside road and what stands beside it
+        l = math.dist(a, b)
+        u, v = (b[1] - a[1]) / l * 4.5, (a[0] - b[0]) / l * 4.5  # towards the land: no water between the road and the wall
+        lay(shore, (a[0] + u, a[1] + v), (b[0] + u, b[1] + v), 4.6, 6)
+    np.maximum(wet, np.minimum(2.6 - bank, 6), out=wet)
+    np.maximum(can, np.minimum(2.6 - bank, 6), out=can)
+    np.maximum(wet, -way, out=wet)
+    np.maximum(wet, -shore, out=wet)
+    del bank, shore
     parks, rail, lawns = B.green(raw)
     say("read")
 
@@ -204,6 +281,12 @@ def build(raw, log=print):
     # the town above the quays; positive on it
     U = np.minimum(np.maximum(wet - B.QUAY, 3.5 - Ur), wet)
     np.minimum(U, can, out=U)
+    np.minimum(U, way, out=U)
+    rock = field()
+    for a, b, r in SOLID: lay(rock, a, b, r, 6)
+    np.maximum(U, -rock, out=U)
+    np.maximum(wet, -rock, out=wet)
+    del way, rock
     pad = np.minimum(Fr, U)
     pads = B.outlines(pad.copy(), .11, 5)
     say(len(pads), "pavements", sum(len(p) for p, a in pads), "points")

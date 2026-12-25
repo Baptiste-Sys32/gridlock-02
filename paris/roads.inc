@@ -81,7 +81,7 @@ inline void RoadMap::build() {
     r.name = P.name[q.name].c_str();
     r.kind = P.spanOf[i] >= 0 ? RK_BRIDGE : q.cls <= 3 ? RK_AVENUE : RK_STREET;
     r.hw = q.hw;
-    r.spd = q.ring || q.link ? 9 : SPD[q.cls];
+    r.spd = q.ring || q.link ? 9 : P.spanOf[i] >= 0 && P.span[P.spanOf[i]].low ? 17 : SPD[q.cls];
     r.n0 = q.a, r.n1 = q.b;
     r.ring = q.ring;
     for (int k = 0; k < q.nf; k++) r.fwd.push_back(pl.left(q.nb + k) + pl.w * .5f);

@@ -84,6 +84,8 @@ def widths(e):  # half width of the roadway, kerb to centre; pavement; sides whe
     if e.link: e.sw = min(e.sw, 3.2)
     if e.bridge: e.sw = 3.2
 
+BRIDGED = set()  # pairs of neighbouring points between which a street lies on a bridge
+
 def read(raw):
     out, foot, areas = [], [], []
     for w in load(raw, "streets"):
@@ -94,6 +96,7 @@ def read(raw):
         pts = [P(g["lon"], g["lat"]) for g in w["geometry"]]
         try: lay = int(re.split(";", t.get("layer", "0"))[0] or 0)
         except ValueError: lay = 0
+        if t.get("bridge", "no") != "no": BRIDGED.update(frozenset(k) for k in zip(w["nodes"], w["nodes"][1:]))
         if t.get("tunnel") in ("yes", "building_passage") or lay < 0 or t.get("covered") == "yes": continue
         if h in ("pedestrian", "steps"):
             if t.get("area") == "yes": areas.append((pts, t))
@@ -124,7 +127,7 @@ def network(raw, log=print):
             e.a, e.b, e.pts, e.ids = n[s], n[i], pts[s:i + 1], n[s:i + 1]
             e.name, e.cls, e.one, e.way = clean(t.get("name", "")), k, one, t
             e.ring = t.get("junction") in ("roundabout", "circular")
-            e.bridge, e.link, e.sett = t.get("bridge") in ("yes", "viaduct"), t["highway"].endswith("_link"), t.get("surface") == "sett"
+            e.bridge, e.link, e.sett = t.get("bridge", "no") != "no", t["highway"].endswith("_link"), t.get("surface") == "sett"
             e.low = e.dead = False
             lanes(e, t)
             at[e.a], at[e.b] = e.pts[0], e.pts[-1]
@@ -291,7 +294,7 @@ def usable(edges, at, log=print):
         good = strong(vs, allowed)
         bad = [v.e for v in vs if id(v) not in good]
         if not bad: break
-        flip = [e for e in bad if e.one and not e.ring and length(e.pts) > 8] if turn < 6 else []
+        flip = [e for e in bad if e.one and not e.ring and not e.low and length(e.pts) > 8] if turn < 6 else []
         if turn < 6 and flip:
             for e in flip:
                 e.one = False

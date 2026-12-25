@@ -60,9 +60,15 @@ struct Paris {
     int street;
     float s0, s1, y0, y1, rise;
     bool dry = false;  // it leads over land
+    float d0 = 0, d1 = 0;  // how far from its ends it begins to climb
+    bool low = false;  // the riverside road: not a bridge, it runs down to the lower quay, along it and up again
     float y(float s) const {
-      const float u = sat((s - s0) / (s1 - s0));
-      return lerp(y0, y1, u) + 4 * u * (1 - u) * rise;
+      if (low) {
+        const float q = QUAY + .06f;
+        return q + (y0 - q) * (1 - smooth(0, (y0 - q) * 17, s - s0 - d0)) + (y1 - q) * (1 - smooth(0, (y1 - q) * 17, s1 - d1 - s));
+      }
+      const float u = sat((s - s0 - d0) / (s1 - d1 - s0 - d0)), e = .012f;  // almost level as far as a bend close to its end
+      return lerp(y0 + e * std::min(d0, s - s0), y1 + e * std::min(d1, s1 - s), u) + 4 * u * (1 - u) * rise;
     }
   };
 
@@ -579,7 +585,8 @@ struct Paris {
       for (int k = 0; k <= m; k++) {
         vec2 d;
         const vec2 c = q.at(L * k / m, &d), n = vec2{-d.y, d.x} * w;
-        if (q.bridge && zone(c.x, c.y) != ROAD) {  // there it gets a deck
+        auto land_ = [&](float t) { const vec2 m = q.at(t); return zone(m.x, m.y) == ROAD; };
+        if (const float t = L * k / m; q.bridge && !land_(t) && (zone(c.x, c.y) >= 0 || (!land_(t - 9) && !land_(t + 9)))) {  // there it gets a deck
           on = false;
           continue;
         }
@@ -866,12 +873,56 @@ struct Paris {
       river[lock[i].low].level = (hi + lo) * .5f;
     }
   }
+  void ends(Span &b) const {  // the heights of a bridge where it leaves the land
+    const Street &q = street[b.street];
+    for (int e = 0; e < 2; e++) {
+      vec2 d;
+      const vec2 m = q.at(e ? b.s1 : b.s0, &d), n = vec2{-d.y, d.x} * q.hw;
+      const float y[3] = {land(m.x - n.x, m.y - n.y), land(m.x, m.y), land(m.x + n.x, m.y + n.y)};
+      (e ? b.y1 : b.y0) = (std::min({y[0], y[1], y[2]}) + std::max({y[0], y[1], y[2]})) * .5f;
+      for (size_t k = 1; k + 1 < q.p.size(); k++) {
+        const float s = e ? b.s1 - q.d[k] : q.d[k] - b.s0;
+        if (s > 0 && s < std::min(20.f, (b.s1 - b.s0) * .2f) && dot(norm(q.p[k] - q.p[k - 1]), norm(q.p[k + 1] - q.p[k])) < .985f) (e ? b.d1 : b.d0) = std::max(e ? b.d1 : b.d0, s);
+      }
+    }
+  }
   void bridges() {
     spanOf.assign(street.size(), -1);
     for (int i = 0; i < (int)street.size(); i++) {
       const Street &q = street[i];
-      const float W = q.hw + q.sw;
+      const float W = q.hw + .4f;  // by its roadway: at a slanting corner the footpath would begin the bridge in the middle of the junction
       Span b{i, 1e9f, -1, 0, 0, 0};
+      int wet = 0, all = 0;
+      float w0 = 1e9f, w1 = -1;
+      for (float s = 0; s <= q.len(); s += .5f) {
+        vec2 d;
+        const vec2 m = q.at(s, &d), n = vec2{-d.y, d.x} * (q.hw - .2f);
+        all++;
+        wet += zone(m.x, m.y) < ROAD;
+        if (zone(m.x, m.y) < ROAD || zone(m.x + n.x, m.y + n.y) < ROAD || zone(m.x - n.x, m.y - n.y) < ROAD) w0 = std::min(w0, s), w1 = s;
+      }
+      if (wet > all * .8f && q.len() > 400) {
+        b.s0 = std::max(0.f, w0 - 1), b.s1 = std::min(q.len(), w1 + 1), b.low = true;
+        const vec2 u = q.at(b.s0), v = q.at(b.s1);
+        b.y0 = land(u.x, u.y), b.y1 = land(v.x, v.y);
+        auto off = [&](float s) {  // is it wholly out over the quay there?
+          vec2 d;
+          const vec2 m = q.at(s, &d), n = vec2{-d.y, d.x} * (q.hw + .8f);
+          return zone(m.x + n.x, m.y + n.y) < ROAD && zone(m.x - n.x, m.y - n.y) < ROAD;
+        };
+        while (b.d0 < 80 && !off(b.s0 + b.d0)) b.d0 += .5f;
+        while (b.d1 < 80 && !off(b.s1 - b.d1)) b.d1 += .5f;
+        spanOf[i] = (int)span.size();
+        span.push_back(b);
+        continue;
+      }
+      if (!q.bridge && wet > 3) {  // over a lock or a narrow arm, where the plan forgets to say that it is a bridge
+        b.s0 = std::max(0.f, w0 - 3), b.s1 = std::min(q.len(), w1 + 3);
+        ends(b), b.rise = std::min(2.2f, (b.s1 - b.s0) * .012f);
+        spanOf[i] = (int)span.size();
+        span.push_back(b);
+        continue;
+      }
       for (float s = 0; s <= q.len(); s += .5f) {
         vec2 d;
         const vec2 m = q.at(s, &d), n{-d.y, d.x};
@@ -889,8 +940,7 @@ struct Paris {
         }
         if (b.s1 - b.s0 < 30) continue;
         b.s0 = std::max(0.f, b.s0 - 2), b.s1 = std::min(q.len(), b.s1 + 2), b.dry = true;
-        const vec2 u = q.at(b.s0), v = q.at(b.s1);
-        b.y0 = land(u.x, u.y), b.y1 = land(v.x, v.y), b.rise = 2.2f;
+        ends(b), b.rise = 2.2f;
         spanOf[i] = (int)span.size();
         span.push_back(b);
         continue;
@@ -899,16 +949,16 @@ struct Paris {
       const vec2 m = q.at((b.s0 + b.s1) * .5f);
       if (const int k = zone(m.x, m.y); k >= 0 || (k == ROAD && !q.bridge)) continue;
       b.s0 = std::max(0.f, b.s0 - 2), b.s1 = std::min(q.len(), b.s1 + 2);
-      const vec2 u = q.at(b.s0), v = q.at(b.s1);
-      b.y0 = land(u.x, u.y), b.y1 = land(v.x, v.y), b.rise = std::min(2.2f, (b.s1 - b.s0) * .012f);
+      ends(b), b.rise = std::min(2.2f, (b.s1 - b.s0) * .012f);
       spanOf[i] = (int)span.size();
       span.push_back(b);
     }
   }
-  bool deck(vec2 p, float &y) const {  // is p on the roadway of a bridge? Its ends reach a little way over what the plan calls road
+  bool deck(vec2 p, float &y, const Span *but = nullptr, float more = .5f) const {  // is p on the roadway of a bridge? Its ends reach a little way over what the plan calls road
     for (const Span &b : span) {
+      if (b.low || &b == but) continue;
       const Street &q = street[b.street];
-      const float r = q.hw + .5f;
+      const float r = q.hw + more;
       for (size_t k = 1; k < q.p.size(); k++) {
         const vec2 a = q.p[k - 1], e = q.p[k] - a, w = p - a;
         if (p.x < std::min(a.x, q.p[k].x) - r || p.x > std::max(a.x, q.p[k].x) + r || p.y < std::min(a.y, q.p[k].y) - r || p.y > std::max(a.y, q.p[k].y) + r) continue;

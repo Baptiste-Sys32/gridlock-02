@@ -118,7 +118,7 @@ inline void Chart::build() {
     std::vector<std::vector<int>> of(NX * NZ);
     for (int i = 0; i < (int)P.street.size(); i++) {
       const Paris::Street &q = P.street[i];
-      if ((P.spanOf[i] >= 0 ? 2 : q.cls <= 3 ? 1 : 0) != pass) continue;
+      if ((P.spanOf[i] >= 0 && !P.span[P.spanOf[i]].low ? 2 : q.cls <= 3 ? 1 : 0) != pass) continue;
       const vec2 m = q.at(q.len() * .5f);
       of[clampi((int)((m.y - Paris::Z0) / SQ), 0, NZ - 1) * NX + clampi((int)((m.x - Paris::X0) / SQ), 0, NX - 1)].push_back(i);
     }
