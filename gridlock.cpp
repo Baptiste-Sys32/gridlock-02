@@ -903,6 +903,8 @@ static float gTime = 0;  // world time in seconds; drives water, signs and signa
 //     scene -> ambient occlusion, bloom, sun shafts -> grade (or VHS look).
 // ============================================================================
 
+static constexpr bool NEW_YORK = false;  // the old map; Paris is built instead
+
 enum Mat : uint8_t {
   M_PLAIN,
   M_BRICK,
@@ -936,7 +938,8 @@ enum Mat : uint8_t {
   M_FACADE,
   M_SCREEN,
   M_TILE,
-  M_PLAN  // see the renderer notes: M_FACADE and M_CURTAIN draw a whole wall of windows on one quad, M_SCREEN is a moving video billboard, M_TILE is what the
+  M_PLAN,
+  M_HOUSE  // see the renderer notes: M_FACADE and M_CURTAIN draw a whole wall of windows on one quad, M_SCREEN is a moving video billboard, M_TILE is what the
           // metro is lined with
 };
 
@@ -1526,7 +1529,8 @@ void main(){
   float close=1.-smoothstep(.008,.05,fw);
 
 #ifdef P_WALL
-  bool lid=(id==29||id==28)&&abs(N.y)>.7,fac=id==29&&!lid,cur=id==28&&!lid,brick=id==1,stone=id==14; float open=0.,pane=0.,sh=-1.; vec3 glass=vec3(0.);
+  bool lid=(id==29||id==28)&&abs(N.y)>.7,fac=id==29&&!lid,cur=id==28&&!lid,brick=id==1,stone=id==14; float open=0.,pane=0.,sh=-1.,sunk=1.; vec3 glass=vec3(0.);
+#ifndef PARIS
   if(fac||cur){                                    // a whole wall of windows on one quad
     vec3 R3=normalize(cross(vec3(0,1,0),N)+vec3(1e-4,0,0)); vec3 d=vec3(dot(-V,R3),-V.y,max(dot(V,N),.05)),sl=vec3(dot(uSun,R3),uSun.y,-dot(uSun,N)); sh=dot(N,uSun)>0.?shadowAt(vP,Ng):0.; float bh=h11(floor(uv.x/64.)*1.7+3.),day=uPal[16].w; int st=int(par*8.+.5);
     if(fac){
@@ -1567,7 +1571,10 @@ void main(){
       glass=mix(in_,ENV(R,mix(.10,.35,smoothstep(.03,.25,fw)))*rt,F)+uSunCol*rt*pow(max(dot(R,uSun),0.),mix(1200.,160.,far))*sh*mix(9.,1.6,far); pane=1.-clamp(mu,0.,1.); alb=st==1?vec3(.17,.12,.07):st==3?vec3(.05):vec3(.36,.37,.38); metal=.5; rough=.4; open=1.;
     }
   }
-  if(lid){ float g=texture(uNoise,vP.xz*.9).b,l=ns(vP.xz*.031); alb=mix(vec3(.17,.155,.14),vec3(.26,.245,.22),h21(floor(vP.xz/30.)))*(.6+.5*l)*(.8+.4*g); rough=.95; }      // the flat top of a box whose walls are one of these
+#endif
+)GLSL"
+#include "paris/house.glsl"
+R"GLSL(  if(lid){ float g=texture(uNoise,vP.xz*.9).b,l=ns(vP.xz*.031); alb=mix(vec3(.17,.155,.14),vec3(.26,.245,.22),h21(floor(vP.xz/30.)))*(.6+.5*l)*(.8+.4*g); rough=.95; }      // the flat top of a box whose walls are one of these
   if(pane<.996&&brick){                            // running bond, sooty and uneven
     vec2 sz=vec2(.215,.075), b=uv/sz, fb=f2/sz; float rowf=floor(b.y); b.x+=.5*mod(rowf,2.); vec2 c=vec2(floor(b.x),rowf); float far=smoothstep(.25,.9,fb.y);
     float m=max(pline(b.y,.075,fb.y),pline(b.x,.028,fb.x)); float v=mix(h21(c),.5,far),v2=mix(h21(c+9.),.5,far);
@@ -1692,6 +1699,9 @@ void main(){
     vec2 dx=dFdx(uv),dy=dFdy(uv); float lay=leafLayer(par,length(dFdx(vP))/max(length(dx),1e-7)); vec4 t=textureGrad(uLeaf,vec3(leafUV(uv,par),lay),dx,dy); alpha=clamp((t.a-.5)/max(fwidth(t.a),.02)+.5,0.,1.); if(alpha<.02) discard;
     float sh=t.r*1.35+.10,hue=t.g-.5; alb=desat(alb,.86)*mix(vec3(1.),vec3(1.22,.96,.62),hue)*sh*(.60+.62*t.b); N=normalize(vN.xyz+vec3(0,.25,0)+V*.6*max(1.-length(vN.xyz),0.)); wrap=.45; rough=.72; spec=.03; alb*=mix(1.,.8,uWet);
     float back=max(dot(-N,uSun),0.)*.55+pow(max(dot(-V,uSun),0.),4.)*.8; if(uSunCol.g>.002) emi+=alb*vec3(1.05,1.,.55)*uSunCol*back*shadowAt(vP+uSun*.35,uSun)*.62;      // the sun shining through
+  } else if(par>.7&&par<.9){                       // the cast iron of a Paris balcony: bars, a band of rings, scrolls that cross between them
+    float w=max(fw,.0005),k=smoothstep(.10,.03,w); vec2 c=vec2((fract(uv.x/.26)-.5)*.26,uv.y); float a=1.-smoothstep(.008,.008+w,abs(fract(uv.x/.13)-.5)*.13),b=1.-smoothstep(.015,.015+w,min(min(abs(uv.y-.03),abs(uv.y-.82)),min(abs(uv.y-.20),abs(uv.y-.64)))); a=max(a,1.-smoothstep(.010,.010+w,abs(length(c-vec2(0.,.42))-.105))); a=max(a,1.-smoothstep(.008,.008+w,abs(length(vec2(abs(c.x)-.065,c.y-.73))-.055))); a=max(a,1.-smoothstep(.008,.008+w,abs(length(vec2(abs(c.x)-.065,c.y-.115))-.055)));
+    alpha=max(mix(.34,a,k),b)*step(uv.y,.84); if(alpha<.06) discard; metal=.3; rough=.55;
   } else if(par>.5){                               // a railing of thin iron bars, a hand apart, between two rails; uv in metres from its foot, blue tint left to the caller
     float q=abs(fract(uv.x/.13)-.5)*.13,w=max(fw,.0005),a=1.-smoothstep(.009,.009+w,q),b=1.-smoothstep(.016,.016+w,min(min(abs(uv.y-.03),abs(uv.y-.80)),abs(uv.y-.66))); alpha=max(mix(a,.15,smoothstep(.03,.09,w)),b); if(alpha<.06) discard; metal=.4; rough=.5;
   } else {                                         // chain link
@@ -1734,7 +1744,12 @@ void main(){
 #if defined(P_BASE)||defined(P_WALL)
   if(uWet>0.){ float k=uWet*smoothstep(.1,.7,Ng.y+.12)*(1.-ug); alb*=1.-.35*k; rough=mix(rough,min(rough,.42),k); }
 #endif
-  float ndl=dot(N,uSun),sn=ndl>-wrap&&uSunCol.g>.002&&ug<.99?shadowAt(vP,Ng)*(1.-ug):0.,dif=max((ndl+wrap)/(1.+wrap),0.)*sn; vec3 ld=uPal[17].rgb*(lampGlow(vP)*(.6+.4*N.y)*(1.-ug)),ls=vec3(0.); lamps(vP,N,V,rough,wrap,ld,ls); vec3 amb=ug>.99?ambIn(N)*dim:mix(ambient(N,hY),ambIn(N)*dim,ug);
+  #ifdef P_WALL
+  float ndl=dot(N,uSun),sn=ndl>-wrap&&uSunCol.g>.002&&ug<.99?(sh>=0.?sh*sunk:shadowAt(vP,Ng))*(1.-ug):0.;      // a wall with windows has looked it up already
+#else
+  float ndl=dot(N,uSun),sn=ndl>-wrap&&uSunCol.g>.002&&ug<.99?shadowAt(vP,Ng)*(1.-ug):0.;
+#endif
+  float dif=max((ndl+wrap)/(1.+wrap),0.)*sn; vec3 ld=uPal[17].rgb*(lampGlow(vP)*(.6+.4*N.y)*(1.-ug)),ls=vec3(0.); lamps(vP,N,V,rough,wrap,ld,ls); vec3 amb=ug>.99?ambIn(N)*dim:mix(ambient(N,hY),ambIn(N)*dim,ug);
   vec3 F0=mix(vec3(spec),alb,metal); vec3 dcol=alb*(1.-metal);
   vec3 H=normalize(V+uSun); float a=max(rough*rough,.012),nh=max(dot(N,H),0.),vh=clamp(dot(V,H),0.,1.),nv=clamp(dot(N,V),.03,1.); float dd=nh*nh*(a*a-1.)+1.; float D=a*a/(PI*dd*dd); float k=(rough+1.)*(rough+1.)/8.; float nl=max(ndl,0.); float G=1./((nv*(1.-k)+k)*(nl*(1.-k)+k)); vec3 F=F0+(1.-F0)*pow(1.-vh,5.);
   vec3 c=dcol*(uSunCol*dif+amb+ld)+uSunCol*F*min(D*G*.25,16.)*nl*sn+ls*mix(vec3(1.),alb*14.,metal);
@@ -2126,6 +2141,7 @@ static Fam famOf(uint8_t m) {
     case M_FACADE:
     case M_CURTAIN:
     case M_TILE:
+    case M_HOUSE:
       return FM_WALL;
     case M_SHOPWIN:
     case M_WATER:
@@ -2306,7 +2322,7 @@ static Cooked cook(const Mesh &m, float grain, bool lod = true) {
   o.i.reserve(nt * 6);
   auto near_ = [&](uint32_t a, uint32_t b) {  // two house fronts share a corner but not their windows: there the texture coordinates have to agree too
     const uint8_t k = m.v[a].m[0];
-    if (k != M_FACADE && k != M_CURTAIN && k != M_WINDOW && k != M_SHOPWIN && k != M_SCREEN) return true;
+    if (k != M_FACADE && k != M_HOUSE && k != M_CURTAIN && k != M_WINDOW && k != M_SHOPWIN && k != M_SCREEN) return true;
     vec2 d = m.v[a].uv - m.v[b].uv;
     const float t = k == M_SCREEN ? .01f : .8f;
     return fabsf(d.x) < t && fabsf(d.y) < t && abs(m.v[a].c[0] - m.v[b].c[0]) + abs(m.v[a].c[1] - m.v[b].c[1]) + abs(m.v[a].c[2] - m.v[b].c[2]) < 12;
@@ -2329,13 +2345,17 @@ static Cooked cook(const Mesh &m, float grain, bool lod = true) {
         uint32_t q[3] = {full[k], full[k + 1], full[k + 2]};
         if (c.fam != FM_CUT)
           for (uint32_t &i : q) i = rep[i];
-        else if (l > 1 && m.v[q[0]].m[0] == M_LEAF && (uint32_t)key[k / 3] / 2 * 2654435761u >> 24 > (l == 2 ? 190u : 130u))
+        else if (l > 1 && m.v[q[0]].m[0] == M_LEAF && m.v[q[0]].m[3] != 128 && (uint32_t)key[k / 3] / 2 * 2654435761u >> 24 > (l == 2 ? 190u : 130u))
           continue;
         if (q[0] == q[1] || q[1] == q[2] || q[0] == q[2]) continue;
         o.i.insert(o.i.end(), q, q + 3);
       }
-      c.first[l] = f;
-      c.n[l] = (uint32_t)o.i.size() - f;
+      const uint32_t n = (uint32_t)o.i.size() - f;
+      if (n == c.n[l - 1] && !memcmp(&o.i[f], &o.i[c.first[l - 1]], n * sizeof(uint32_t)))
+        o.i.resize(f), c.first[l] = c.first[l - 1];  // nothing went: the last level's will do
+      else
+        c.first[l] = f;
+      c.n[l] = n;
     }
   }
   return o;
@@ -2829,7 +2849,7 @@ struct Renderer {
   }  // farther away lampGlow in the shaders takes over
   static Prog family(int f, const char *defs) {
     static const char *fam[FM_N] = {"P_BASE", "P_GROUND", "P_WALL", "P_RICH", "P_CUT", "P_PANE"};
-    return makeProg(fam[f], VS_SCENE, FS_SCENE, std::string("#define COLOUR\n#define ") + fam[f] + "\n" + (f == FM_CUT ? LEAF_GLSL : "") + defs);
+    return makeProg(fam[f], VS_SCENE, FS_SCENE, std::string("#define COLOUR\n#define ") + fam[f] + (NEW_YORK ? "\n" : "\n#define PARIS\n") + (f == FM_CUT ? LEAF_GLSL : "") + defs);
   }
   // The shadow maps and the programs that read them follow the settings.
   void shadows() {
@@ -4559,13 +4579,13 @@ static UI ui;
 // ============================================================================
 
 static const int AV_N = 14, ST_LO = 33, ST_HI = 60;  // avenues 12..1 (index 0..13), streets by their number
-static constexpr bool NEW_YORK = false;
 static constexpr float PER_H = NEW_YORK ? 2.23694f : 3.6f, YARD = NEW_YORK ? 3.28084f : 1;  // speeds and lengths as people there give them
 #define SPEED_ (NEW_YORK ? "mph" : "km/h")
 #define FEET_ (NEW_YORK ? "ft" : "m")
 #define FEET_UP (NEW_YORK ? "FT" : "M")
 static constexpr float CURB = .14f;  // height of a kerb
 #include "paris/map.inc"
+#include "paris/house.inc"
 #include "paris/city.inc"
 inline void Renderer::city_() {
   const City &C = city();
@@ -8653,7 +8673,7 @@ struct LiftSigns {
 // Plates, liveries, badges, dials and cracked glass, painted once into the shared atlas before the meshes are built.
 struct CarSigns {
   static const int PLATES = 17;
-  inline static vec4 plate[PLATES], cabDoor, cabRoof[2], cabMedal, cabAd[3], copDoor, copRear, copRoof, truck[4], truckRear, van[4], parcel, busAd[4], busDest[3],
+  inline static vec4 plate[PLATES], cabDoor, cabRoof[2], cabMedal, cabAd[3], copDoor, copRear, copRoof, truck[4], truckRear, van[4], ambulance, parcel, busAd[4], busDest[3],
       busNum, dials, radio, crack, shard, badge[8];
   static std::string serial(Rng &r, const char *f) {
     std::string s;
@@ -8669,35 +8689,35 @@ struct CarSigns {
           p.all(0xf4f2ea);
           p.poly(0x2f6a34, {{0, 0}, {800, 0}, {800, 70}, {420, 130}, {0, 84}});
           p.poly(0xe8b820, {{0, 84}, {420, 130}, {800, 70}, {800, 90}, {420, 156}, {0, 106}});
-          p.text("CARUSO & SONS", F_ROCK, 92, 400, 262, 0xa81e1e, 740);
-          p.text("FANCY PRODUCE  -  HUNTS POINT, BRONX  -  SINCE 1931", F_HELV, 26, 400, 190, 0x2a2a28, 740);
+          p.text(NEW_YORK ? "CARUSO & SONS" : "LES HALLES DU SUD", F_ROCK, 92, 400, 262, 0xa81e1e, 740);
+          p.text(NEW_YORK ? "FANCY PRODUCE  -  HUNTS POINT, BRONX  -  SINCE 1931" : "FRUIT & VEGETABLES  -  RUNGIS  -  SINCE 1931", F_HELV, 26, 400, 190, 0x2a2a28, 740);
           for (int k = 0; k < 9; k++) {
             p.disc(k % 3 == 0 ? 0xd2341e : k % 3 == 1 ? 0xe58a1a : 0x9ab82a, 90 + k * 40, 62 + (k % 2) * 16, 24);
             p.disc(0xffffff, 82 + k * 40, 72 + (k % 2) * 16, 6, 5, .5f);
           }
-          p.text("TEL 718-555-0144", F_COND, 40, 640, 44, 0xffffff, 280);
+          p.text(NEW_YORK ? "TEL 718-555-0144" : "TEL 01 99 00 01 44", F_COND, 40, 640, 44, 0xffffff, 280);
         } else if (i == 1) {
           p.all(0x14305c);
           p.poly(0xd8242a, {{0, 0}, {800, 0}, {800, 116}, {0, 72}});
           p.poly(0xffffff, {{0, 72}, {800, 116}, {800, 130}, {0, 86}});
-          p.text("EMPIRE STATE", F_IMPACT, 118, 400, 268, 0xffffff, 740);
-          p.text("MOVING & STORAGE", F_IMPACT, 62, 400, 178, 0xf2c21c, 700);
-          p.text("5 BOROUGHS - 1 LOW RATE", F_COND, 40, 250, 34, 0xffffff, 400);
-          p.text("212-555-0170", F_COND, 62, 630, 52, 0xffffff, 300);
+          p.text(NEW_YORK ? "EMPIRE STATE" : "DEMENAGEMENTS", F_IMPACT, 118, 400, 268, 0xffffff, 740);
+          p.text(NEW_YORK ? "MOVING & STORAGE" : "MOVING & STORAGE  LEROUX", F_IMPACT, 62, 400, 178, 0xf2c21c, 700);
+          p.text(NEW_YORK ? "5 BOROUGHS - 1 LOW RATE" : "20 DISTRICTS - 1 LOW PRICE", F_COND, 40, 250, 34, 0xffffff, 400);
+          p.text(NEW_YORK ? "212-555-0170" : "01 99 00 01 70", F_COND, 62, 630, 52, 0xffffff, 300);
         } else if (i == 2) {
           p.all(0xf2f4f6);
           for (int k = 0; k < 26; k++) p.disc(0x9ad0ea, 30 + r.f() * 740, 20 + r.f() * 120, 8 + r.f() * 22, -1, .5f);
-          p.text("POLAR BRAND", F_FUTURA, 104, 400, 262, 0x1a5aa8, 740, 0, 0xffffff, 6);
+          p.text(NEW_YORK ? "POLAR BRAND" : "GLACES POLAIRES", F_FUTURA, 104, 400, 262, 0x1a5aa8, 740, 0, 0xffffff, 6);
           p.text("ICE CUBES  -  BLOCK ICE  -  DRY ICE", F_HELV, 36, 400, 180, 0x1a5aa8, 700);
           p.poly(0x2a7ac0, {{0, 0}, {800, 0}, {800, 40}, {560, 88}, {260, 60}, {0, 96}});
-          p.text("KEEPING NEW YORK COOL", F_COND, 40, 400, 28, 0xffffff, 700);
+          p.text(NEW_YORK ? "KEEPING NEW YORK COOL" : "KEEPING PARIS COOL", F_COND, 40, 400, 28, 0xffffff, 700);
         } else {
           p.all(0xe9e6dc);
           p.fill(0x5a2a16, 0, 0, 800, 104);
           p.fill(0xd89a30, 0, 104, 800, 12);
-          p.text("Nonna Rosa's", F_BRUSH, 150, 400, 256, 0x7a1f16, 720);
+          p.text(NEW_YORK ? "Nonna Rosa's" : "Chez Mamie Rose", F_BRUSH, 150, 400, 256, 0x7a1f16, 720);
           p.text("BREAD & ROLLS BAKED EVERY NIGHT", F_COPPER, 40, 400, 160, 0x3a2416, 720);
-          p.text("ARTHUR AVENUE", F_COPPER, 52, 400, 52, 0xf2e2b8, 700);
+          p.text(NEW_YORK ? "ARTHUR AVENUE" : "RUE DES MARTYRS", F_COPPER, 52, 400, 52, 0xf2e2b8, 700);
         }
         if (i != 1) {
           unsigned tc[] = {0x18181a, 0x2a58c0, 0xb02a86, 0x1f8a4a};
@@ -8715,12 +8735,12 @@ struct CarSigns {
           p.all(0x101014);
           p.poly(0xd41e2c, {{520, 0}, {900, 0}, {900, 190}, {620, 190}});
           p.text("MIDNIGHT FARE", F_IMPACT, 104, 270, 112, 0xffffff, 480);
-          p.text("IN THEATERS OCTOBER 18", F_COND, 34, 270, 38, 0xf2c21c, 460);
+          p.text(NEW_YORK ? "IN THEATERS OCTOBER 18" : "IN CINEMAS OCTOBER 16", F_COND, 34, 270, 38, 0xf2c21c, 460);
           p.text("HE KEPT THE METER RUNNING", F_COND, 40, 745, 96, 0xffffff, 250);
         } else if (i == 1) {
           p.all(0xf2b81c);
           p.text("ZIP COLA", F_FUTURA, 128, 250, 98, 0xb0141c, 460, 0, 0xffffff, 10);
-          p.text("wake up, New York.", F_MARK, 64, 680, 98, 0x1a1a1a, 380);
+          p.text(NEW_YORK ? "wake up, New York." : "wake up, Paris.", F_MARK, 64, 680, 98, 0x1a1a1a, 380);
         } else if (i == 2) {
           p.all(0x1c6ab8);
           p.text("BUZZLINE", F_HELV, 88, 240, 114, 0xffffff, 420);
@@ -8731,9 +8751,15 @@ struct CarSigns {
           p.fill(0x7a1a4a, 0, 0, 20, 190);
           p.fill(0x7a1a4a, 880, 0, 20, 190);
           p.text("THE UNDERSTUDY", F_COPPER, 86, 450, 118, 0x7a1a4a, 800);
-          p.text("A NEW MUSICAL  -  NOW IN PREVIEWS  -  W 45 ST", F_HELV, 30, 450, 44, 0x2a2a2a, 800);
+          p.text(NEW_YORK ? "A NEW MUSICAL  -  NOW IN PREVIEWS  -  W 45 ST" : "A NEW MUSICAL  -  NOW ON  -  GRANDS BOULEVARDS", F_HELV, 30, 450, 44, 0x2a2a2a, 800);
         }
       });
+    ambulance = A.add(500, 196, [&](Paint &p) {
+      p.fill(0x1c56b4, 0, 26, 500, 34);
+      for (int i = 0; i < 9; i++) p.poly(0xf2f2ee, {{i * 60.f, 26}, {i * 60.f + 16, 26}, {i * 60.f + 34, 60}, {i * 60.f + 18, 60}});
+      p.text("AMBULANCE", F_HELV, 62, 300, 122, 0x1c56b4, 370);
+      p.fill(0x1c56b4, 44, 84, 24, 78), p.fill(0x1c56b4, 17, 111, 78, 24);
+    });
     parcel = A.add(500, 196, [&](Paint &p) {  // a firm of our own: a paper plane and the trail it leaves
       const unsigned sky = 0x6fc3ea;
       p.text("pakko", F_FUTURA, 108, 190, 118, 0xf2f5f7, 330);
@@ -8746,11 +8772,11 @@ struct CarSigns {
     for (int i = 0; i < 4; i++)
       van[i] = A.add(500, 196, [&](Paint &p) {  // lettering only: the paint shows through
         if (i == 0) {
-          p.text("BIG APPLE", F_IMPACT, 62, 250, 150, 0xc02018, 470, 0, 0xffffff, 5);
+          p.text(NEW_YORK ? "BIG APPLE" : "SERRURERIE LEO", F_IMPACT, 62, 250, 150, 0xc02018, 470, 0, 0xffffff, 5);
           p.text("LOCK & KEY - 24 HOURS", F_HELV, 34, 250, 92, 0x18181a, 470);
-          p.text("212-555-0119", F_COND, 58, 250, 38, 0x18181a, 470);
+          p.text(NEW_YORK ? "212-555-0119" : "01 99 00 01 19", F_COND, 58, 250, 38, 0x18181a, 470);
         } else if (i == 1) {
-          p.text("Hester St. Flowers", F_BRUSH, 78, 250, 138, 0x2a6a3a, 480);
+          p.text(NEW_YORK ? "Hester St. Flowers" : "Fleurs de Lutece", F_BRUSH, 78, 250, 138, 0x2a6a3a, 480);
           p.disc(0xd84a6a, 70, 50, 24);
           p.disc(0xf2c21c, 70, 50, 9);
           p.disc(0xe07a2a, 430, 50, 24);
@@ -8758,22 +8784,30 @@ struct CarSigns {
           p.text("WEDDINGS - EVENTS", F_HELV, 26, 250, 52, 0x22402a, 300);
         } else if (i == 2) {
           p.fill(0x1c5aa0, 0, 118, 500, 58);
-          p.text("KOWALSKI PLUMBING", F_COND, 52, 250, 147, 0xffffff, 470);
-          p.text("SEWER - DRAIN - BOILER", F_HELV, 32, 250, 84, 0x1c3a5a, 470);
-          p.text("NYC LIC. 0772", F_HELV, 22, 250, 38, 0x1c3a5a, 470);
+          p.text(NEW_YORK ? "KOWALSKI PLUMBING" : "PLOMBERIE MARCHAND", F_COND, 52, 250, 147, 0xffffff, 470);
+          p.text(NEW_YORK ? "SEWER - DRAIN - BOILER" : "PIPES - DRAINS - BOILERS", F_HELV, 32, 250, 84, 0x1c3a5a, 470);
+          p.text(NEW_YORK ? "NYC LIC. 0772" : "DAY & NIGHT  01 99 00 07 72", F_HELV, 22, 250, 38, 0x1c3a5a, 470);
         } else {
-          p.text("Metro Dispatch", F_FUTURA, 62, 250, 134, 0x18181a, 480);
+          p.text(NEW_YORK ? "Metro Dispatch" : "Eclair Express", F_FUTURA, 62, 250, 134, 0x18181a, 480);
           p.poly(0xe05a1a, {{20, 74}, {480, 74}, {466, 92}, {6, 92}});
           p.text("SAME DAY COURIER", F_HELV, 36, 250, 42, 0x18181a, 470);
         }
       });
     for (int i = 0; i < PLATES; i++)
-      plate[i] = A.add(192, 96, [&](Paint &p) {  // New York 1986 white and 2001 blue bands, New Jersey fade, taxi and commercial
+      plate[i] = A.add(NEW_YORK || i == 16 ? 192 : 416, NEW_YORK || i == 16 ? 96 : 88, [&](Paint &p) {  // New York 1986 white and 2001 blue bands, New Jersey fade, taxi and commercial
         if (i == 16) {  // the number everybody knows
           p.all(0xf2ead2);
           p.fill(0x2a56a8, 0, 78, 192, 18);
           p.fill(0xc8462a, 0, 0, 192, 12);
           p.text("OUTATIME", F_COND, 46, 96, 45, 0x20407c, 180);
+          return;
+        }
+        if (!NEW_YORK) {  // white in front, yellow behind
+          static const char *const DEP[8] = {"75", "75", "92", "75", "93", "75", "94", "78"};
+          Rng u(400 + i % 8);
+          p.all(i < 8 ? 0xf2f2ee : 0xf2b81c);
+          p.text((serial(u, "000 AAA ") + DEP[i % 8]).c_str(), F_COND, 86, 208, 45, 0x111114, 396);
+          p.frame(0x3a3a3a, 1, 3);
           return;
         }
         bool nj = i == 5 || i == 10 || i == 13, taxi = i >= 14, old = i % 3 == 0;
@@ -8858,7 +8892,7 @@ struct CarSigns {
         p.disc(0x2a2c2e, x, y, R * .14f);
         p.text(u, F_HELV, R * .22f, x, y - R * .45f, 0xb8c0c4);
       };
-      dial(98, 54, 48, 14, 3.9f, "MPH");
+      dial(98, 54, 48, 14, 3.9f, NEW_YORK ? "MPH" : "KM/H");
       dial(214, 54, 48, 8, 3.7f, "RPM");
       dial(292, 80, 24, 4, 1.6f, "F");
       dial(292, 28, 24, 4, 2.2f, "C");
@@ -8890,6 +8924,10 @@ struct CarSigns {
     for (int i = 0; i < 2; i++)
       cabRoof[i] = A.add(270, 80, [&](Paint &p) {
         p.all(0xf6f2e2);
+        if (!NEW_YORK) {
+          p.text("TAXI", F_HELV, 54, 135, 48, 0x141414, 200), p.text("PARISIEN", F_HELV, 19, 135, 13, 0x141414, 200);
+          return;
+        }
         const char *no[] = {"7V36", "2K81"};
         p.text(no[i], F_COND, 74, 135, 40, 0x141414, 150);
         p.text("OFF", F_HELV, 21, 32, 52, 0xb03a1c, 56);
@@ -8913,6 +8951,11 @@ struct CarSigns {
         }
       });
     copDoor = A.add(560, 200, [&](Paint &p) {
+      if (!NEW_YORK) {
+        p.fill(0x1c3f94, 0, 84, 560, 16), p.fill(0xc81e28, 0, 60, 560, 16);
+        p.text("POLICE", F_HELV, 88, 280, 148, 0x12306e, 540);
+        return;
+      }
       p.text("POLICE", F_FUTURA, 96, 330, 140, 0x12306e, 440);
       p.text("CITY OF NEW YORK", F_HELV, 30, 330, 80, 0x12306e, 420);
       p.text("MIDTOWN WEST  -  CALL 911", F_HELV, 22, 330, 42, 0x12306e, 420);
@@ -8921,27 +8964,27 @@ struct CarSigns {
       p.disc(0x12306e, 58, 112, 23);
       p.text("NY", F_COPPER, 25, 58, 112, 0xf2e2a8);
     });
-    copRear = A.add(400, 72, [&](Paint &p) { p.text("POLICE   0418", F_COND, 58, 200, 36, 0x12306e, 390); });
+    copRear = A.add(400, 72, [&](Paint &p) { p.text(NEW_YORK ? "POLICE   0418" : "POLICE", F_COND, 58, 200, 36, 0x12306e, 390); });
     copRoof = A.add(260, 110, [&](Paint &p) { p.text("0418", F_COND, 104, 130, 55, 0x18181a, 250); });
     busDest[0] = A.add(520, 74, [&](Paint &p) {
       p.all(0x080808);
-      p.text("M42  CROSSTOWN - PIERS", F_VCR, 34, 260, 37, 0xffa81c, 500);
+      p.text(NEW_YORK ? "M42  CROSSTOWN - PIERS" : "38  PORTE D'ORLEANS", F_VCR, 34, 260, 37, 0xffa81c, 500);
     });
     busDest[1] = A.add(520, 74, [&](Paint &p) {
       p.all(0x080808);
-      p.text("M11  9 AV - ABINGDON SQ", F_VCR, 34, 260, 37, 0xffa81c, 500);
+      p.text(NEW_YORK ? "M11  9 AV - ABINGDON SQ" : "96  MONTPARNASSE", F_VCR, 34, 260, 37, 0xffa81c, 500);
     });
     busDest[2] = A.add(520, 74, [&](Paint &p) {
       p.all(0x080808);
-      p.text("M104  BROADWAY - 41 ST", F_VCR, 34, 260, 37, 0xffa81c, 500);
+      p.text(NEW_YORK ? "M104  BROADWAY - 41 ST" : "72  HOTEL DE VILLE", F_VCR, 34, 260, 37, 0xffa81c, 500);
     });
     busNum = A.add(330, 74, [&](Paint &p) {
-      p.text("METRO TRANSIT", F_HELV, 36, 165, 50, 0x14357a, 320);
+      if (NEW_YORK) p.text("METRO TRANSIT", F_HELV, 36, 165, 50, 0x14357a, 320);
       p.text("5127", F_COND, 28, 165, 16, 0x14357a, 100);
     });
     truckRear = A.add(300, 100, [&](Paint &p) {
       p.text("HOW'S MY DRIVING?", F_COND, 36, 150, 74, 0x18181a, 290);
-      p.text("555-0100  UNIT 27", F_HELV, 24, 150, 32, 0x18181a, 290);
+      p.text(NEW_YORK ? "555-0100  UNIT 27" : "01 99 00 01 00  LORRY 27", F_HELV, 24, 150, 32, 0x18181a, 290);
     });
     static const char *bn[] = {"REGAL", "Senator", "pico 1.6", "VESPER", "BANDIT", "TAMARACK", "Regent", "WORKHORSE"};
     static const char *bf[] = {F_COPPER, F_BRUSH, F_HELV, F_FUTURA, F_IMPACT, F_FUTURA, F_BRUSH, F_IMPACT};
@@ -8986,31 +9029,13 @@ struct Town {
                                                {{176, .14f, 902.6f}, 0, "14TH PRECINCT"},
                                                {{1408, .14f, -313.4f}, 0, "17TH PRECINCT"},
                                                {{-1729, 40, -180}, 0, "PALISADE HEIGHTS POLICE"}};
-    static const auto rooms = [](const std::vector<Paris::Place> &from) {
+    static const auto rooms = [](bool police_) {
       std::vector<Refuge> o;
-      for (auto &q : from) {  // on the pavement outside
-        const std::string &nm = paris().name[q.name];
-        if (&from == &paris().hospital && ((nm.rfind("HOPITAL", 0) && nm.rfind("HOTEL-DIEU", 0)) || nm.find("DE JOUR") != std::string::npos || nm.find("BLANCHE") != std::string::npos || nm.size() > 30)) continue;
-        bool close = false;
-        for (auto &e : o) close |= len(vec2{e.p.x, e.p.z} - q.p) < 600;
-        if (close) continue;
-        vec2 at = q.p;
-        float bd = 1e9f, yaw = 0;
-        for (auto &s : paris().street)
-          for (float d = 0; d < s.len(); d += 6) {
-            vec2 u;
-            const vec2 m = s.at(d, &u), e = q.p - m;
-            if (s.sw < 1.5f || dot(e, e) > bd) continue;
-            const float side = dot(e, vec2{-u.y, u.x}) > 0 ? 1.f : -1.f;
-            const vec2 w = m + vec2{-u.y, u.x} * (side * (s.hw + s.sw * .5f));
-            if (paris().zone(w.x, w.y) < 0) continue;
-            bd = dot(e, e), at = w, yaw = atan2f(m.y - w.y, m.x - w.x);
-          }
-        o.push_back({{at.x, terrainY(at.x, at.y), at.y}, yaw, paris().name[q.name].c_str()});
-      }
+      for (auto &q : City::wards())
+        if (q.law == police_) o.push_back({{q.p.x, terrainY(q.p.x, q.p.y), q.p.y}, q.yaw, q.name.c_str()});
       return o;
     };
-    static const std::vector<Refuge> hospitals = rooms(paris().hospital), stations = rooms(paris().police);
+    static const std::vector<Refuge> hospitals = rooms(false), stations = rooms(true);
     const auto &t = !NEW_YORK ? (law ? stations : hospitals) : law ? police : hospital;
     size_t b = 0;
     for (size_t i = 1; i < t.size(); i++)
@@ -9507,7 +9532,23 @@ enum PropKind {
   PR_PLANTER,
   PR_TOLLARM,
   PR_WALKPOLE,
-  PR_COUNT
+  PR_DBENCH,  // from here on only in Paris, see paris/street.inc
+  PR_BAGBIN,
+  PR_CABINET,
+  PR_OLDLAMP,
+  PR_BOLLARDS,
+  PR_POSTBOX,
+  PR_PHONEBOX,
+  PR_KIOSK,
+  PR_COLUMN,
+  PR_WALLACE,
+  PR_CAFESET,
+  PR_PARASOL,
+  PR_WHEELIE,
+  PR_TOILET,
+  PR_BOTTLES,
+  PR_TREES,  // and seven more kinds of tree: plane, chestnut, lime, maple, pagoda tree, cherry, poplar, fir
+  PR_COUNT = PR_TREES + 8
 };
 struct Prop {
   int kind;
@@ -9516,13 +9557,16 @@ struct Prop {
   bool broken = false;
   float brokenAt = 0;
   int sol0 = 0, nsol = 0, rail0 = 0, nrail = 0;
+  float wide = 1, tall = 1;  // trees are not all of one size
 };
 struct PropDef {
   const char *name;
   float mass, r, h;
   bool solid;
 };  // mass in kg; 0 = will not move. r, h: rough radius and height
-static const PropDef PROPS[PR_COUNT] = {{"LAMP POST", 90, .12f, 7.2f, true}, {"SIGNAL", 120, .14f, NEW_YORK ? 5.f : 3.5f, true},     {"HYDRANT", 80, .2f, .8f, true},
+static const int TREE_KINDS = 8;
+static inline bool isTree(int k) { return (k >= PR_TREE_A && k <= PR_TREE_C) || k >= PR_TREES; }
+static const PropDef PROPS[] = {{"LAMP POST", 90, .12f, 7.2f, true}, {"SIGNAL", 120, .14f, NEW_YORK ? 5.f : 3.5f, true},     {"HYDRANT", 80, .2f, .8f, true},
                                         {"MAILBOX", 70, .3f, 1.3f, true},    {"NEWS BOX", 28, .28f, 1.1f, true}, {"TRASH CAN", 18, .33f, .95f, true},
                                         {"PAY PHONE", 60, .4f, 2.1f, true},  {"METER", 14, .08f, 1.4f, true},    {"CONE", 3, .18f, .7f, true},
                                         {"BARRICADE", 12, .6f, 1.1f, true},  {"BENCH", 55, .9f, .9f, true},      {"TREE", 0, .2f, 7, true},
@@ -9533,7 +9577,15 @@ static const PropDef PROPS[PR_COUNT] = {{"LAMP POST", 90, .12f, 7.2f, true}, {"S
                                         {"NEWS BOX", 28, .28f, 1.1f, true},  {"NEWS BOX", 28, .28f, 1.1f, true}, {"NEWS BOX", 28, .28f, 1.1f, true},
                                         {"SCAFFOLD", 160, 1.6f, 3.5f, true}, {"NEWSSTAND", 0, 2, 2.6f, true},    {"FOOD CART", 260, 1.2f, 2.3f, true},
                                         {"PLANTER", 90, .5f, 1.1f, true},    {"TOLL ARM", 9, 1.6f, 1.2f, true},
-                                        {"SIGNAL", 60, .1f, 2.6f, true}};
+                                        {"SIGNAL", 60, .1f, 2.6f, true},     {"BENCH", 95, 1.1f, 1, true},       {"TRASH CAN", 9, .28f, 1.05f, true},
+                                        {"ELECTRIC BOX", 140, .6f, 1.4f, true}, {"LAMP POST", 110, .2f, 4.9f, true}, {"BOLLARDS", 60, 1.6f, .85f, true},
+                                        {"MAILBOX", 75, .35f, 1.4f, true},   {"PHONE BOOTH", 150, .5f, 2.4f, true}, {"NEWSSTAND", 0, 1.6f, 3.6f, true},
+                                        {"POSTER COLUMN", 0, .8f, 5.2f, true}, {"FOUNTAIN", 0, .5f, 2.5f, true}, {"CAFE TABLE", 16, .6f, .95f, true},
+                                        {"CAFE TABLE", 24, .8f, 2.7f, true}, {"GARBAGE BINS", 45, 1, 1.15f, true}, {"TOILET", 0, 1.2f, 2.6f, true},
+                                        {"BOTTLE BANK", 160, .7f, 1.8f, true}, {"TREE", 0, .2f, 10, true}, {"TREE", 0, .2f, 10, true},
+                                        {"TREE", 0, .2f, 10, true}, {"TREE", 0, .2f, 10, true}, {"TREE", 0, .2f, 10, true}, {"TREE", 0, .2f, 10, true},
+                                        {"TREE", 0, .2f, 10, true}, {"TREE", 0, .2f, 10, true}};
+static_assert(sizeof PROPS / sizeof *PROPS == PR_COUNT, "one row for each kind of prop");
 
 struct Kit {
   Mesh mesh, glass;
@@ -9633,7 +9685,7 @@ struct Kit {
     std::vector<Prop> keep;
     for (Prop &q : props) {
       const float h = PROPS[q.kind].h;
-      const bool tree = q.kind >= PR_TREE_A && q.kind <= PR_TREE_C, tall = tree || q.kind == PR_LAMP;
+      const bool tree = isTree(q.kind), tall = tree || q.kind == PR_LAMP;
       bool bad = false;
       float u, v, y = terrainY(q.p.x, q.p.z);
       if (q.kind != PR_SHED && q.kind != PR_TOLLARM) {
@@ -17753,8 +17805,10 @@ struct Kit {
                    vec2{-16, 43}, vec2{-9, 42.6f}, vec2{12, 41.5f}, vec2{18, 41.8f}, vec2{37, 41.8f}})
       farTree({t.x, t.y > 40 && t.x < 0 ? 1.4f : CURB, t.y}, lf[k++ % 4]);
   }
+#include "paris/street.inc"
   void protoProp(int k) {  // prototypes stand on y = 0 and face +x
     model = true;
+    if (!NEW_YORK && parisProp(k)) return;
     const float y0 = CURB;
     bool shift = true;
     switch (k) {  // the old block's fixtures were drawn standing on its sidewalk
@@ -17794,7 +17848,7 @@ struct Kit {
         hotdog(0, 0, 0);
         break;
       case PR_AFRAME:
-        aFrame(0, 0, 0, tPosters[5]);
+        aFrame(0, 0, 0, NEW_YORK ? tPosters[5] : sa.menu);
         break;
       default:
         shift = false;
@@ -40475,6 +40529,9 @@ struct ParisBay {  // a parking space at a kerb: its middle, the way the car fac
   float yaw, side;
 };
 static const std::vector<std::vector<ParisBay>> &parisBays();
+static const std::vector<std::pair<int, int>> &wardBays();
+#include "paris/plant.inc"
+#include "paris/signs.inc"
 #include "paris/build.inc"
 enum TileKind { TK_BLOCK, TK_SHORE, TK_EAST, TK_PARK, TK_EDGE_N, TK_EDGE_S, TK_BRIDGE, TK_JERSEY, TK_WATER, TK_METRO, TK_RAIL, TK_LIFT, TK_GARAGE, TK_CITY, TK_SHELL };  // METRO: what of it lies below, RAIL: in the open
 struct Tile {
@@ -40552,7 +40609,7 @@ struct World {
   vec3 fountain{-17, 0, 18.5f};
   float fountainR = 3.7f, fountainY = .42f;
   int version = 0;
-  GpuMesh propMesh[PR_COUNT], propGlass[PR_COUNT];
+  GpuMesh propMesh[PR_COUNT], propGlass[PR_COUNT], treeFar[TREE_KINDS];
   Kit proto[PR_COUNT];
   int live = 0;  // version changes whenever the loaded set does
 
@@ -41149,6 +41206,7 @@ struct World {
     if (NEW_YORK) AirSigns::paint();
     if (NEW_YORK) ParkSigns::paint();
     if (NEW_YORK) HillSigns::paint();
+    if (!NEW_YORK) ParisSigns::paint();
     if (NEW_YORK) TramSigns::paint();
     if (NEW_YORK) LiftSigns::paint();
     gAtlas.finish();
@@ -41160,6 +41218,11 @@ struct World {
       proto[i].edges();
       if (!proto[i].mesh.i.empty()) propMesh[i].upload(proto[i].mesh);
       if (!proto[i].glass.i.empty()) propGlass[i].upload(proto[i].glass);
+    }
+    for (int i = 0; i < TREE_KINDS && !NEW_YORK; i++) {
+      Kit f;
+      f.treeFrom(i);
+      treeFar[i].upload(f.mesh);
     }
     listTiles();
     const int n = (int)tile.size(), PART = 90;  // a part at a time, so that the next one finds the memory of the last
@@ -41317,9 +41380,13 @@ struct World {
         float L = len(d);
         if (L > far_p || (PROPS[q.kind].h < 1.6f && L > far_p * .524f) || (dot(d, fwd) < -30)) continue;
         mat4 X = mAt(q.p, q.yaw);
+        if (q.kind >= PR_TREES) {
+          R.inst(L > 58 ? &treeFar[q.kind - PR_TREES] : &propMesh[q.kind], X * mStretch({q.wide, q.tall, q.wide}));
+          continue;
+        }
         if (propMesh[q.kind].n) R.inst(&propMesh[q.kind], X);
         if (propGlass[q.kind].n) R.inst(&propGlass[q.kind], X);
-        if (q.kind == PR_LAMP && gEnv.lamps()) R.lamp(xform(X, {2.32f, 7.7f, 0}));
+        if ((q.kind == PR_LAMP || q.kind == PR_OLDLAMP) && gEnv.lamps()) R.lamp(xform(X, q.kind == PR_OLDLAMP ? vec3{0, Kit::OLD_BULB, 0} : NEW_YORK ? vec3{2.32f, 7.7f, 0} : vec3{Kit::ARM, Kit::BULB, 0}));
       }
     }
     if (gEnv.lamps() && !R.deep)
@@ -43893,6 +43960,7 @@ static float dialPer(int k) { return k == VK_DELOREAN || k == VK_TIMECAR ? 2.236
 static bool gull(int k) { return k == VK_DELOREAN || k == VK_TIMECAR; }                        // doors that swing up from the middle of the roof
 static bool scissor(int k) { return k == VK_COUNTACH; }                                         // doors that swing up round a hinge in front
 static bool truckLike(int k) { return k == VK_TRUCK || k == VK_TANKER || k == VK_STAIRS; }
+static const vec3 AMBULANCE = rgb(0xf3f4ef);  // a van in this white is one, see CarArt::draw
 static bool vanLike(int k) { return k == VK_VAN || k == VK_EDV; }
 static bool hatchback(int k) { return k == VK_COMPACT || k == VK_SUV || k == VK_TESLAY || k == VK_TESLAX || k == VK_CIVIC || k == VK_PRIUS || k == VK_DOLPHIN; }  // the rear window belongs to the lid
 // Saves number the vehicles in the order they were added to the game, so that an old save still finds the bike it was talking about.
@@ -43915,7 +43983,7 @@ struct VehSpec {
   int value;  // seat: driver's hips; door: where a person stands to get in (left side is -z). value in dollars
 };
 static const VehSpec VEH[VK_N] = {
-    {"Yellow Cab",      VC_CAR, {2.64f, .62f, .97f}, .80f, .33f, .22f, 1.56f, -1.42f, .80f, 1780, 157, 47, 1.00f, .95f, .60f, .52f, 0, 5, {.10f, .62f, -.38f},
+    {NEW_YORK ? "Yellow Cab" : "Taxi", VC_CAR, {2.64f, .62f, .97f}, .80f, .33f, .22f, 1.56f, -1.42f, .80f, 1780, 157, 47, 1.00f, .95f, .60f, .52f, 0, 5, {.10f, .62f, -.38f},
      {.25f, 0, -1.55f}, 9000},
     {"Senator",         VC_CAR, {2.64f, .62f, .97f}, .80f, .33f, .22f, 1.56f, -1.42f, .80f, 1650, 150, 52, 1.02f, .95f, .60f, .50f, 0, 5, {.10f, .62f, -.38f},
      {.25f, 0, -1.55f}, 14000},
@@ -44625,7 +44693,7 @@ enum CarLit {
   LT_N
 };                 // meshes that glow, drawn over the lamps while they are on
 struct CarModel {  // everything one kind of vehicle is made of, at one level of detail, in body axes
-  Mesh body, part[VP_N], pane[VP_N], dpane[4], guts, lit[LT_N], livery[4];
+  Mesh body, part[VP_N], pane[VP_N], dpane[4], guts, lit[LT_N], livery[5];
   vec3 pivot[VP_N];
   mat4 plate[2];
   int plateOn[2] = {-1, -1};
@@ -46554,8 +46622,8 @@ struct CarBuild {
     mirrors(.80f, 1.02f, trim);
     antenna({1.35f, .945f, .78f}, .75f, {-.25f, 1, .05f});
     for (int q_ : {1, -1}) {
-      decal(o.part[q_ > 0 ? VP_DOOR_FR : VP_DOOR_FL], sh.uOf(.42f), .665f, .56f, .235f, CarSigns::cabDoor, q_);
-      if (hi) decal(o.part[q_ > 0 ? VP_DOOR_RR : VP_DOOR_RL], sh.uOf(-.55f), .69f, .26f, .12f, CarSigns::cabMedal, q_);
+      if (NEW_YORK) decal(o.part[q_ > 0 ? VP_DOOR_FR : VP_DOOR_FL], sh.uOf(.42f), .665f, .56f, .235f, CarSigns::cabDoor, q_);
+      if (hi && NEW_YORK) decal(o.part[q_ > 0 ? VP_DOOR_RR : VP_DOOR_RL], sh.uOf(-.55f), .69f, .26f, .12f, CarSigns::cabMedal, q_);
     }
     if (hi) {
       MB g(&o.part[VP_TRUNK]);
@@ -46618,10 +46686,10 @@ struct CarBuild {
       m.st = S(0x1c1e22, M_PLAIN, .4f);
       m.roundBox(p + vec3{0, .0f, 0}, {.115f, .022f, .56f}, .015f);
       for (float q_ : {-1.f, 1.f}) {
-        m.st = S(q_ < 0 ? 0xb0141c : 0x1838b0, M_PLAIN, .08f);
+        m.st = S(NEW_YORK && q_ < 0 ? 0xb0141c : 0x1838b0, M_PLAIN, .08f);
         m.roundBox(p + vec3{0, .062f, q_ * .335f}, {.105f, .045f, .225f}, .02f);
         MB l(&o.lit[q_ < 0 ? LT_RED : LT_BLUE]);
-        l.st = S(q_ < 0 ? 0xff1c14 : 0x2850ff, M_GLOW, .4f, .55f);
+        l.st = S(NEW_YORK && q_ < 0 ? 0xff1c14 : 0x2850ff, M_GLOW, .4f, .55f);
         l.roundBox(p + vec3{0, .062f, q_ * .335f}, {.108f, .048f, .228f}, .02f);
       }
       m.st = S(0xd8dce0, M_PLAIN, .1f);
@@ -49818,7 +49886,7 @@ struct CarBuild {
       float st = clampf(sh.sX(x, x, h), 0, 1);
       return sh.G(st, h);
     });
-    k.m.st = S(0x1a4a9a, M_METAL, .3f, 0, 0);
+    k.m.st = S(NEW_YORK ? 0x1a4a9a : 0x2f9c84, M_METAL, .3f, 0, 0);
     for (size_t i = 0; i + 1 < e.size(); i += 2) {
       k.grid(cuts(e[i], e[i + 1], .5f), {1.17f, 1.27f}, [&](float x, float w) { return sh.side(x, w, .003f); });
     }
@@ -49879,7 +49947,7 @@ struct CarBuild {
       for (float z : {-.62f, -.2f, .2f, .62f}) m.tube({{5.74f, .56f, z}, {5.76f, 1.04f, z}}, .014f, 6);
     }
     both(o.body, [&](Pen &k) {
-      k.m.st = S(0x1a4a9a, M_METAL, .3f, 0, 0);
+      k.m.st = S(NEW_YORK ? 0x1a4a9a : 0x2f9c84, M_METAL, .3f, 0, 0);
       k.grid(cuts(0, sh.L - sh.uOf(-5.44f), step * 1.6f), {1.17f, 1.27f}, [&](float t, float w) { return B(t, w, -.004f); });
     });
     // tail: panelled, with the engine grille and round lamps
@@ -50122,7 +50190,17 @@ struct CarBuild {
     if (kind == VK_EDV)
       for (int q_ : {1, -1}) sheetSign(d, -2.25f, .25f, .08f, .84f, CarSigns::parcel, q_);
     if (kind == VK_VAN)
-      for (int q_ : {1, -1}) sheetSign(d, -2.35f, .20f, .10f, .86f, CarSigns::van[i], q_);
+      for (int q_ : {1, -1}) sheetSign(d, -2.35f, .20f, .10f, .86f, i == 4 ? CarSigns::ambulance : CarSigns::van[i], q_);
+    if (kind == VK_VAN && i == 4) {  // the lamps of an ambulance, at both ends of its roof
+      MB m(&d);
+      for (float s_ : {.10f, .90f}) {
+        const vec3 p = sh.roof(s_, 0) + vec3{0, .07f, 0};
+        m.st = S(0xd8dce0, M_PLAIN, .3f);
+        m.box(p - vec3{0, .035f, 0}, {.13f, .03f, .62f});
+        m.st = S(0x2456d0, M_GLOW, .15f, .12f);
+        for (float z : {-.40f, .40f}) m.box(p + vec3{0, .035f, z}, {.11f, .05f, .20f});
+      }
+    }
     if (kind == VK_TRUCK)
       for (int q_ : {1, -1}) {
         MB m(&d);
@@ -50146,7 +50224,7 @@ struct CarBuild {
       decal(d, sh.uOf(2.08f), .82f, 2.6f, .56f, CarSigns::busAd[(i + 1) % 4], 1, 0, {1, 1, 1}, .008f, 8);
       for (int q_ : {1, -1}) decal(d, sh.uOf(-4.35f), 1.06f, .95f, .20f, CarSigns::busNum, q_, 0, {1, 1, 1}, .008f);
     }
-    if (kind == VK_CAB && i < 3) {
+    if (NEW_YORK && kind == VK_CAB && i < 3) {
       MB m(&d);
       vec3 p = sh.roof(.68f, 0);
       m.st = trim;
@@ -50266,7 +50344,7 @@ struct CarBuild {
         bus();
     }
     if (hi)
-      for (int i = 0; i < 4; i++) livery(i);
+      for (int i = 0; i < (kind == VK_VAN ? 5 : 4); i++) livery(i);
     if (gull(kind)) {  // the grain of the brush runs along the car
       auto comb = [&](Mesh &d) {
         for (auto &v : d.v)
@@ -50560,7 +50638,7 @@ struct CarArt {
     GpuMesh body, guts, wheel, part[VP_N];
   } husk[VK_N];  // burnt out: bare, rusting metal and ash
   Lod lod[VK_N][2];
-  GpuMesh far[VK_N], mids[VK_N], guts[VK_N], lit[VK_N][LT_N], wheel[VK_N][3][3], helm, plate[CarSigns::PLATES], livery[VK_N][4], crack[VK_N][8], shard[VK_N][8],
+  GpuMesh far[VK_N], mids[VK_N], guts[VK_N], lit[VK_N][LT_N], wheel[VK_N][3][3], helm, plate[CarSigns::PLATES], livery[VK_N][5], crack[VK_N][8], shard[VK_N][8],
       sitter[2][CREW], crew;
   Mesh shape[VK_N];  // mids: the middle version with glass and wheels baked in, one draw per car. sitter[0] holds a steering wheel, [1] rides along; crack,
                      // shard: windscreen, rear, left, right, then the four door windows
@@ -50705,7 +50783,7 @@ struct CarArt {
         size[k][i] = (hi - lo) * .5f;
         pivot[k][i] = len(m.pivot[i]) > 0 ? m.pivot[i] : mid[k][i];
       }
-      for (int i = 0; i < 4; i++)
+      for (int i = 0; i < 5; i++)
         if (!m.livery[i].i.empty()) livery[k][i].upload(m.livery[i]);
       for (int i = 0; i < 8; i++) {
         const Mesh &a = i < 4 ? m.pane[VP_GLASS_F + i] : m.dpane[i - 4];
@@ -50755,8 +50833,9 @@ struct CarArt {
       Mesh m;
       MB b(&m);
       b.st = S(0x8a8e92, M_METAL, .4f, 0, .7f);
-      b.box({0, 0, -.002f}, {.156f, .079f, .002f});
-      CarBuild::flag(b, mTrans({0, 0, .0015f}), .305f, .152f, CarSigns::plate[i], .01f);
+      const bool wide = !NEW_YORK && i != 16;
+      b.box({0, 0, -.002f}, {wide ? .262f : .156f, wide ? .057f : .079f, .002f});
+      CarBuild::flag(b, mTrans({0, 0, .0015f}), wide ? .515f : .305f, wide ? .105f : .152f, CarSigns::plate[i], .01f);
       plate[i].upload(m);
     }
   }
@@ -50918,7 +50997,10 @@ struct Garage {
   vec3 paintFor(int kind) {
     static const unsigned c[] = {0x23402f, 0xa9aeb2, 0x1b2436, 0xd8d6cc, 0x15161a, 0x7a1f24, 0x3c5a7a, 0x8a7a5a, 0x4a2a4a, 0x2a5a6a},
                           hot[] = {0xd8201a, 0xf2b01a, 0x1a4fd8, 0x101214, 0xf0f0ec, 0xf0641a, 0x1a9a4a};
-    if (kind == VK_CAB) return rgb(0xf2b21a);
+    if (kind == VK_CAB) {  // in Paris a taxi has the colour its owner likes
+      static const unsigned taxi[] = {0xa9aeb2, 0xa9aeb2, 0x8d9398, 0x15161a, 0x15161a, 0x1b2436, 0xe2e3df, 0x23402f};
+      return rgb(NEW_YORK ? 0xf2b21a : taxi[r.i(8)]);
+    }
     if (kind == VK_POLICE || kind == VK_BUS) return rgb(0xeef0f2);
     if (kind == VK_LIMO) return rgb(0x0c0d10);
     if (gull(kind)) return rgb(0xb4b7b9);  // bare steel, never painted
@@ -52466,11 +52548,9 @@ struct BikeKit {  // mesh helpers. q: 2 close up, 1 across the street, 0 far off
 static void paintBikes() {
   auto &A = gAtlas;
   BikeKit::tPlate = A.add(178, 100, [](Paint &p) {
-    p.all(0xf2f2ee);
-    p.fill(0x1b3f8f, 0, 78, 178, 22);
-    p.fill(0xc8a02a, 0, 75, 178, 3);
-    p.text("NEW YORK", F_HELV, 15, 89, 89, 0xffffff, 150);
-    p.text("47MC02", F_COND, 58, 89, 40, 0x1b2c5c, 160);
+    p.all(0xf2b81c);
+    p.text("471 MCQ", F_COND, 48, 89, 70, 0x111114, 160);
+    p.text("75", F_COND, 48, 89, 26, 0x111114, 160);
     p.frame(0x9a9a96, 1, 2);
   });
   BikeKit::tShuriken = A.add(420, 72, [](Paint &p) { p.text("SHURIKEN", F_FUTURA, 66, 210, 36, 0xffffff, 404, 0, 0x101014, 5); });
@@ -52482,7 +52562,7 @@ static void paintBikes() {
     p.all(0xf5c518);
     p.frame(0x111114, 5, 9);
     p.text("47", F_IMPACT, 104, 75, 68, 0x111114, 126);
-    p.text("HELL'S KITCHEN", F_COND, 17, 75, 130, 0x111114, 130);
+    p.text("BELLEVILLE", F_COND, 17, 75, 130, 0x111114, 130);
   });
   BikeKit::tFlame = A.add(360, 150, [](Paint &p) {
     for (int k = 0; k < 2; k++) {
@@ -56606,7 +56686,7 @@ struct Siren {
       float per = yelp ? .34f : 4.8f, x = t / per;
       x -= floorf(x);
       float s = yelp ? (x < .55f ? smooth(0, .55f, x) : 1 - smooth(.55f, 1, x)) : (x < .38f ? smooth(-.1f, .38f, x) : 1 - smooth(.38f, 1.05f, x)),
-            f = (blip > 0 ? 390 : 620 + 860 * s) * dop;
+            f = (blip > 0 ? 390 : NEW_YORK ? 620 + 860 * s : fmodf(t, yelp ? .7f : 1.1f) < (yelp ? .35f : .55f) ? 435 : 580) * dop;  // two tones by turns in Paris
       ph += f / SR;
       ph -= floorf(ph);
       float w = tanhf(3.2f * osc(ph) + (blip > 0 ? 2.f : .8f) * osc(ph * 2 + .1f));
@@ -59284,7 +59364,7 @@ struct Mixer {
       birdT[2] = 2 + 7 * uni();
       far(SX_GULL, (.05f + .10f * uni()) * sqrtf(in.gulls), .9f + .22f * uni(), .15f);
     }
-    if (in.gulls > .15f && (ferryT -= dt) < 0) {
+    if (NEW_YORK && in.gulls > .15f && (ferryT -= dt) < 0) {
       ferryT = 70 + 90 * uni();
       spawn(SX_FERRY, .16f * sqrtf(in.gulls), -.3f, (.94f + .1f * uni()) * in.slow, 0, -1, .3f);
     }
@@ -60483,7 +60563,7 @@ struct Ears {
     o.works = shift ? works.g * cold : 0;
     o.worksPan = works.pan;
     const vec3 bb{-10, 1, 22.8f};
-    const float d = len(bb - eye), box = fall(d, 9);
+    const float d = len(bb - eye), box = NEW_YORK ? fall(d, 9) : 0;
     o.boom = brd ? std::max(.02f + .98f * box, .55f * smooth(6, 26, d)) : .85f * box * smooth(75, 30, d);
     vec3 q = bb - eye;
     o.boomPan =
@@ -61678,7 +61758,8 @@ static void resolve(std::vector<Hit> &hits, float dt) {
 // Speed at which each kind of street furniture gives way to a 1700 kg car; a lighter thing needs more.
 static bool gives(int kind, float v, float m, float *lim = nullptr) {
   static const float need[] = {5,  6,    4,    3,   1.4f, .7f, 3, 1.6f, 0,    .8f,  2.5f, 99, 99, 99,   99, 5.5f,
-                               99, 2.6f, 2.2f, .4f, .2f,  2,   6, 4.5f, 1.4f, 1.4f, 1.4f, 6,  99, 2.4f, 3,  .3f, 4};
+                               99, 2.6f, 2.2f, .4f, .2f,  2,   6, 4.5f, 1.4f, 1.4f, 1.4f, 6,  99, 2.4f, 3,  .3f, 4,
+                               3.2f, .5f, 4.5f, 5, 3.5f, 3, 4.5f, 99, 99, 99, .4f, .5f, 1.2f, 99, 5, 99, 99, 99, 99, 99, 99, 99, 99};
   static_assert(sizeof need / sizeof *need == PR_COUNT, "one per kind of prop");
   float l = need[kind] * sqrtf(1700 / m);
   if (lim) *lim = l;
@@ -61695,8 +61776,8 @@ static void topple(int pi, vec3 at, vec3 n, float v, vec3 vc, int by) {
   noiseAt(heavy ? SX_CRASH : SX_THUD, at, sat(v / 16) * (heavy ? .8f : .6f), heavy ? 1.25f : 1.15f);
   if (v > 5 && d.mass > 25) fx.sparks(at, vc * .5f, 10);
   if (q.kind == PR_HYDRANT) fx.geyser(q.p);
-  if (q.kind == PR_PHONE || q.kind == PR_NEWSBOX || (q.kind >= PR_NEWS2 && q.kind <= PR_NEWS4) || q.kind == PR_CART) fx.shards(at, vc * .4f, 14);
-  if (q.kind == PR_LAMP || q.kind == PR_SIGNAL || q.kind == PR_SIGNAL_B || q.kind == PR_SIGPOLE || q.kind == PR_WALKPOLE) fx.sparks(q.p + vec3{0, d.h * .7f, 0}, vc * .2f, 16);
+  if (q.kind == PR_PHONE || q.kind == PR_NEWSBOX || (q.kind >= PR_NEWS2 && q.kind <= PR_NEWS4) || q.kind == PR_CART || q.kind == PR_PHONEBOX || q.kind == PR_BOTTLES) fx.shards(at, vc * .4f, 14);
+  if (q.kind == PR_LAMP || q.kind == PR_OLDLAMP || q.kind == PR_SIGNAL || q.kind == PR_SIGNAL_B || q.kind == PR_SIGPOLE || q.kind == PR_WALKPOLE) fx.sparks(q.p + vec3{0, d.h * .7f, 0}, vc * .2f, 16);
 }
 // Feet, boards and bicycle wheels kick traffic cones over.
 static void kickCones(vec3 p, vec3 v, int by) {
@@ -64803,7 +64884,7 @@ inline void Garage::draw(const Snap &s, const View &vw) {
     if (L & VL_SIREN && k == VK_POLICE && flashes < 5) {
       flashes++;
       if (strobe)
-        R.light(o.p + up * (sp.cy * 2 + .35f) + rt * (fl < .5f ? -.35f : .35f), (fl < .5f ? vec3{1, .08f, .06f} : vec3{.10f, .22f, 1}) * lerp(1.2f, 5.f, night),
+        R.light(o.p + up * (sp.cy * 2 + .35f) + rt * (fl < .5f ? -.35f : .35f), (NEW_YORK && fl < .5f ? vec3{1, .08f, .06f} : vec3{.10f, .22f, 1}) * lerp(1.2f, 5.f, night),
                 17);
     }
     if (night > .15f && D < 130 && beams < 12 && L & VL_HEAD && (lampL || lampR)) {
@@ -64838,7 +64919,8 @@ inline void Garage::draw(const Snap &s, const View &vw) {
       continue;
     }
     const int lv = id >> 4 & 3;
-    const GpuMesh *sign = k == VK_VAN && (id >> 9 & 3) == 0 ? nullptr : A.livery[k][lv].n ? &A.livery[k][lv] : nullptr;
+    const bool medic = k == VK_VAN && len(o.col - AMBULANCE) < .004f;
+    const GpuMesh *sign = medic ? &A.livery[k][4] : k == VK_VAN && (id >> 9 & 3) == 0 ? nullptr : A.livery[k][lv].n ? &A.livery[k][lv] : nullptr;
     if (k == VK_MUSCLE && (gone | o.loose) >> VP_HOOD & 1) sign = nullptr;
     if (sign && Z < 260) {
       vec3 sc = k == VK_MUSCLE ? lerp(lv ? vec3{.05f, .05f, .055f} : vec3{.85f, .85f, .83f}, {.03f, .026f, .024f}, char_) : c;
@@ -64930,10 +65012,10 @@ inline void Garage::draw(const Snap &s, const View &vw) {
       for (int q = 0; q < 2; q++) {
         int on_ = f.plateOn[q];
         if (on_ >= 0 && gone >> on_ & 1) continue;
-        if (!q && k != VK_BUS && ((id >> 20 & 15) == 0 || k == VK_TIMECAR)) continue;
+        if (!q && k != VK_BUS && ((NEW_YORK && (id >> 20 & 15) == 0) || k == VK_TIMECAR)) continue;
         mat4 P = f.plate[q];
         if (dn) P = mTrans(latticeAt(sp, dn, {P.m[12], P.m[13], P.m[14]})) * P;
-        R.inst(&A.plate[k == VK_TIMECAR ? 16 : k == VK_CAB ? 14 + (id & 1) : id % 14], (on_ >= 0 && o.loose >> on_ & 1 ? X * hg.pose(o, on_) : X) * P);
+        R.inst(&A.plate[k == VK_TIMECAR ? 16 : !NEW_YORK ? q * 8 + (int)(id % 8) : k == VK_CAB ? 14 + (id & 1) : id % 14], (on_ >= 0 && o.loose >> on_ & 1 ? X * hg.pose(o, on_) : X) * P);
       }
     // people: posed and steering close by, frozen stand-ins farther off, fares and passengers in the back
     if (Z > 40) continue;
@@ -65816,107 +65898,107 @@ struct Lines {
   static const Lines name{name##_v, (int)(sizeof name##_v / sizeof *name##_v)};
 
 // the player on wheels
-SAY(L_NEAR, "Watch it!", "Yo!", "Hey, I'm walkin' here!", "Whoa!", "Slow down!", "Sidewalk's for walkin'!", "You crazy?!", "Easy, hotshot!",
-    "Where's the fire, kid?", "My knees can't take this.", "You got brakes on that thing?", "Learn to steer!", "I almost dropped my knish!", "Nice. Real nice.",
+SAY(L_NEAR, "Watch it!", "Yo!", "Hey, I'm walking here!", "Whoa!", "Slow down!", "The pavement is for walking!", "Are you mad?!", "Easy, hotshot!",
+    "Where's the fire, kid?", "My knees can't take this.", "You got brakes on that thing?", "Learn to steer!", "I almost dropped my croissant!", "Nice. Real nice.",
     "Your mother know you do this?")
 SAY(L_BUMP, "Ow! What the--", "Are you KIDDING me?", "My coffee!", "Unbelievable!", "I'm calling the cops!", "Every. Single. Day.", "That was my good hip!",
-    "You're paying for this suit!", "I just had this cleaned!", "Only in New York.", "I'll sue! My cousin's a lawyer!", "What am I, a speed bump?")
+    "You're paying for this suit!", "I just had this cleaned!", "Only in Paris.", "I'll sue! My cousin's a lawyer!", "What am I, a speed bump?")
 SAY(L_GASP, "Ohhh!", "Ooh, that hurt.", "You good?", "He's okay!", "Oof!", "Walk it off!", "Shake it off, kid!", "I felt that from here.",
-    "That's gonna leave a mark.", "Put some ice on it!", "Somebody get him a bagel.", "And THAT is why I take the bus.")
+    "That's gonna leave a mark.", "Put some ice on it!", "Somebody get him a coffee.", "And THAT is why I take the bus.")
 SAY(L_CHEER, "YOOO!", "Did you see that?!", "That was crazy!", "Aw, sick!", "Get it!", "Do it again!", "Off the hook!", "Somebody film this kid!",
     "How is that even possible?", "Ten outta ten!", "My man!", "That's what I'm talkin' about!", "Bananas! Absolutely bananas!", "Kid's got rubber bones!",
     "Ma, you gotta see this!", "I'd pay to see that!", "Physics just quit!")
 SAY(L_STUNT, "Did that thing just FLY?!", "He jumped it! He JUMPED it!", "Is this a movie?", "Where's the camera crew?", "Whoa-ho-ho!",
     "I gotta get my eyes checked.", "They do that every day here?", "Who gave him a license?!", "That's comin' outta the deposit!", "Look, up in the sky!")
 SAY(L_WATCH, "This kid's pretty good.", "I used to skate. Then I got knees.", "Show us something!", "Do a kickflip!", "Is this gonna be on TV?",
-    "My nephew does that. Not that good.", "Go big or go home!", "Keep it movin', kid!", "Five bucks says he falls.", "Ten says he doesn't.")
+    "My nephew does that. Not that good.", "Go big or go home!", "Keep it movin', kid!", "Five euros says he falls.", "Ten says he doesn't.")
 // cars and crashes
-SAY(L_DODGE, "WHOA!", "Are you out of your MIND?!", "It's a SIDEWALK!", "Watch where you're goin'!", "Hey! HEY!", "You drive like my mother-in-law!",
-    "The road's over THERE!", "Sweet mercy!", "Who taught you to drive?!", "I got a family!", "That's it, I'm movin' to Jersey!", "You nearly took my hat off!")
-SAY(L_HORN, "Yeah, yeah, I hear ya!", "Honk at THIS!", "Lean on it, why don't ya!", "Hold your horses!", "I'm walkin' here!", "What, you got a baby in there?",
+SAY(L_DODGE, "WHOA!", "Are you out of your MIND?!", "It's a PAVEMENT!", "Watch where you're goin'!", "Hey! HEY!", "You drive like my mother-in-law!",
+    "The road's over THERE!", "Sweet mercy!", "Who taught you to drive?!", "I got a family!", "That's it, I'm moving to Brittany!", "You nearly took my hat off!")
+SAY(L_HORN, "Yeah, yeah, I hear ya!", "Honk at THIS!", "Lean on it, why don't ya!", "Hold your horses!", "I'm walking here!", "What, you got a baby in there?",
     "Go around!", "Relax, pal!")
-SAY(L_CRASH, "Ooh, that's gonna cost him.", "Somebody call 911!", "Everybody okay?", "Did you see that?!", "And that's why I take the subway.",
+SAY(L_CRASH, "Ooh, that's gonna cost him.", "Somebody call the fire brigade!", "Everybody okay?", "Did you see that?!", "And that's why I take the metro.",
     "There goes his insurance.", "That'll buff right out.", "He came outta nowhere!", "I saw the whole thing!", "Is that a hubcap?",
-    "Alternate side parking, huh?", "Wait'll the wife hears about this.", "That was a nice car, too.")
+    "Parking the Paris way, I see.", "Wait'll the wife hears about this.", "That was a nice car, too.")
 SAY(L_LOOK, "What happened here?", "Give 'em some room, people!", "Anybody a doctor?", "I'm getting a picture of this.",
     "Nothin' to see here. Move over, I can't see.", "Oh, this is gonna be on the news.", "Is he breathing? He's breathing.", "Somebody get the guy some water!")
-SAY(L_ROAD, "Come on, come on...", "Longest light in the city.", "Walk. Don't walk. Make up your mind.", "I could've been there by now.",
+SAY(L_ROAD, "Come on, come on...", "Longest light in Paris.", "Walk. Don't walk. Make up your mind.", "I could've been there by now.",
     "After you. No, after you.", "This light hates me.", "Is this thing even working?")
 // guns, fists and trouble
 SAY(L_GUN, "GUN!", "RUN!", "He's got a gun!", "Get down! GET DOWN!", "Oh no, oh no, oh no--", "Somebody call the cops!", "Not today! NOT TODAY!",
     "Get inside! Go!", "Move! Move! Move!", "I am NOT dying on a Tuesday!")
 SAY(L_BOOM, "WHAT WAS THAT?!", "It's gonna blow!", "Everybody back!", "RUN! RUN!", "Holy smokes!", "My ears!", "Get away from the car!")
-SAY(L_FIGHT, "Fight! Fight!", "Hey, break it up!", "Hit him with the left!", "Fuhgeddaboudit!", "I got five on the little guy!", "Take it to the Garden!",
-    "Somebody do something! Not me.", "Ooooh, he felt that!", "Leave him alone!", "What is this, a hockey game?")
-SAY(L_ANGRY, "You wanna go? Let's GO!", "Big mistake, pal!", "Oh, now you done it!", "You picked the wrong guy!", "I boxed Golden Gloves, ya bum!",
-    "C'mere! C'MERE!", "Nobody touches the hat!", "That all you got?!", "I grew up on Flatbush Avenue!", "Put 'em up!")
+SAY(L_FIGHT, "Fight! Fight!", "Hey, break it up!", "Hit him with the left!", "Oh la la!", "I got five on the little guy!", "Take it to Bercy!",
+    "Somebody do something! Not me.", "Ooooh, he felt that!", "Leave him alone!", "What is this, a rugby match?")
+SAY(L_ANGRY, "You wanna go? Let's GO!", "Big mistake, pal!", "Oh, now you done it!", "You picked the wrong guy!", "I boxed at the Central, you clown!",
+    "C'mere! C'MERE!", "Nobody touches the hat!", "That all you got?!", "I grew up in Belleville!", "Put 'em up!")
 SAY(L_HURT, "Ow! What's your problem?!", "Oh, COME on!", "Why?!", "What'd I ever do to you?", "Somebody help!", "Take the wallet! Take it!",
     "You're nuts! NUTS!", "Leave me alone!", "I have a dentist appointment!", "Not the face!")
 SAY(L_RISE, "Ooh, my back...", "Did anybody get the plate?", "I'm alright. I'm alright.", "What hit me?", "I'm gonna feel that tomorrow.", "Where's my shoe?",
-    "I need to sit down.", "That's it. I'm movin' to Florida.", "Is this heaven? No... it's Midtown.", "Ow. Ow. Ow. Ow.")
+    "I need to sit down.", "That's it. I'm moving to Nice.", "Is this heaven? No... it's Chatelet.", "Ow. Ow. Ow. Ow.")
 SAY(L_JACKED, "HEY! THAT'S MY CAR!", "Get outta my car!", "Stop! THIEF!", "I still got payments on that!", "My sandwich is in there!",
     "You won't get far, it's outta gas!", "That's my BROTHER'S car!", "Bring that back! BRING IT BACK!", "I just had it washed!")
 SAY(L_JACKBIKE, "HEY! THAT'S MY BIKE!", "Get offa my bike!", "Stop! THIEF!", "My lunch is on that!", "I only just got that!",
     "It pulls to the left! Serves you right!", "That's my BROTHER'S bike!", "Bring that back! BRING IT BACK!", "I locked it! I ALWAYS lock it!")
-SAY(L_JACKBUS, "HEY! That's a city BUS!", "There's people on there!", "You need exact change, pal!", "You can't steal the CROSSTOWN!", "Fine! YOU drive it!",
+SAY(L_JACKBUS, "HEY! That's a city BUS!", "There's people on there!", "You need to stamp your ticket!", "You can't steal the 38!", "Fine! YOU drive it!",
     "I got a schedule to keep!", "Bring that back! BRING IT BACK!")
 SAY(L_JACKTRUCK, "HEY! THAT'S MY TRUCK!", "I got deliveries in there!", "The boss is gonna KILL me!", "Stop! THIEF!", "There's a piano in there!",
     "Bring that back! BRING IT BACK!")
 SAY(L_JACKCOP, "That's a POLICE car, genius!", "You are in SO much trouble!", "Officer needs assistance! And a ride!",
     "Bring back that car! My lunch is in it!", "Stop! That's city property!")
 SAY(L_YANK, "Outta the car! OUT!", "Gimme my car back!", "Got ya, ya punk!", "This is MY seat!")
-SAY(L_COPS, "Hello, 911? You're not gonna believe this.", "Yeah, police? Send everybody.", "Officer! OFFICER!", "Yes, I'll hold. I'll HOLD?!",
+SAY(L_COPS, "Hello, police? You won't believe this.", "Yes, the 17? Send everybody.", "Officer! OFFICER!", "Yes, I'll hold. I'll HOLD?!",
     "I need the cops, corner of right here!", "He's wearing... clothes. Regular clothes!", "Yes ma'am, I can describe him.",
     "They're putting me on hold again!")
-SAY(L_AIMED, "Okay! Okay! Easy!", "Take it, take whatever you want!", "I got forty bucks and a MetroCard!",
-    "Don't shoot! I'm a baseball fan, I've suffered enough!", "Be cool, man. Be cool.", "Hands are up! See? Up!")
+SAY(L_AIMED, "Okay! Okay! Easy!", "Take it, take whatever you want!", "I have twenty euros and a metro ticket!",
+    "Don't shoot! I watched the World Cup, I've suffered enough!", "Be cool, man. Be cool.", "Hands are up! See? Up!")
 SAY(L_FLEE, "AAAH!", "Help!", "Outta my way!", "Go, go, go!", "Taxi! TAXI!", "He's nuts!", "I'm too young! I'm fifty-three!", "Somebody stop him!", "Mommyyy!")
 // daily life
 SAY(L_PHONE, "I'm on the corner. No, the OTHER corner.", "Can you hear me now? ...Now?", "Buy low! Low! LOW!", "You're breaking up. No, the phone!",
     "I'm five minutes away. (I'm not.)", "Tell him I'm in a meeting.", "Ma. Ma. MA. I ate.", "So I says to him, I says...",
     "What do you mean the deal fell through?", "I got nights and weekends free!", "Who is this? No, who is THIS?", "Yeah, I'm in the city. It's loud.",
     "He sent it by fax. By FAX!", "No, you hang up.", "I paid three hundred for this phone.")
-SAY(L_CHAT, "So he says to me, he says...", "Get outta here!", "No! He did NOT.", "Two bedrooms, eighteen hundred. Can you believe it?",
-    "I'm tellin' ya, best slice in the city.", "You gotta see this show.", "She moved to HOBOKEN.", "That's what I said!",
-    "It's not the heat, it's the humidity.", "Next year's their year. I can feel it.", "Rent-controlled! Since 1974!",
-    "And then the pigeon took the WHOLE sandwich.", "I don't cook. I have menus.", "The seven train? Don't get me started.", "You call that a bagel?",
+SAY(L_CHAT, "So he says to me, he says...", "Get outta here!", "No! He did NOT.", "Nine square metres, five hundred euros. Can you believe it?",
+    "I'm telling you, best baguette in the district.", "You gotta see this show.", "She moved to the SUBURBS.", "That's what I said!",
+    "What's that in francs?", "Next year's their year. I can feel it.", "Sixth floor. No lift. Since 1974!",
+    "And then the pigeon took the WHOLE sandwich.", "I don't cook. I have menus.", "Line 13? Don't get me started.", "You call that a croissant?",
     "He's an actor. So, a waiter.")
-SAY(L_TOURIST, "Excuse me, is this the Empire State?", "Everything is so TALL!", "Honey, get the billboard in!", "Which way is Times Square?",
-    "Are we in Brooklyn?", "Say cheese!", "It smells... historic.", "Is that a real cowboy?", "The guidebook said nothing about this.",
-    "Eleven dollars for a SANDWICH?", "Do we tip him?", "I think that man is famous.", "Look! Steam! From the street!", "One more picture. Just one more.")
+SAY(L_TOURIST, "Excuse me, is this the Eiffel Tower?", "Everything is so OLD!", "Darling, get the balcony in!", "Which way is the Louvre?",
+    "Is this the Left Bank?", "Say cheese!", "It smells... historic.", "Is that a real beret?", "The guidebook said nothing about this.",
+    "Eleven dollars for a SANDWICH?", "Do we tip him?", "I think that man is famous.", "Look! He has TWO baguettes!", "One more picture. Just one more.")
 SAY(L_BIZ, "Outta the way, I'm late.", "Move it, people!", "Sell. SELL!", "I need it yesterday.", "Lunch is for interns.", "Synergy. Remember that word.",
     "I bill by the minute, pal.", "The market's down again...")
-SAY(L_WALK, "Smells like pretzels.", "Pigeons. Rats with wings.", "Where'd I park?", "Love this town.", "Eight million people and I step in gum.",
-    "Is that a cloud? I don't trust it.", "Coffee first. Then the world.", "They're digging up the street AGAIN?", "I walked thirty blocks today. Thirty!",
-    "Every shoe store has a going-out-of-business sale. For ten years.", "Best city in the world. Worst parking.", "Home team lost again.")
+SAY(L_WALK, "Smells like fresh bread.", "Pigeons. Rats with wings.", "Where'd I park?", "Love this town.", "Two million people and I step in THAT.",
+    "Is that a cloud? I don't trust it.", "Coffee first. Then the world.", "They're digging up the street AGAIN?", "I walked from Nation today. NATION!",
+    "The sales already? I just got paid.", "Best city in the world. Worst parking.", "Home team lost again.")
 SAY(L_VEND, "Hot dogs! Get 'em while they're hot!", "Mustard, onions, the works!", "Pretzels here! Pretzels!", "Three dollars, my friend!",
     "Cold soda! Ice cold!", "Hey boss, you hungry?", "Best dog in the city! Ask anybody!", "Who's next? You? You!", "No sauerkraut? Who raised you?")
 SAY(L_BUY, "One with everything.", "Extra mustard, chief.", "That's a hot dog.", "Three dollars? It was one-fifty!", "Mmm. Worth it.",
     "Hold the onions, I got a date.", "Keep the change.")
-SAY(L_HAIL, "TAXI!", "Yo, taxi!", "Hey! Over here!", "He was empty! He was EMPTY!", "Midtown! I'm going to Midtown!", "Come on, light's on!",
+SAY(L_HAIL, "TAXI!", "Hey, taxi!", "Hey! Over here!", "He was empty! He was EMPTY!", "Montparnasse! I'm going to Montparnasse!", "Come on, light's on!",
     "Fifteen minutes. Fifteen!")
-SAY(L_PAPER, "Huh. Page Six is all lies.", "They blew it in the ninth.", "Says here it might rain.", "Seven letters... 'nuisance'...", "Rents are up. Shocker.",
-    "Horoscope says stay home.")
-SAY(L_PIC, "Say cheese!", "Smile! You're in New York!", "A little to the left!", "This is going in the album.", "Did you blink? You blinked.",
+SAY(L_PAPER, "Huh. The horoscope is all lies.", "They lost it in extra time.", "Says here it might rain.", "Seven letters... 'nuisance'...", "Rents are up. Shocker.",
+    "Another strike on Tuesday.")
+SAY(L_PIC, "Say cheese!", "Smile! You're in Paris!", "A little to the left!", "This is going in the album.", "Did you blink? You blinked.",
     "Twenty-four exposures, make it count.")
 SAY(L_JOG, "On your left!", "Pace... is... good...", "Six more miles!", "Coming through!", "Why do I do this?")
 SAY(L_DOG, "Good boy!", "He doesn't bite. Much.", "Come on, do your business.", "Leave the pigeon alone, Rocky.", "Heel! HEEL! ...Close enough.",
     "He's a rescue. So am I.")
-SAY(L_RAIN, "Five bucks for this umbrella. Five!", "There goes my hair.", "Told ya it was gonna rain.", "Every cab's taken. Of course.",
+SAY(L_RAIN, "Ten euros for this umbrella. Ten!", "There goes my hair.", "Told ya it was gonna rain.", "Every cab's taken. Of course.",
     "I just HAD these shoes shined!", "Nice weather for ducks.")
-SAY(L_NIGHT, "City that never sleeps. I'm tryin' to.", "You know a place that's open?", "One more, then home.", "I love this town at night.",
-    "Which way's the after-party?", "Hold the last train!")
-SAY(L_PARK, "You forget you're in the city.", "Smell that? Trees!", "Watch out for the horses.", "Leaves are turning.", "I'd live here if they let me.",
+SAY(L_NIGHT, "City of light. I'm trying to sleep.", "You know a place that's open?", "One more, then home.", "I love this town at night.",
+    "Which way's the after-party?", "Hold the last metro!")
+SAY(L_PARK, "You forget you're in the city.", "Smell that? Trees!", "Keep off the grass, it's resting.", "Leaves are turning.", "I'd live here if they let me.",
     "Did that squirrel just wink at me?")
-SAY(L_BRIDGE, "Don't look down.", "What a view, huh?", "Halfway! I think.", "You can see Jersey from here. Sorry.", "It's windy up here!",
-    "Get the skyline behind us!")
+SAY(L_BRIDGE, "Don't look down.", "What a view, huh?", "Halfway! I think.", "Look, a boat! Wave!", "It's windy up here!",
+    "Get the towers behind us!")
 SAY(L_JERSEY, "We got parking here, y'know.", "That's the best view of the city. From HERE.", "City people...", "Right on red, buddy!",
     "Tomatoes are comin' in nice.", "Nobody pumps their own gas.", "Turnpike's a mess.")
 SAY(L_DANCE, "Drop it!", "That's my JOINT!", "Turn it up!", "Ayyyy!", "Uh! Uh!", "Rock with it!", "Who brought the tape? RESPECT.")
 SAY(L_STARE, "Can I help you?", "You want somethin'?", "Do I know you?", "What are you lookin' at?", "Personal space, pal.", "Nice shoes.",
     "I don't have any change.")
 SAY(L_THANKS, "Thanks, bub.", "Watch your step.", "'Scuse me.", "Pardon.", "Comin' through.")
-SAY(L_SPLASH, "He went IN!", "In the HUDSON?! Oh, buddy, no.", "Man overboard!", "You're gonna need shots for that.", "Hope he can swim!")
+SAY(L_SPLASH, "He went IN!", "In the SEINE?! Oh no, no, no.", "Man overboard!", "You're gonna need shots for that.", "Hope he can swim!")
 #undef SAY
 // ---- where people walk -------------------------------------------------------
 // Straight stretches of pavement, crosswalks, park paths, the bridge's walkways and the plaza, joined at nodes. Every link exists twice, once for each
@@ -67308,7 +67390,7 @@ struct Life {
     const vec3 p = n.p;
     const int ds = districtAt(p), kind = at(n.link).kind;
     const float h = gEnv.hour, u = r.f();
-    const bool light = h > 6.2f && h < 20, times = ds == DS_THEATER && p.x > 200;
+    const bool light = h > 6.2f && h < 20, times = ds == DS_THEATER && (!NEW_YORK || p.x > 200);
     n.want = r.r(1.05f, 1.62f);
     n.lat = clampf(n.lat, at(n.link).lo, at(n.link).hi);
     n.look = randomLook(r);
@@ -67472,6 +67554,10 @@ struct Life {
             for (float x : {-.4f, .45f}) put(ST_COUNTER, q.p + f * x - s * 1.42f, wrapPi(q.yaw + PI / 2));
           } else if (q.kind == PR_NEWSSTAND)
             for (float z : {-1.f, .2f, 1.2f}) put(ST_NEWS, q.p + f * 1.15f + s * z, wrapPi(q.yaw + PI));
+          else if (q.kind == PR_KIOSK)
+            for (float z : {-.8f, .7f}) put(ST_NEWS, q.p - f * 1.25f + s * z, q.yaw);
+          else if (q.kind == PR_CAFESET || q.kind == PR_PARASOL)
+            for (float z : {-1.f, 1.f}) put(ST_SEAT, q.p + f * Kit::SEAT_X + s * (z * Kit::SEAT_Z) + vec3{0, .46f, 0}, q.yaw);
           else if (q.kind == PR_SHELTER) {
             for (float x : {-.6f, .5f}) put(ST_BUSSEAT, q.p + f * x + s * .33f + vec3{0, .53f, 0}, wrapPi(q.yaw - PI / 2));
             for (float x : {-1.5f, 1.3f}) put(ST_BUS, q.p + f * x - s * .15f, wrapPi(q.yaw - PI / 2));
@@ -70151,7 +70237,7 @@ struct Traffic {
     vec3 p;
     float yaw = 0;
     int8_t kind = -1;
-    bool locked = false;
+    bool locked = false, medic = false;  // medic: an ambulance
     vec3 col;
     int car = -1;
     float gone = -INF;
@@ -71607,7 +71693,7 @@ struct Skater {
       float d;
       const char *n;
       float p;
-    } MILE[] = {{120, "Free Ride", 200}, {300, "Crosstown Express", 500}, {700, "Rush Hour Royalty", 1200}};
+    } MILE[] = {{120, "Free Ride", 200}, {300, "Right Bank Express", 500}, {700, "Rush Hour Royalty", 1200}};
     if (towN < 3 && towD > MILE[towN].d) {
       trick(MILE[towN].n, MILE[towN].p);
       towN++;
@@ -76403,7 +76489,7 @@ void Police::draw(MB &b, const Snap &s, const View &v) {
       }
       b.X = k;
       if (on && D < 90)
-        R.light(o.p + qrot(o.q, vec3{x, top + .4f, fl < .5f ? -.4f : .4f}), (fl < .5f ? vec3{1, .08f, .06f} : vec3{.10f, .22f, 1}) * lerp(1.2f, 5.f, night),
+        R.light(o.p + qrot(o.q, vec3{x, top + .4f, fl < .5f ? -.4f : .4f}), (NEW_YORK && fl < .5f ? vec3{1, .08f, .06f} : vec3{.10f, .22f, 1}) * lerp(1.2f, 5.f, night),
                 17);
     }
   if (s.law.heli) {
@@ -78987,6 +79073,7 @@ struct Harbor {
   }
 };
 static Harbor harbor;
+#include "paris/boats.inc"
 // ---- drawing the jets ----
 struct JetArt {
   typedef JetMap J;
@@ -82626,6 +82713,31 @@ static const std::vector<std::vector<ParisBay>> &parisBays() {
   }();
   return all;
 }
+// The spaces before the door of a hospital or a police station belong to it: street * 4096 + place in the row, and 0 for an ambulance or 1 for a police car.
+static const std::vector<std::pair<int, int>> &wardBays() {
+  static const std::vector<std::pair<int, int>> all = [] {
+    std::vector<std::pair<int, int>> o;
+    const City &C = city();
+    for (auto &w : C.ward) {
+      std::vector<std::pair<float, int>> near;
+      const int ti = (int)floorf((w.p.x - Paris::X0) / City::TILE), tj = (int)floorf((w.p.y - Paris::Z0) / City::TILE);
+      std::vector<int> seen;
+      for (int j = std::max(0, tj - 1); j <= std::min(City::TZ - 1, tj + 1); j++)
+        for (int i = std::max(0, ti - 1); i <= std::min(City::TX - 1, ti + 1); i++)
+          for (int s : C.way[j * City::TX + i]) {
+            if (std::find(seen.begin(), seen.end(), s) != seen.end()) continue;
+            seen.push_back(s);
+            for (int k = 0; k < (int)parisBays()[s].size() && k < 4096; k++)
+              if (const vec3 p = parisBays()[s][k].p; len(vec2{p.x, p.z} - w.p) < 42) near.push_back({len(vec2{p.x, p.z} - w.p), s * 4096 + k});
+          }
+      std::sort(near.begin(), near.end());
+      for (int k = 0; k < (int)near.size() && k < (w.law ? 3 : 2); k++) o.push_back({near[k].second, w.law});
+    }
+    std::sort(o.begin(), o.end());
+    return o;
+  }();
+  return all;
+}
 // The same once more for what really stands there: some vehicles are longer than others.
 inline void Traffic::clearKerbs() {
   std::vector<KerbBox> box;
@@ -82644,7 +82756,11 @@ inline void Traffic::init() {
   std::vector<std::vector<Kit::Item>> rack(nb);
   World::parallel(nb, [&](int i) {
     if (!NEW_YORK) {
-      for (auto &q : parisBays()[i]) raw[i].push_back({q.p, q.yaw, 0});
+      for (int k = 0; k < (int)parisBays()[i].size(); k++) {
+        const ParisBay &q = parisBays()[i][k];
+        const auto it = std::lower_bound(wardBays().begin(), wardBays().end(), std::make_pair(i * 4096 + k, -1));
+        raw[i].push_back({q.p, q.yaw, it != wardBays().end() && it->first == i * 4096 + k ? it->second == 0 ? 5 : 6 : 0});
+      }
       return;
     }
     const Block &b = gMap.block[i];
@@ -82677,7 +82793,7 @@ inline void Traffic::init() {
         wide--;
         continue;
       }
-      const float full = k.want == 1 ? .8f : k.want == 2 ? .72f : k.want == 3 ? .78f : ds == DS_PIERS ? .6f : busy;
+      const float full = k.want == 1 ? .8f : k.want == 2 ? .72f : k.want == 3 ? .78f : k.want == 5 ? 1.f : k.want == 6 ? .75f : ds == DS_PIERS && NEW_YORK ? .6f : busy;
       if (!q.chance(full)) {
         if (k.want == 0 && q.chance(NEW_YORK ? .45f : .10f)) {
           o.kind = (int8_t)(q.chance(west ? .5f : .25f) ? VK_CHOPPER : q.chance(.5f) ? VK_SPORTBIKE : VK_SCOOTER);
@@ -82685,7 +82801,9 @@ inline void Traffic::init() {
           o.p += rt * .15f;
           o.yaw += .95f;
         }
-      } else if (k.want == 1)
+      } else if (k.want >= 5)
+        o.kind = k.want == 5 ? VK_VAN : VK_POLICE, o.medic = k.want == 5;
+      else if (k.want == 1)
         o.kind = VK_CAB;
       else if (k.want == 2)
         o.kind = (int8_t)(q.chance(.6f) ? VK_TRUCK : VK_VAN);
@@ -82694,25 +82812,25 @@ inline void Traffic::init() {
         struct {
           int k;
           float w;
-        } t[] = {{VK_SEDAN, .40f},
-                 {VK_COMPACT, west ? .24f : .17f},
-                 {VK_SUV, posh ? .18f : .13f},
+        } t[] = {{VK_SEDAN, NEW_YORK ? .40f : .17f},
+                 {VK_COMPACT, NEW_YORK ? (west ? .24f : .17f) : .44f},
+                 {VK_SUV, NEW_YORK ? (posh ? .18f : .13f) : posh ? .06f : .035f},
                  {VK_VAN, k.want == 3 ? .04f : .075f},
-                 {VK_CAB, .055f},
-                 {VK_MUSCLE, west ? .055f : .03f},
+                 {VK_CAB, NEW_YORK ? .055f : .006f},
+                 {VK_MUSCLE, NEW_YORK ? (west ? .055f : .03f) : .004f},
                  {VK_SPORT, posh          ? .045f
                             : k.want == 3 ? .035f
                             : show        ? .016f
                                           : .006f},
-                 {VK_LIMO, k.want == 3 ? 0
+                 {VK_LIMO, !NEW_YORK || k.want == 3 ? 0
                            : show      ? .035f
                            : posh      ? .03f
                                        : .002f},
-                 {VK_POLICE, .008f},
+                 {VK_POLICE, NEW_YORK ? .008f : 0},
                  {VK_TESLA3, posh ? .040f : .016f},
                  {VK_TESLAY, posh ? .034f : .018f},
                  {VK_TESLAX, posh ? .022f : .006f},
-                 {VK_CIVIC, west ? .060f : .035f},
+                 {VK_CIVIC, west || !NEW_YORK ? .060f : .035f},
                  {VK_PRIUS, .038f},
                  {VK_DELOREAN, k.want == 3 ? .014f : .006f},
                  {VK_DB5, posh ? .010f : .002f},
@@ -82720,7 +82838,7 @@ inline void Traffic::init() {
                  {VK_R1T, posh ? .020f : .009f},
                  {VK_MUSTANG, west ? .020f : .012f},
                  {VK_COUNTACH, posh ? .006f : show ? .004f : .001f},
-                 {VK_2CV, .010f},
+                 {VK_2CV, NEW_YORK ? .010f : .022f},
                  {VK_SEAL, posh ? .022f : .010f},
                  {VK_DOLPHIN, .020f}};
         float sum = 0, at = 0;
@@ -82853,7 +82971,7 @@ inline void Traffic::init() {
   Rng keep = cars.r;
   cars.r = Rng(5150);
   for (auto &o : spot)
-    if (o.kind >= 0) o.col = cars.paintFor(o.kind);
+    if (o.kind >= 0) o.col = o.medic ? AMBULANCE : cars.paintFor(o.kind);
   cars.r = keep;
   spotBin.assign(256 * 256, {});
   for (int i = 0; i < (int)spot.size(); i++)
@@ -82898,10 +83016,12 @@ inline int Traffic::kindFor(int id) {
   static const float city[] = {45, 17, 5, .7f, 1.8f, 7, 1.6f, 1.7f, 4.6f, 3.4f, 0, .30f, 0, 1.5f, 1.3f, .7f, 2.6f, 2.8f, .22f, 2.4f, .6f, .55f, .16f, .35f, .8f, .9f, 0, 0, 0, 1.4f, 1.0f, 1.4f, 2.6f},
                      hell[] = {33, 22, 9, .5f, 4, 9, .8f, 1.7f, 6.4f, 5, 0, .40f, 0, 1.0f, .9f, .35f, 4.2f, 2.4f, .10f, 3.0f, .4f, .90f, .06f, .45f, .4f, .8f, 0, 0, 0, 1.4f, 2.0f, 1.0f, 1.6f},
                      nj[] = {3, 36, 17, 1.2f, 6, 18, .8f, 1.6f, 6.4f, 6, 0, .50f, 0, 2.0f, 2.4f, 1.2f, 4.4f, 3.6f, .22f, 3.0f, 1.6f, 1.1f, .14f, .8f, 1.2f, 1.5f, 0, 0, 0, 1.4f, 2.2f, .6f, 0};
-  const float *t = q.kind == RK_JERSEY ? nj : ds == DS_HELLS || ds == DS_PIERS || ds == DS_BRIDGE || ds == DS_TURTLE ? hell : city;
+  static const float paris_[] = {6.5f, 14, 34, .7f, .2f, 3.2f, .3f, 1.5f, 9, 3.6f, 0, .30f, 0, 1.3f, 1.2f, .5f, 8, 3.0f, .24f, 1.6f, .25f, .22f, .16f, 2.4f, .6f, .9f, 0, 0, 0, 1.6f, .6f, 8, 2.2f};
+  static_assert(sizeof paris_ / sizeof *paris_ == VK_N);
+  const float *t = !NEW_YORK ? paris_ : q.kind == RK_JERSEY ? nj : ds == DS_HELLS || ds == DS_PIERS || ds == DS_BRIDGE || ds == DS_TURTLE ? hell : city;
   float w[VK_N], sum = 0;
   for (int k = 0; k < VK_N; k++) w[k] = t[k];
-  if (Town::narrow(q)) w[VK_2CV] = 9;  // at home there
+  if (Town::narrow(q)) w[VK_2CV] = NEW_YORK ? 9 : 5;  // at home there
   if (l.right < 0 && (q.kind == RK_AVENUE || q.hw > 8) && !fast && ds != DS_JERSEY) w[VK_BUS] = night ? 3 : 11;
   if (night) {
     w[VK_CAB] *= 1.4f;
@@ -85732,7 +85852,7 @@ struct Places {
         bool his = e.by == 0 || len2(flat(e.p - hero.p)) < 100;
         if (!his) continue;
         int n = k == PR_METER                                                        ? 3
-                : k == PR_PHONE                                                      ? 4
+                : k == PR_PHONE || k == PR_PHONEBOX                                  ? 4
                 : k == PR_NEWSBOX || k == PR_NEWS2 || k == PR_NEWS3 || k == PR_NEWS4 ? 1
                 : k == PR_TOLLARM                                                    ? 2
                 : k == PR_HOTDOG || k == PR_CART                                     ? 3
@@ -85740,7 +85860,7 @@ struct Places {
         for (int i = 0; i < n && coins.size() < 60; i++)
           coins.push_back({q.p + vec3{0, .9f, 0}, vec3{r.r(-1.6f, 1.6f), r.r(2, 4), r.r(-1.6f, 1.6f)}, (long)r.i(6) + (k == PR_PHONE ? 4 : 2), 0});
         rage++;
-        rageSum += 15 + 5 * std::min(rage, 20);
+        rageSum += k == PR_CAFESET || k == PR_PARASOL ? 4 : 15 + 5 * std::min(rage, 20);
         rageT = 6;
       } else if (e.type == EV_WRECKED && e.by == 0) {
         rage++;
@@ -88279,13 +88399,13 @@ void Missions::taxi(float dt) {
   static const char *chat[] = {"Take the scenic route. No, the OTHER scenic route.",
                                "Is it always this fast, or am I having a stroke?",
                                "I'm late for my own surprise party.",
-                               "You're not Murray. Murray sings.",
+                               "You're not Marcel. Marcel sings.",
                                "My ex lives there. Wait in front. Honk a lot.",
-                               "I once met a man who found a parking space on 43rd. He was radiant.",
+                               "I once met a man who found a parking space in the Marais. He was radiant.",
                                "Do you take buttons?",
                                "Don't talk to me. OK, talk to me.",
                                "I have a parrot in this bag. Don't brake.",
-                               "If you hit the pothole on Sixth, I can see my old apartment.",
+                               "If you hit the pothole on Rivoli, I can see my old apartment.",
                                "Follow that... never mind. It turned.",
                                "I'm a critic. Of taxis."};
   Vehicle *c = mine();
@@ -88415,7 +88535,7 @@ void Missions::vigil(float dt) {
                               "Somebody who talks during movies",
                               "A squeegee man who used soup",
                               "An usher gone bad",
-                              "The Upper East Side Umbrella Thief"};
+                              "The Umbrella Thief of Passy"};
   Vehicle *c = mine();
   if (!c || c->kind != VK_POLICE || c->wrecked) {
     if ((num[7] += dt) > 12) {
@@ -90250,7 +90370,7 @@ struct Hud {
     ink.shade(xr - 166, y + 68, 168, hero.heat > .05f ? 56 : 26, 14, 30, C(Ink::NIGHT, .15f));
     float x = xr - 78;
     int m = (int)(fmodf(gEnv.hour + 24, 24.f) * 60), hh = m / 60 % 12;
-    std::string clk = fmt("%d:%02d %s", hh ? hh : 12, m % 60, m >= 720 ? "PM" : "AM");
+    std::string clk = NEW_YORK ? fmt("%d:%02d %s", hh ? hh : 12, m % 60, m >= 720 ? "PM" : "AM") : fmt("%d:%02d", m / 60 % 24, m % 60);
     const float ga = cashT < 2.6f && gain ? sat(cashT * 8) * sat((2.6f - cashT) * 5) : 0;
     {
       Ink::Dim d(ink, 1 - ga);
@@ -90469,7 +90589,7 @@ struct Hud {
       Ink::Dim d(ink, b);
       float w = ink.width(FN_DIN, 19, street, .04f) + 24, x = 30 - 16 * (1 - sat(streetT * 4));
       ink.shade(x - 1, y - 12, w + 2, 27, 4, 4, C(0, .4f));
-      ink.box(x, y - 13, w, 26, 4, C(Ink::SIGN), {0, 0, 0, -1}, 1.6f, C(0xeaf4ec));
+      ink.box(x, y - 13, w, 26, 4, C(NEW_YORK ? Ink::SIGN : 0x1b3f94), {0, 0, 0, -1}, NEW_YORK ? 1.6f : 2.4f, C(NEW_YORK ? 0xeaf4ec : 0x1f8a54));
       Fx f;
       f.track = .04f;
       ink.text(FN_DIN, 19, x + 12, y + .5f, C(0xffffff), street, -1, f);
@@ -90991,8 +91111,8 @@ struct Hud {
     float at;
   };
   Lesson book[L_N] = {{"Swim to a bank or a wall, press SPACE to climb out", false, 0, -999},
-                      {"Hurt? Eat a hot dog from a cart", false, 0, -999},
-                      {"A spray shop takes the stars off. Look for the blue can on the map", false, 0, -999},
+                      {"Hurt? Eat a hot dog from a cart", !NEW_YORK, 0, -999},
+                      {"A spray shop takes the stars off. Look for the blue can on the map", !NEW_YORK, 0, -999},
                       {"Hold Q to aim, press J to fire. [1] to [4] change weapons", false, 0, -999},
                       {"Press SPACE at a wall or a fence to climb it", false, 0, -999},
                       {"Press F next to any car to take it", false, 0, -999},
@@ -91220,7 +91340,7 @@ struct Hud {
       int nv = missions.pull >= 0 && missions.reach(missions.pull) ? missions.pull : player.nearVeh;
       bool ride = nv >= 0 && nv < VEH_MAX && cars.v[nv].on && (s.mode == PM_FOOT || s.mode == PM_BOARD || s.mode == PM_SWIM) && !over;
       if (ride) {
-        rideName = cars.v[nv].s().name;
+        rideName = cars.v[nv].kind == VK_VAN && len(cars.v[nv].col - AMBULANCE) < .004f ? "Ambulance" : cars.v[nv].s().name;
         stealing = cars.v[nv].driver > 0;
       }
       rideA = damp(rideA, ride ? 1.f : 0.f, 12, dt);
@@ -91299,7 +91419,7 @@ struct Hud {
     ink.poly({{xs, yt - 8}, {xs + 14, yt}, {xs, yt + 8}}, w);
     ink.text(FN_TAPE, 22, W_ - x, yt, w, slow ? fmt("1/%d", (int)roundf(1 / sp)) : "SP", 1, o);
     int sec = 1187 + (int)(r.t / 120), m = (int)(fmodf(gEnv.hour + 24, 24.f) * 60), hh = m / 60 % 12;
-    ink.text(FN_TAPE, 22, x, H - b - 47, w, fmt("%s %d:%02d", m >= 720 ? "PM" : "AM", hh ? hh : 12, m % 60), -1, o);
+    ink.text(FN_TAPE, 22, x, H - b - 47, w, NEW_YORK ? fmt("%s %d:%02d", m >= 720 ? "PM" : "AM", hh ? hh : 12, m % 60) : fmt("%02d:%02d", m / 60 % 24, m % 60), -1, o);
     ink.text(FN_TAPE, 22, x, H - b - 20, w, "OCT 12 2002", -1, o);
     ink.text(FN_TAPE, 22, W_ - x, H - b - 20, w, fmt("0:%02d:%02d:%02d", sec / 60 % 60, sec % 60, (int)(fmod(r.t, 120) / 4)), 1, o);
     // caption bar: what it was, how to leave
@@ -93939,7 +94059,7 @@ struct Front {
         Hud::Fx f = Hud::ol(2, 0x101010, 1);
         ink.text(FN_TAPE, 19, W_ - 44, H - 36, C(0xf4f4ee, .8f * smooth(1, 1.5f, t)), "OCT 12 2002", 1, f);
         if (!NEW_YORK)
-          ink.text(FN_BODY, 12.5f, W_ - 44, H - 14, C(Ink::PAPER, .8f * smooth(1, 1.5f, t)), "Map data: OpenStreetMap contributors, openstreetmap.org/copyright. Heights: IGN", 1, Hud::ol(1.4f));
+          ink.text(FN_BODY, 12.5f, W_ - 44, H - 14, C(Ink::PAPER, .8f * smooth(1, 1.5f, t)), "Map data: OpenStreetMap contributors, openstreetmap.org/copyright. Trees and street furniture: City of Paris (ODbL). Heights: IGN", 1, Hud::ol(1.4f));
       }
       return;
     }
@@ -94902,7 +95022,7 @@ struct Game {
     if (!deep) {
       drawRiders(b, s, v);
       cars.draw(s, v);
-      if (!shut) traffic.drawSignals(b, v.eye), NEW_YORK ? harbor.draw(b, v) : (void)0;
+      if (!shut) traffic.drawSignals(b, v.eye), NEW_YORK ? harbor.draw(b, v) : seine.draw(b, v);
     }
     if (NEW_YORK) {
       metroArt.draw(b, s, v);

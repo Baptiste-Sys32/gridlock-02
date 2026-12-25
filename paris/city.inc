@@ -27,10 +27,13 @@ struct City {
   struct House {
     int first, n;  // points in chain
     float y0, y1;  // lowest ground at its walls, height of the cornice
-    int16_t floors, quarter;
+    int16_t floors, quarter;  // floors: without what lies under the roof
     uint32_t seed;
-    int next;  // the one that touches its end, or -1
+    int next, prev;  // the one that touches its end and the one that touches its start: with houses all round, itself
     vec2 mid;
+    int row, street;    // neighbours put up together share a row; the street it stands on, or -1
+    int16_t ward = -1;  // belongs to a hospital or police station, see wards()
+    uint8_t style, bal, trade;  // enum HouseStyle; floors with a balcony all along, see house.glsl; of 255 stretches of its ground floor so many are shops
   };
   std::vector<std::vector<Tri>> tri;     // per tile, whole triangles that reach into it
   std::vector<std::vector<Edge>> kerb;   // per tile
@@ -50,6 +53,7 @@ struct City {
   std::vector<std::vector<int>> own;     // houses per tile
   std::vector<std::vector<int>> way;     // streets per tile
   std::vector<std::vector<int>> lane;    // streets for walkers and stairs per tile
+  std::vector<std::vector<int>> stroll;  // paths in the parks per tile
   // What the ground is made of, every 2 m: 0 road, 1 pavement, 2 quay, 3 water, 4 and up Paris::Cover.
   static constexpr float SOIL = 2;
   static const int SX = 5120, SZ = 4416;
@@ -222,7 +226,6 @@ struct City {
     const vec2 c0 = p[corner[0]];
     Rng r(mix(c0.x, c0.y) | 1);
     const int qr = quarterAt(c0.x, c0.y);
-    const Quarter &q = quarters()[qr];
     std::vector<float> cuts;
     for (size_t k = 0; k < corner.size(); k++) {
       const int i = corner[k], j = corner[(k + 1) % corner.size()];
@@ -350,15 +353,172 @@ struct City {
         h.y0 = std::min({h.y0, a, b}), hi = std::max(hi, a), h.mid = h.mid + chain[g].out * (1.f / h.n);
       }
       h.seed = mix(h.mid.x, h.mid.y);
-      Rng u(h.seed | 1);
       h.quarter = (int16_t)qr;
       float back = 0;
       for (int g = h.first; g < h.first + h.n; g++) back = std::max(back, chain[g].d);
-      h.floors = (int16_t)(back < 3 ? 2 : u.chance(.07f) ? std::max(2, q.floors[0] - u.i(3)) : q.floors[0] + u.i(q.floors[1] - q.floors[0] + 1));
-      h.y1 = hi + CURB + 4.1f + (h.floors - 1) * 3.2f;
-      h.next = k + 1 < cuts.size() ? base + (int)k + 1 : base;
+      h.floors = back < 3 ? 2 : 0;
+      h.y1 = hi + CURB;
+      h.next = k + 1 < cuts.size() ? base + (int)k + 1 : base, h.prev = base + (int)(k ? k : cuts.size()) - 1;
+      h.row = base + (int)((k + (c0.x > 0)) / 2);
       house.push_back(h);
     }
+  }
+
+  struct Ward {  // a hospital or police station where one wakes up
+    vec2 p;        // on the pavement outside
+    float yaw;     // out to the street
+    std::string name;
+    bool law;
+    int house = -1;  // the one with the entrance
+    float base = -1e9f;
+  };
+  static const std::vector<Ward> &wards() {
+    static const std::vector<Ward> all = [] {
+      const Paris &P = paris();
+      std::vector<Ward> o;
+      for (int law = 0; law < 2; law++) {
+        const size_t first = o.size();
+        for (auto &q : law ? P.police : P.hospital) {
+          std::string nm = P.name[q.name];
+          const auto has = [&](const char *t) { return nm.find(t) != std::string::npos; };
+          if (!law && ((nm.rfind("HOPITAL", 0) && nm.rfind("HOTEL-DIEU", 0)) || has("DE JOUR") || has("BLANCHE") || nm.size() > 30)) continue;
+          bool close = false;
+          for (size_t i = first; i < o.size(); i++) close |= len(o[i].p - q.p) < 600;
+          if (close) continue;
+          vec2 at = q.p;
+          float bd = 1e9f, yaw = 0;
+          for (auto &s : P.street)
+            for (float d = 0; d < s.len(); d += 6) {
+              vec2 u;
+              const vec2 m = s.at(d, &u), e = q.p - m;
+              if (s.sw < 1.5f || dot(e, e) > bd) continue;
+              const float side = dot(e, vec2{-u.y, u.x}) > 0 ? 1.f : -1.f;
+              const vec2 w = m + vec2{-u.y, u.x} * (side * (s.hw + s.sw * .5f));
+              if (P.zone(w.x, w.y) < 0) continue;
+              bd = dot(e, e), at = w, yaw = atan2f(m.y - w.y, m.x - w.x);
+            }
+          if (law) {
+            const size_t a = nm.find("E ARRONDISSEMENT"), b = a == std::string::npos ? a : nm.rfind(' ', a);
+            nm = b != std::string::npos ? "POLICE STATION " + nm.substr(b + 1, a - b) : has("CENTRE") && !has("SAINT") ? "POLICE STATION CENTRE" : has("PREFECTURE") ? nm : has("JUDICIAIRE") ? "CRIMINAL POLICE" : "POLICE STATION";
+          }
+          o.push_back({at, yaw, nm, (bool)law});
+        }
+      }
+      return o;
+    }();
+    return all;
+  }
+  std::vector<Ward> ward;
+  void wing() {  // which houses belong to each: a hospital takes the whole stretch of front, a police station one house
+    ward = wards();
+    for (int w = 0; w < (int)ward.size(); w++) {
+      Ward &q = ward[w];
+      const int ti = (int)floorf((q.p.x - Paris::X0) / TILE), tj = (int)floorf((q.p.y - Paris::Z0) / TILE);
+      const vec2 f{cosf(q.yaw), sinf(q.yaw)};
+      float bd = 9;
+      for (int j = std::max(0, tj - 1); j <= std::min(TZ - 1, tj + 1); j++)
+        for (int i = std::max(0, ti - 1); i <= std::min(TX - 1, ti + 1); i++)
+          for (int h : own[j * TX + i])
+            for (int k = house[h].first + 1; k < house[h].first + house[h].n; k++) {
+              const vec2 a = chain[k - 1].out, d = chain[k].out - a;
+              const float L = len(d);
+              if (L < 2 || house[h].ward >= 0 || dot(vec2{d.y, -d.x} * (1 / L), f) < .6f) continue;
+              if (const float e = len(a + d * clampf(dot(q.p - a, d) / (L * L), .3f, .7f) - q.p) - std::min(L, 12.f) * .3f; e < bd) bd = e, q.house = h;
+            }
+      if (q.house < 0) continue;
+      auto front = [&](int h) {
+        float L = 0;
+        for (int k = house[h].first + 1; k < house[h].first + house[h].n; k++) L += len(chain[k].out - chain[k - 1].out);
+        return L;
+      };
+      auto take = [&](int h) { house[h].ward = (int16_t)w, house[h].seed = house[q.house].seed, q.base = std::max(q.base, house[h].y1); };
+      take(q.house);
+      if (q.law) continue;
+      float all = front(q.house);
+      int e[2] = {q.house, q.house};
+      for (int n = 0; n < 12 && all < 62; n++) {
+        int &h = e[n & 1];
+        const int to = h < 0 ? -1 : n & 1 ? house[h].prev : house[h].next;
+        if (to < 0 || to >= (int)house.size() || house[to].ward >= 0 || fabsf(house[to].y1 - house[q.house].y1) > 1.1f) {
+          h = -1;
+          continue;
+        }
+        take(h = to), all += front(to);
+      }
+    }
+  }
+  int streetBy(vec2 p, float *off = nullptr) const {  // the nearest within 45 m, and how far its pavement is
+    const Paris &P = paris();
+    int best = -1;
+    float bd = 45;
+    const int i0 = (int)floorf((p.x - Paris::X0) / TILE), j0 = (int)floorf((p.y - Paris::Z0) / TILE);
+    for (int j = std::max(0, j0 - 1); j <= std::min(TZ - 1, j0 + 1); j++)
+      for (int i = std::max(0, i0 - 1); i <= std::min(TX - 1, i0 + 1); i++)
+        for (int s : way[j * TX + i])
+          if (const float d = Paris::toLine(P.street[s].p, p) - P.street[s].hw - P.street[s].sw; s != best && d < bd) bd = d, best = s;
+    if (off) *off = bd;
+    return best;
+  }
+  // What stands on each lot: the mix of its quarter, with the great houses on the great streets, and shops where people pass.
+  void dress(House &h) const {
+    const Paris &P = paris();
+    Rng u(h.seed | 1), row((uint32_t)h.row * 2654435761u + 11);
+    row.f(), row.f();
+    float L = 0, off = 45;
+    vec2 at = h.mid, d{};
+    for (int i = h.first + 1; i < h.first + h.n; i++)
+      if (const vec2 e = chain[i].out - chain[i - 1].out; len(e) > L) L = len(e), at = (chain[i].out + chain[i - 1].out) * .5f, d = e * (1 / L);
+    h.street = streetBy(at + vec2{d.y, -d.x} * 1.5f, &off);
+    if (off > 9) h.street = -1;  // a street for walkers, or a yard
+    const Paris::Street *q = h.street >= 0 ? &P.street[h.street] : nullptr;
+    const int cls = q ? q->cls : 7;
+    const bool great = q && (cls <= 3 || q->hw > 6.5f), broad = great || (q && (cls == 4 || q->hw + q->sw > 7));
+    static const float GREAT[HOUSE_STYLES] = {.10f, .8f, .4f, .8f, .08f, 3, 2, 1.2f, 1.2f, .7f, .6f, .9f}, BROAD[HOUSE_STYLES] = {.5f, 1, .8f, 1, .4f, 1.7f, 1.5f, 1, 1.1f, .8f, .8f, 1};
+    const Facade::Mix &m = Facade::mix(h.quarter);
+    float w[HOUSE_STYLES], all = 0;
+    for (int i = 0; i < HOUSE_STYLES; i++) all += w[i] = m.share[i] * (great ? GREAT[i] : broad ? BROAD[i] : i == HS_FAUBOURG ? .7f : 1);
+    float f = (u.chance(.55f) ? row.f() : u.f()) * all;
+    int st = 0;
+    while (st < HOUSE_STYLES - 1 && (f -= w[st]) > 0) st++;
+    if (h.floors == 2 && st >= HS_SLAB) st = HS_FAUBOURG;  // no room for more behind it
+    const Facade &a = Facade::of(st);
+    h.style = (uint8_t)st;
+    const bool attic = a.roof == Facade::MANSARD || a.roof == Facade::SETBACK;
+    if (!h.floors) {
+      const float k = u.f();
+      int n = k < .1f ? m.floors[0] : k < .5f ? (int)roundf(lerp(m.floors[0] + .5f, m.floors[1], (k - .1f) / .4f)) : (int)roundf(lerp(m.floors[1], m.floors[2], (k - .5f) / .5f));
+      if (great && st < HS_SLAB) n = std::max(n, (int)m.floors[1] + (int)u.chance(.5f));
+      n = std::max(a.lo, std::min(a.hi, n));
+      if (st == HS_TOWER) n = 12 + u.i(8);
+      h.floors = (int16_t)std::max(2, n - (attic ? 1 : 0));
+    }
+    const int n = h.floors - 1;
+    switch (st) {
+      case HS_HAUSSMANN: h.bal = n >= 4 ? 3 : n >= 3 ? 1 : 0; break;
+      case HS_BOWS: h.bal = n >= 4 ? 2 : 0; break;
+      case HS_RENTAL: h.bal = u.chance(.35f) && n >= 4 ? 2 : u.chance(.3f) ? 4 : 0; break;
+      case HS_PHILIPPE: h.bal = u.chance(.5f) && n >= 3 ? 1 : 0; break;
+      case HS_STEPPED: h.bal = u.chance(.5f) ? 2 : 0; break;
+      case HS_SLAB: h.bal = u.chance(.7f) ? 1 : 0; break;
+      case HS_FRESH: h.bal = u.chance(.4f) ? 8 : u.chance(.6f) ? 1 : 0; break;
+      default: h.bal = 0;
+    }
+    if (h.ward >= 0) {  // one building for all of its houses
+      static const uint8_t LOOK[6] = {HS_BRICK, HS_STONE, HS_BRICK, HS_FRESH, HS_BRICK, HS_STONE};
+      const Ward &q = ward[h.ward];
+      if (!q.law) h.style = LOOK[h.ward % 6], h.floors = (int16_t)(5 + h.ward % 2);
+      const Facade &g = Facade::of(h.style);
+      h.y1 = (q.law ? h.y1 : q.base) + g.G + (h.floors - 1) * g.F, h.bal = 0, h.trade = 0;
+      return;
+    }
+    h.y1 += a.G + n * a.F;
+    // shops
+    static const float BY[8] = {.9f, .9f, .9f, .85f, .72f, .45f, .30f, .62f}, WHO[7] = {.95f, 1.2f, 1.1f, 1.0f, .95f, .6f, .55f};  // per class of street; per kind of quarter, as `style` there counts them
+    float s = BY[std::max(0, std::min(7, cls))] * WHO[quarters()[h.quarter].style % 7];
+    if (q && q->sett) s += .2f;
+    if (st >= HS_SLAB) s *= st == HS_FRESH ? .7f : .4f;
+    if (h.floors <= 2 && st == HS_FAUBOURG) s *= .7f;
+    h.trade = (uint8_t)(clampf(s, .03f, .96f) * 255);
   }
 
   // The gardens of Paris lie behind iron railings, shut at night. A gate stands wherever a path crosses the line; without one there is no railing.
@@ -705,7 +865,7 @@ struct City {
       lakeY.push_back(y + CURB + .08f);
     }
     const int n = TX * TZ;
-    tri.resize(n), kerb.resize(n), wall.resize(n), shore.resize(n), own.resize(n), way.resize(n), lane.resize(n);
+    tri.resize(n), kerb.resize(n), wall.resize(n), shore.resize(n), own.resize(n), way.resize(n), lane.resize(n), stroll.resize(n);
     auto spread = [&](const Tri &t) {
       const float x0 = std::min({t.a.x, t.b.x, t.c.x}), x1 = std::max({t.a.x, t.b.x, t.c.x}), z0 = std::min({t.a.y, t.b.y, t.c.y}), z1 = std::max({t.a.y, t.b.y, t.c.y});
       for (int j = std::max(0, (int)floorf((z0 - Paris::Z0) / TILE)); j <= std::min(TZ - 1, (int)floorf((z1 - Paris::Z0) / TILE)); j++)
@@ -808,6 +968,21 @@ struct City {
           }
         }
       }
+    for (int i = 0; i < (int)P.walk.size(); i++) {  // the paths of the parks: gravel through the grass
+      const auto &w = P.walk[i];
+      if (!w.park || w.steps) continue;
+      for (size_t k = 1; k < w.p.size(); k++)
+        for (float s = 0, L = len(w.p[k] - w.p[k - 1]);; s += 1) {
+          const vec2 q = w.p[k - 1] + (w.p[k] - w.p[k - 1]) * (L > 0 ? std::min(s / L, 1.f) : 0);
+          if (const int t = tileOf(q.x, q.y); t >= 0 && std::find(stroll[t].begin(), stroll[t].end(), i) == stroll[t].end()) stroll[t].push_back(i);
+          for (int g = 0; g < 4; g++) {
+            const int a = (int)floorf((q.x - Paris::X0) / SOIL + (g & 1) - .5f), b = (int)floorf((q.y - Paris::Z0) / SOIL + (g >> 1) - .5f);
+            if (a < 0 || b < 0 || a >= SX || b >= SZ) continue;
+            if (uint8_t &c = soil[(size_t)b * SX + a]; c == COVER + Paris::LAWN || c == COVER + Paris::WOOD) c = COVER + Paris::PARK;
+          }
+          if (s >= L) break;
+        }
+    }
     auto lines = [&](const std::vector<vec2> &p, int of, std::vector<std::vector<Edge>> &to, bool slits) {  // cut into pieces that belong to one tile
       const int m = (int)p.size();
       std::vector<std::pair<std::array<int, 4>, int>> key;
@@ -858,6 +1033,17 @@ struct City {
         if (const int t = tileOf(q.x, q.y); t >= 0 && t != last && std::find(way[t].begin(), way[t].end(), i) == way[t].end()) way[last = t].push_back(i);
         if (s > P.street[i].len()) break;
       }
+    }
+    wing();
+    {
+      std::atomic<int> next{0};
+      std::vector<std::thread> v;
+      for (int i = 0; i < (int)std::max(1u, std::thread::hardware_concurrency()); i++)
+        v.emplace_back([&] {
+          for (int j; (j = next++) * 256 < (int)house.size();)
+            for (int k = j * 256; k < std::min((int)house.size(), j * 256 + 256); k++) dress(house[k]);
+        });
+      for (auto &t : v) t.join();
     }
     for (int i = 0; i < (int)P.walk.size(); i++) {
       const auto &w = P.walk[i];

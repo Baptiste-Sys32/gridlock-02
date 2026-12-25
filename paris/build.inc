@@ -5,6 +5,7 @@
 //     beyond the reach of the near look) and shell (512 m square, for the view
 //     over the roofs). All three stand on the same heights.
 // ============================================================================
+static void moorings(Kit &k, vec2 lo, vec2 hi);  // paris/boats.inc
 struct CityKit {
   enum Look { NEAR, FAR, SHELL };
   Kit &k;
@@ -790,23 +791,78 @@ struct CityKit {
       }
       if (nr && i % 11 == 5 && y1 < foot + .05f) {  // lamps on the side of the wall, none under a bridge
         const vec2 p = c1 - n1 * (hw + .62f);
-        if (mine(p) && !atBridge(p, 3)) k.prop(PR_LAMP, {p.x, Paris::QUAY, p.y}, atan2f(n1.y, n1.x));
+        if (mine(p) && !atBridge(p, 3)) k.prop(PR_OLDLAMP, {p.x, Paris::QUAY, p.y}, atan2f(n1.y, n1.x));
       }
       c0 = c1, n0 = n1;
     }
   }
 
   // ---- houses ----
-  static constexpr float ATTIC = 2.9f, STOREY = 3.2f;
+  static vec3 up(vec2 p, float y) { return {p.x, y, p.y}; }
+  static float low(vec2 p) { return paris().land(p.x, p.y) - .2f; }
+  static Finish front(vec3 col, int style, int flags = 0, int floors = 0, int bal = 0, int lay = 64) {  // see house.glsl
+    Finish s;
+    s.col = col, s.mat = M_HOUSE, s.rough = lay / 255.f, s.emis = (std::min(floors, 15) | bal << 4) / 255.f, s.param = (style | flags) / 255.f;
+    return s;
+  }
+  enum { AFAR = 16, BLANK = 32, YARD_ = 64 };
+  void face(vec3 a, vec3 b, vec3 c, vec3 d, vec2 ua, vec2 ub, vec2 uc, vec2 ud) {
+    const vec3 n = norm(cross(c - a, d - b));
+    const uint32_t i = m.vert(a, n, ua);
+    m.vert(b, n, ub), m.vert(c, n, uc), m.vert(d, n, ud);
+    m.tri(i, i + 1, i + 2), m.tri(i, i + 2, i + 3);
+  }
+  void sheetOf(const std::vector<vec3> &p, vec3 from) {  // a flat convex sheet, seen from the side that `from` lies on
+    if (p.size() < 3) return;
+    vec3 n{0, 0, 0};
+    for (size_t i = 1; i + 1 < p.size(); i++) n = n + cross(p[i] - p[0], p[i + 1] - p[0]);
+    if (dot(n, n) < 1e-6f) return;
+    n = norm(n);
+    if (dot(n, from - p[0]) < 0) n = n * -1.f;
+    const vec3 t = fabsf(n.y) > .9f ? vec3{1, 0, 0} : norm(cross(vec3{0, 1, 0}, n)), w = cross(n, t);
+    uint32_t v = 0;
+    for (size_t i = 0; i < p.size(); i++)
+      if (const uint32_t q = m.vert(p[i], n, {dot(p[i], t), dot(p[i], w)}); !i) v = q;
+    for (uint32_t i = 1; i + 1 < p.size(); i++) m.tri(v, v + i, v + i + 1);
+  }
+  struct Run {  // a stretch of the front without a corner, left to right as seen from the street, in whole bays
+    int a, b, nb, lay;
+    float L, W, u0;
+    bool blank;
+    std::vector<float> at;  // metres along it at each point
+  };
+  static vec2 spot(const std::vector<City::Pt> &c, const Run &q, float x, vec2 *r = nullptr) {  // x: along it, in the metres the bays are counted in
+    const float s = clampf(x * q.L / q.W, 0, q.L);
+    int k = 1;
+    while (q.a + k < q.b && q.at[k] < s) k++;
+    const vec2 p = c[q.a + k - 1].out, e = c[q.a + k].out - p;
+    const float l = std::max(1e-4f, q.at[k] - q.at[k - 1]);
+    if (r) *r = len(e) > 1e-3f ? norm(e) : vec2{1, 0};
+    return p + e * ((s - q.at[k - 1]) / l);
+  }
+  static mat4 frameAt(vec2 p, float y, vec2 r) {  // x to the right along the wall, y up, z out to the street
+    mat4 X = mat4();
+    for (int i = 0; i < 16; i++) X.m[i] = 0;
+    X.m[0] = r.x, X.m[2] = r.y, X.m[5] = 1, X.m[8] = -r.y, X.m[10] = r.x, X.m[12] = p.x, X.m[13] = y, X.m[14] = p.y, X.m[15] = 1;
+    return X;
+  }
+  static vec3 between(unsigned a, unsigned b, float t) { return rgb(a) * (1 - t) + rgb(b) * t; }
+
   void house(const City::House &h) {
-    static const unsigned WALL[8] = {0xd9ccb0, 0xd2c4a6, 0xe0d5bd, 0xcbbd9f, 0xd6cbb6, 0xe2dac8, 0xc6b89c, 0xdcd0b8}, ROOF[5] = {0x6f7a84, 0x78828b, 0x66717b, 0x7f878d, 0x5d666f};
+    static const unsigned WALL[HOUSE_STYLES][2] = {{0xd9c6a7, 0xe5d8bf}, {0xe4d6ba, 0xcdbea4}, {0xe3d7c2, 0xd3c8b3}, {0xe5dac6, 0xd8cbb4}, {0xd6c6ad, 0xe9ddc7}, {0xe1d2b7, 0xede2cd}, {0xe8dcc6, 0xd6c3a6}, {0x994f39, 0xbc7855}, {0xdfd8c6, 0xc2b9a5}, {0xcac6b9, 0xa2a29e}, {0xb6b4ae, 0x837f78}, {0xece8dd, 0xa9a9a2}},
+                          SLATE[4] = {0x68727c, 0x5b646e, 0x737b82, 0x626a70}, ZINC[4] = {0x8a939b, 0x7e8890, 0x98a0a6, 0x878d92}, TILE[4] = {0x865442, 0x7a4c3c, 0x8e6250, 0x6c4638};
+    const Facade &f = Facade::of(h.style);
+    const int style = h.style, n = h.floors - 1;
     Rng r(h.seed * 7 + 3);
-    const float shade = r.r(.90f, 1.05f), first = h.y1 - (h.floors - 1) * STOREY, seed = (h.seed % 29 + 1) * 64.f;
-    const vec3 wall = rgb(WALL[h.seed % 8]) * shade;
-    const bool modern = h.floors > 8;
-    const Finish face = S(wall, M_FACADE, .85f, 0, (modern ? 4 : 1) / 8.f), base = S(wall * .93f, M_STONE, .8f, 0, .9f), roof = S(ROOF[(h.seed >> 5) % 5], M_ROOF, .7f), back = S(wall * .9f, M_FACADE, .88f, 0, (modern ? 4 : 2) / 8.f);
-    const Finish bare = S(rgb(0xb9ad98) * (.8f + .2f * (h.seed % 97) / 97.f), M_STONE, .9f, 0, .5f);
+    r.f();
+    const float first = h.y1 - n * f.F;
+    const vec3 wall = between(WALL[style][0], WALL[style][1], r.f()) * (r.chance(.14f) ? r.r(.74f, .84f) : r.r(.90f, 1.03f)), bareCol = rgb(0xb4a894) * r.r(.72f, 1.02f);
+    const Finish bare = S(bareCol, M_STONE, .9f, 0, .5f);
+    const unsigned skinCol = f.skin == HS_SLATE ? SLATE[(h.seed >> 5) % 4] : f.skin == HS_ZINC ? ZINC[(h.seed >> 5) % 4] : TILE[(h.seed >> 5) % 4];
+    const bool cut = style == HS_STONE || style == HS_HAUSSMANN || style == HS_BOWS, plaster = style == HS_NARROW || (style >= HS_RENTAL && style <= HS_FAUBOURG), modern = style >= HS_STEPPED;
+    // the points, left to right as the street sees them
     std::vector<City::Pt> c(C.chain.begin() + h.first, C.chain.begin() + h.first + h.n);
+    std::reverse(c.begin(), c.end());
     if (look == SHELL) {  // corners only
       std::vector<City::Pt> o{c[0]};
       for (size_t i = 1; i + 1 < c.size(); i++) {
@@ -816,134 +872,592 @@ struct CityKit {
       o.push_back(c.back());
       c.swap(o);
     }
-    const int n = (int)c.size();
-    auto up = [](vec2 p, float y) { return vec3{p.x, y, p.y}; };
-    auto low = [&](vec2 p) { return P.land(p.x, p.y) - .2f; };
-    // the windows run on round gentle bends and start afresh at a corner; each stretch gets whole bays
-    struct Stretch {
-      float a = 0, b = 0;
-    };
-    std::vector<Stretch> u(n), v(n);  // of the piece that ends at each point
-    for (int side = 0; side < 2; side++) {
-      std::vector<Stretch> &w = side ? v : u;
-      auto pt = [&](int i) { return side ? c[i].in : c[i].out; };
-      for (int a = 0, k = 0; a + 1 < n; k++) {
-        int b = a + 1;
-        float L = len(pt(b) - pt(a));
-        while (b + 1 < n) {
-          const vec2 d = pt(b) - pt(b - 1), e = pt(b + 1) - pt(b);
-          if (len(d) > .05f && len(e) > .05f && fabsf(d.x * e.y - d.y * e.x) > .45f * len(d) * len(e)) break;
-          L += len(e), b++;
-        }
-        const float whole = std::max(1.f, roundf(L / 3.2f)) * 3.2f, more = L > .1f ? whole / L : 1;
-        float s = seed + k % 4 * 64 * 40;
-        for (int i = a + 1; i <= b; i++) w[i].a = s, w[i].b = s += len(pt(i) - pt(i - 1)) * more;
-        a = b;
+    const int N = (int)c.size();
+    // stretches: the windows run on round gentle bends and start afresh at a corner
+    std::vector<Run> run;
+    for (int a = 0; a + 1 < N;) {
+      int b = a + 1;
+      Run q{};
+      q.a = a, q.at = {0, len(c[b].out - c[a].out)};
+      while (b + 1 < N) {
+        const vec2 d = c[b].out - c[b - 1].out, e = c[b + 1].out - c[b].out;
+        if (len(d) > .05f && len(e) > .05f && fabsf(d.x * e.y - d.y * e.x) > .45f * len(d) * len(e)) break;
+        b++, q.at.push_back(q.at.back() + len(e));
       }
+      q.b = b, q.L = q.at.back();
+      if (q.L > .05f) {
+        q.nb = std::max(1, (int)roundf(q.L / f.bay)), q.W = q.nb * f.bay, q.blank = q.L < f.bay * .62f, q.u0 = (float)(((h.seed % 29) + 29 * (run.size() % 4)) * 64);
+        run.push_back(std::move(q));
+      }
+      a = b;
     }
-    auto ridge = [&](const City::Pt &p) { return h.y1 + ATTIC * p.h; };
-    // which way string course and cornice stand out at each point, so that they meet at the corners
-    std::vector<vec2> jut(n);
-    for (int i = 0; i < n; i++) {
+    if (run.empty()) return;
+    // the ground floor: one door, on the longest stretch, and shops
+    size_t main = 0;
+    for (size_t i = 1; i < run.size(); i++)
+      if (run[i].L > run[main].L) main = i;
+    for (size_t i = 0; i < run.size(); i++) {
+      Run &q = run[i];
+      const bool shops = r.i(255) < h.trade && q.nb > (i == main);
+      q.lay = r.i(64) | (shops ? 128 : 0);
+      if (i == main) {
+        const int most = std::min(4, q.nb);
+        q.lay = (q.lay & ~3) | (r.chance(.5f) || !shops ? r.i(most) : r.chance(.5f) ? 0 : most - 1);
+      } else
+        q.lay |= 64;
+      if (h.ward >= 0) q.lay |= 64;  // it has an entrance of its own, see ward()
+    }
+    // which way whatever stands out from the wall goes at each point, so that it meets at the corners
+    std::vector<vec2> jut(N);
+    for (int i = 0; i < N; i++) {
       vec2 s[2] = {};
       for (int j = i; j > 0 && dot(s[0], s[0]) == 0; j--)
-        if (const vec2 e = c[j].out - c[j - 1].out; len(e) > .05f) s[0] = norm(vec2{e.y, -e.x});
-      for (int j = i; j + 1 < n && dot(s[1], s[1]) == 0; j++)
-        if (const vec2 e = c[j + 1].out - c[j].out; len(e) > .05f) s[1] = norm(vec2{e.y, -e.x});
+        if (const vec2 e = c[j].out - c[j - 1].out; len(e) > .05f) s[0] = norm(vec2{-e.y, e.x});
+      for (int j = i; j + 1 < N && dot(s[1], s[1]) == 0; j++)
+        if (const vec2 e = c[j + 1].out - c[j].out; len(e) > .05f) s[1] = norm(vec2{-e.y, e.x});
       for (int e : {0, 1})
         if (dot(s[e], s[e]) == 0) s[e] = s[1 - e];
       jut[i] = (s[0] + s[1]) * (1 / std::max(.35f, 1 + dot(s[0], s[1])));
     }
-    auto vv = [&](float y) { return (y - first) * (3.4f / STOREY); };
-    for (int i = 1; i < n; i++) {
-      City::Pt a = c[i - 1], b = c[i];
-      const float ua = u[i].a, ub = u[i].b;
-      if (len(b.out - a.out) > .05f) {
-        const vec2 lap = norm(b.out - a.out) * .02f;  // neighbours overlap a little: their storeys do not meet, and light would show through the joint
-        if (i == 1) a.out = a.out - lap;
-        if (i == n - 1) b.out = b.out + lap;
-        if (nr) {
-          m.st = base;
-          m.quad(up(b.out, low(b.out)), up(a.out, low(a.out)), up(a.out, first), up(b.out, first));
-          m.st = face;
-          m.quadUV(up(b.out, first), up(a.out, first), up(a.out, h.y1), up(b.out, h.y1), {ub, 0, ua, vv(h.y1)});
-          m.st = base;
-          for (float y : {first - .12f, h.y1 - .22f}) {  // string course and cornice
-            const float s = y > first ? .34f : .16f, t = y > first ? .3f : .2f;
-            const vec3 p = up(b.out + jut[i] * s, y), q = up(a.out + jut[i - 1] * s, y), z{0, t, 0};
-            m.quad(p, q, q + z, p + z);
-            m.quad(p + z, q + z, up(a.out, y + t), up(b.out, y + t));
-            m.quad(up(b.out, y), up(a.out, y), q, p);
-          }
-        } else {
-          m.st = face;
-          const float la = low(a.out), lb = low(b.out);
-          const uint32_t w = m.vert(up(b.out, lb), norm(cross(up(a.out, 0) - up(b.out, 0), vec3{0, 1, 0})), {ub, vv(lb)});
-          const vec3 no = norm(cross(up(a.out, 0) - up(b.out, 0), vec3{0, 1, 0}));
-          m.vert(up(a.out, la), no, {ua, vv(la)}), m.vert(up(a.out, h.y1), no, {ua, vv(h.y1)}), m.vert(up(b.out, h.y1), no, {ub, vv(h.y1)});
-          m.tri(w, w + 1, w + 2), m.tri(w, w + 2, w + 3);
-        }
-      }
-      m.st = roof;
-      const float ya = ridge(a), yb = ridge(b);
-      if (look == SHELL)
-        m.quad(up(b.out, h.y1), up(a.out, h.y1), up(a.in, ya), up(b.in, yb));
-      else {
-        m.quad(up(b.out, h.y1), up(a.out, h.y1), up(a.rim, ya), up(b.rim, yb));
-        if (len(b.in - b.rim) > .02f || len(a.in - a.rim) > .02f) flatTop(a, b, ya, yb);
-      }
-      if (len(b.in - a.in) > .05f) {  // windows only on to a yard: where it stands back to back with another house the wall is bare
-        const bool yard = a.d > City::DEEP - .3f && b.d > City::DEEP - .3f;
-        m.st = look == SHELL ? S(wall * .8f, M_STONE, .85f, 0, .8f) : yard ? back : bare;
-        const float l = std::min(low(a.in), low(b.in)), va = v[i].a, vb = v[i].b;
-        const vec3 A = up(a.in, l), B = up(b.in, l), Bt = up(b.in, yb), At = up(a.in, ya);
-        if (yard) m.quadUV(A, B, Bt, At, {va, vv(l), vb, vv(yb)}); else m.quad(A, B, Bt, At);
-      }
-      if (nr) {
-        Poly q{a.out, b.out, b.in, a.in};
-        for (size_t j = 0; j < q.size() && q.size() > 2;)
-          if (len(q[j] - q[(j + 1) % q.size()]) < .05f) q.erase(q.begin() + j); else j++;
-        if (q.size() < 3) continue;
-        bool ok = fabsf(polyArea(q)) > .2f;
-        const float sg = polyArea(q);
-        for (size_t j = 0; j < q.size(); j++) {
-          const vec2 A = q[j], B = q[(j + 1) % q.size()], D = q[(j + 2) % q.size()];
-          ok &= ((B.x - A.x) * (D.y - B.y) - (B.y - A.y) * (D.x - B.x)) * sg > -.01f;
-        }
-        if (ok) k.solidPoly(q, h.y0 - 1.5f, h.y1 + ATTIC, SF_CONCRETE);
-        else {  // folded over: two triangles
-          k.solidPoly({a.out, b.out, b.in}, h.y0 - 1.5f, h.y1 + ATTIC, SF_CONCRETE);
-          k.solidPoly({a.out, b.in, a.in}, h.y0 - 1.5f, h.y1 + ATTIC, SF_CONCRETE);
-        }
+    // the section of the roof at each point: its edge or ridge, and what is behind
+    std::vector<vec2> crest(N);
+    std::vector<float> top(N), back(N);
+    for (int i = 0; i < N; i++) {
+      const City::Pt &p = c[i];
+      const vec2 e = p.rim - p.out;
+      const float w = len(e), slant = w > .01f ? std::min(1.f, 1.3f * p.h / w) : 1;
+      switch (f.roof) {
+        case Facade::GABLE:
+          crest[i] = (p.out + p.in) * .5f, top[i] = h.y1 + std::min(4.f, len(p.in - p.out) * .5f * slant * f.rise), back[i] = h.y1;
+          break;
+        case Facade::FLAT:
+          crest[i] = p.out, top[i] = back[i] = h.y1;
+          break;
+        default:
+          crest[i] = p.out + e * (std::min(f.run, p.d * .6f) / std::max(.05f, 1.3f * p.h)), top[i] = back[i] = h.y1 + f.rise * std::min(1.f, p.d * .6f / f.run);
       }
     }
-    // the bare wall that rises beside a lower neighbour
-    if (h.next < 0) return;
-    const City::House &g = C.house[h.next];
-    if (fabsf(g.y1 - h.y1) < .3f) return;
-    const bool tall = h.y1 > g.y1;
-    const City::Pt &e = tall ? c.back() : C.chain[g.first];
-    const float lo = std::min(h.y1, g.y1), hi = std::max(h.y1, g.y1);
-    m.st = bare;
-    auto wallTo = [&](vec2 a, vec2 b, float a0, float b0, float a1, float b1) {
-      if (len(a - b) < .05f) return;
-      if (tall) m.quad(up(b, b0), up(a, a0), up(a, a1), up(b, b1)); else m.quad(up(a, a0), up(b, b0), up(b, b1), up(a, a1));
+    const float parapet = f.roof == Facade::FLAT ? .95f : 0;
+    const int skirt = nr ? 0 : AFAR;
+    const float pitch = f.roof == Facade::GABLE ? sqrtf(1 + f.rise * f.rise) : 1;
+    const bool dorm = f.roof == Facade::MANSARD && n > 1;
+    // the front, one sheet from the pavement to the cornice; the roof behind it
+    for (size_t j = 0; j < run.size(); j++) {
+      const Run &q = run[j];
+      const float k = q.W / q.L;
+      for (int i = q.a + 1; i <= q.b; i++) {
+        vec2 a = c[i - 1].out, b = c[i].out;
+        const float ua = q.u0 + q.at[i - 1 - q.a] * k, ub = q.u0 + q.at[i - q.a] * k;
+        if (len(b - a) > .05f) {
+          const vec2 lap = norm(b - a) * .02f;  // neighbours overlap a little: light would show through the joint
+          if (i == 1) a = a - lap;
+          if (i == N - 1) b = b + lap;
+          m.st = front(wall, style, skirt | (q.blank ? BLANK : 0), n, h.bal, q.lay);
+          const float la = low(a), lb = low(b), t = h.y1 + parapet;
+          face(up(a, la), up(b, lb), up(b, t), up(a, t), {ua, la - first}, {ub, lb - first}, {ub, t - first}, {ua, t - first});
+        }
+        const vec2 ca = crest[i - 1], cb = crest[i];
+        const vec2 oa = c[i - 1].out, ob = c[i].out;
+        const float va = std::max(.1f, len(vec2{len(ca - oa), top[i - 1] - h.y1})), vb = std::max(.1f, len(vec2{len(cb - ob), top[i] - h.y1}));
+        if (look == SHELL) {
+          m.st = f.skin ? front(rgb(skinCol), f.skin, AFAR, 0, 0) : S(0x8a8a86, M_ROOF, .8f);
+          face(up(oa, h.y1), up(ob, h.y1), up(c[i].in, top[i]), up(c[i - 1].in, top[i - 1]), {ua, 0}, {ub, 0}, {ub, vb}, {ua, va});
+        } else if (f.roof == Facade::FLAT) {
+          m.st = S(0x85837c, M_ROOF, .9f);
+          sheetOf({up(oa, h.y1), up(ob, h.y1), up(c[i].in, h.y1), up(c[i - 1].in, h.y1)}, up(oa, h.y1 + 50));
+        } else if (f.roof == Facade::SETBACK) {
+          m.st = S(0x9a948a, M_ROOF, .9f);
+          sheetOf({up(oa, h.y1), up(ob, h.y1), up(cb, h.y1), up(ca, h.y1)}, up(oa, h.y1 + 50));
+          sheetOf({up(ca, top[i - 1]), up(cb, top[i]), up(c[i].in, back[i]), up(c[i - 1].in, back[i - 1])}, up(oa, h.y1 + 50));
+          if (len(cb - ca) > .05f) {
+            m.st = front(wall * 1.03f, style, skirt | (q.blank || top[i] - h.y1 < f.rise - .1f ? BLANK : 0), 1, 0);
+            face(up(ca, h.y1), up(cb, h.y1), up(cb, top[i]), up(ca, top[i - 1]), {ua, 0}, {ub, 0}, {ub, top[i] - h.y1}, {ua, top[i - 1] - h.y1});
+          }
+        } else {
+          const int bay = !dorm || q.blank ? 0 : style == HS_STONE ? 1 : 2;
+          m.st = front(rgb(skinCol), f.skin, skirt, 0, bay);
+          face(up(oa, h.y1), up(ob, h.y1), up(cb, top[i]), up(ca, top[i - 1]), {ua, 0}, {ub, 0}, {ub, vb}, {ua, va});
+          if (len(c[i].in - cb) > .02f || len(c[i - 1].in - ca) > .02f) {
+            m.st = front(f.skin == HS_SLATE ? rgb(ZINC[(h.seed >> 5) % 4]) : rgb(skinCol) * .96f, f.skin == HS_SLATE ? (int)HS_ZINC : f.skin, 0);
+            const vec3 A = up(ca, top[i - 1]), B = up(cb, top[i]), D = up(c[i].in, back[i]), E = up(c[i - 1].in, back[i - 1]);
+            vec3 no = cross(D - A, E - B);
+            no = no.y > 1e-3f ? norm(no) : no.y < -1e-3f ? norm(no * -1.f) : vec3{0, 1, 0};
+            const uint32_t v = m.vert(A, no, {ua, 9}), ve = v;
+            m.vert(B, no, {ub, 9}), m.vert(D, no, {ub, 9 - len(D - B)}), m.vert(E, no, {ua, 9 - len(E - A)});
+            m.tri(ve, ve + 1, ve + 2), m.tri(ve, ve + 2, ve + 3);
+          }
+        }
+        if (len(c[i].in - c[i - 1].in) > .05f) {  // the back: windows only on to a yard. Where it stands back to back with another house the wall is bare
+          const bool yard = c[i - 1].d > City::DEEP - .3f && c[i].d > City::DEEP - .3f && look != SHELL;
+          const vec2 p = c[i].in, s = c[i - 1].in;
+          const float l = std::min(low(p), low(s)), tp = f.roof == Facade::FLAT ? h.y1 + .5f : back[i], ts = f.roof == Facade::FLAT ? h.y1 + .5f : back[i - 1];
+          if (yard) {
+            const Facade &y = Facade::of(HS_RENTAL);
+            const float kx = std::max(1.f, roundf(q.L / y.bay)) * y.bay / q.L, ky = y.F / f.F, u1 = q.u0 + (q.L - q.at[i - q.a]) * kx, u2 = q.u0 + (q.L - q.at[i - 1 - q.a]) * kx;
+            m.st = front(bareCol * 1.08f, HS_RENTAL, YARD_, 15, 0);
+            face(up(p, l), up(s, l), up(s, ts), up(p, tp), {u1, (l - first) * ky}, {u2, (l - first) * ky}, {u2, (ts - first) * ky}, {u1, (tp - first) * ky});
+          } else {
+            m.st = bare;
+            m.quad(up(p, l), up(s, l), up(s, ts), up(p, tp));
+          }
+        }
+        if (nr) solids(c[i - 1], c[i], h.y0 - 1.5f, std::max(top[i - 1], top[i]) + parapet);
+      }
+    }
+    // the walls at its two ends, where they rise over the neighbour
+    for (int e = 0; e < 2; e++) {
+      const int g = e ? h.prev : h.next, i = e ? N - 1 : 0;
+      const City::House *o = g >= 0 && g < (int)C.house.size() && &C.house[g] != &h ? &C.house[g] : nullptr;
+      if (&C.house[std::max(0, g)] == &h) continue;
+      const float tall = std::max(top[i], h.y1 + parapet);
+      if (o && (tall < o->y1 || (o->style == h.style && fabsf(o->y1 - h.y1) < .05f))) continue;
+      const float b = (o ? std::min(h.y1, o->y1) : low(c[i].out)) - .1f;
+      const vec2 in = e ? c[i - 1].out : c[1].out;
+      std::vector<vec3> p{up(c[i].out, b), up(c[i].out, h.y1 + parapet)};
+      if (f.roof == Facade::SETBACK) p.push_back(up(crest[i], h.y1));
+      if (f.roof != Facade::FLAT && look != SHELL) p.push_back(up(crest[i], top[i]));
+      p.push_back(up(c[i].in, look == SHELL ? top[i] : f.roof == Facade::FLAT ? h.y1 + parapet : back[i])), p.push_back(up(c[i].in, b));
+      m.st = bare;
+      if (f.roof == Facade::SETBACK && look != SHELL)
+        sheetOf({p[0], p[1], p[2], up(crest[i], b)}, up(c[i].out * 2.f - in, h.y1)), sheetOf({up(crest[i], b), p[3], p[4], p[5]}, up(c[i].out * 2.f - in, h.y1));
+      else
+        sheetOf(p, up(c[i].out * 2.f - in, h.y1));
+    }
+    if (look == SHELL) return;
+    // chimneys on the wall it shares with the house to its left, a row of clay pots on each
+    if (h.next >= 0 && C.house[h.next].mid.x != h.mid.x && !modern && c[0].d > 6 && h.seed % 7) {
+      const vec2 in = norm(c[0].in - c[0].out), side{-in.y, in.x};
+      const float D = len(c[0].in - c[0].out), l = std::min(D * .5f, r.r(2.2f, 4.6f)), s = f.roof == Facade::GABLE ? D * .5f - l * r.r(.2f, .9f) : std::min(D - l, f.run + r.r(.3f, 1.6f)), t = std::max(top[0], h.y1 + 1) + r.r(1.0f, 1.7f), y = h.y1 - .3f;
+      const vec2 o = c[0].out + in * s;
+      const vec3 A = up(o, y), I = up(in * l, 0), W = up(side * .27f, 0), H{0, t - y, 0};
+      m.st = style == HS_BRICK || h.seed % 5 == 0 ? S(rgb(0x9a6a50) * r.r(.8f, 1), M_BRICK, .9f) : S(bareCol * 1.05f, M_STONE, .9f, 0, .3f);
+      m.quad(A + W, A - W, A - W + H, A + W + H);
+      m.quad(A - W, A - W + I, A - W + I + H, A - W + H);
+      m.quad(A + W + I, A + W, A + W + H, A + W + I + H);
+      if (nr) {
+        m.quad(A - W + I, A + W + I, A + W + I + H, A - W + I + H);
+        m.st = S(bareCol * .9f, M_PLAIN, .9f);
+        m.X = frameAt(o, 0, in);
+        m.bbox({-.06f, t - .04f, -.33f}, {l + .06f, t + .10f, .33f}, 4);
+        const int pots = std::max(2, (int)(l / .46f));
+        for (int i = 0; i < pots; i++) {
+          const float x = (i + .5f) * l / pots, H2 = r.r(.42f, .72f);
+          if (r.chance(.1f)) continue;
+          m.st = S(rgb(r.chance(.75f) ? 0xb0603c : 0x8c8a84) * r.r(.8f, 1.1f), M_PLAIN, .85f);
+          m.cyl({x, t + .10f, 0}, {x, t + .10f + H2, 0}, .125f, .10f, 6, false);
+        }
+        m.X = mat4();
+      } else
+        m.quad(A - W + H, A - W + I + H, A + W + I + H, A + W + H);
+    }
+    if (nr) dressing(h, f, c, run, jut, top, wall, first, r);
+    if (nr && h.ward >= 0) ward(h, c, run, first, h.y1 + parapet);
+  }
+  void solids(const City::Pt &a, const City::Pt &b, float lo, float hi) {
+    Poly q{b.out, a.out, a.in, b.in};
+    for (size_t j = 0; j < q.size() && q.size() > 2;)
+      if (len(q[j] - q[(j + 1) % q.size()]) < .05f) q.erase(q.begin() + j); else j++;
+    if (q.size() < 3) return;
+    const float sg = polyArea(q);
+    bool ok = fabsf(sg) > .2f;
+    for (size_t j = 0; j < q.size(); j++) {
+      const vec2 A = q[j], B = q[(j + 1) % q.size()], D = q[(j + 2) % q.size()];
+      ok &= ((B.x - A.x) * (D.y - B.y) - (B.y - A.y) * (D.x - B.x)) * sg > -.01f;
+    }
+    if (ok) k.solidPoly(q, lo, hi, SF_CONCRETE);
+    else {  // folded over: two triangles
+      k.solidPoly({b.out, a.out, a.in}, lo, hi, SF_CONCRETE);
+      k.solidPoly({b.out, a.in, b.in}, lo, hi, SF_CONCRETE);
+    }
+  }
+  // What stands out from the walls of a house close by: cornice, balconies, bow windows, dormers, shop fronts.
+  void dressing(const City::House &h, const Facade &f, const std::vector<City::Pt> &c, const std::vector<Run> &run, const std::vector<vec2> &jut, const std::vector<float> &top, vec3 wall, float first, Rng &r) {
+    const int N = (int)c.size(), n = h.floors - 1, style = h.style;
+    const bool cut = style == HS_STONE || style == HS_HAUSSMANN || style == HS_BOWS;
+    const Finish trim = S(wall * 1.04f, M_PLAIN, .88f), iron = S(0x17191b, M_FENCE, .5f, 0, style == HS_HAUSSMANN || style == HS_BOWS || style == HS_STONE ? .8f : 1);
+    // a moulding all along the front; prof: metres out and up from the wall, from its foot to its top
+    auto course = [&](float y, std::initializer_list<vec2> prof, float in = 0) {
+      std::vector<vec2> p(prof);
+      auto at = [&](int i, vec2 q) {
+        vec2 o = c[i].out;
+        if (in > 0 && !i) o = o + norm(c[1].out - c[0].out) * in;
+        if (in > 0 && i == N - 1) o = o + norm(c[N - 2].out - c[N - 1].out) * in;
+        return up(o + jut[i] * q.x, y + q.y);
+      };
+      for (int i = 1; i < N; i++) {
+        if (len(c[i].out - c[i - 1].out) < .05f) continue;
+        for (size_t j = 1; j < p.size(); j++) m.quad(at(i - 1, p[j - 1]), at(i, p[j - 1]), at(i, p[j]), at(i - 1, p[j]));
+      }
+      for (int e : {0, N - 1}) {  // its two ends
+        std::vector<vec3> w;
+        for (vec2 q : p) w.push_back(at(e, q));
+        sheetOf(w, up(c[e].out * 2.f - c[e ? N - 2 : 1].out, y));
+      }
     };
-    const float at = ATTIC * e.h;
-    if (look == SHELL) return wallTo(e.out, e.in, lo, lo + at, hi, hi + at);
-    wallTo(e.out, e.rim, lo, lo + at, hi, hi + at);
-    wallTo(e.rim, e.in, lo + at, lo + at, hi + at, hi + at);
+    m.st = trim;
+    if (cut) {
+      course(h.y1, {{0, -.36f}, {.12f, -.34f}, {.16f, -.16f}, {.42f, -.10f}, {.46f, .04f}, {0, .10f}});
+      course(first, {{0, -.20f}, {.13f, -.16f}, {.17f, .02f}, {0, .06f}});
+    } else if (style == HS_BRICK)
+      course(h.y1, {{0, -.30f}, {.26f, -.26f}, {.30f, .02f}, {0, .06f}});
+    else if (style < HS_BRICK)
+      course(h.y1, {{0, -.22f}, {.20f, -.16f}, {.24f, 0}, {0, .04f}}), course(first, {{0, -.10f}, {.07f, -.08f}, {.07f, .04f}, {0, .06f}});
+    if (f.roof != Facade::FLAT && f.roof != Facade::SETBACK) {  // the gutter
+      m.st = S(0x6f777c, M_METAL, .5f, 0, .4f);
+      const float o = cut ? .40f : .20f;
+      course(h.y1, {{o, .05f}, {o + .10f, .08f}, {o + .10f, .17f}, {o - .02f, .15f}});
+    }
+    // balconies all along
+    const bool own = style != HS_SLAB && (style != HS_FRESH || (h.bal & 8));
+    for (int k_ = 0; k_ < n && own; k_++) {
+      if (!((k_ == 1 && (h.bal & 1)) || (k_ == n - 1 && (h.bal & 2)) || (k_ == 0 && (h.bal & 4)) || ((h.bal & 8) && k_ % 2 == 1))) continue;
+      const float y = first + k_ * f.F, out = cut ? .80f : style == HS_FRESH ? 1.25f : .55f, in = .16f;
+      m.st = trim;
+      course(y, {{0, -.20f}, {out - .10f, -.17f}, {out - .04f, -.10f}, {out, -.04f}, {out, 0}, {0, .02f}}, in);
+      m.st = iron;
+      const float g = out - .07f;
+      auto at = [&](int i, float v) {
+        vec2 o = c[i].out;
+        if (!i) o = o + norm(c[1].out - c[0].out) * (in + .04f);
+        if (i == N - 1) o = o + norm(c[N - 2].out - c[N - 1].out) * (in + .04f);
+        return o + jut[i] * v;
+      };
+      float s = 0;
+      for (int i = 1; i < N; i++) {
+        const vec2 a = at(i - 1, g), b = at(i, g);
+        const float l = len(b - a);
+        if (l < .05f) continue;
+        m.quadUV(up(a, y), up(b, y), up(b, y + .98f), up(a, y + .98f), {s, 0, s + l, .84f});
+        s += l;
+      }
+      for (int e : {0, N - 1}) m.quadUV(up(at(e, 0), y), up(at(e, g), y), up(at(e, g), y + .98f), up(at(e, 0), y + .98f), {0, 0, g, .84f});
+      if (cut) {  // on stone brackets, one between every two windows
+        m.st = trim;
+        for (auto &q : run)
+          for (int j = q.blank ? 99 : 0; j <= q.nb; j++) {
+            vec2 u;
+            const float x = clampf(j * f.bay, .32f, q.W - .32f);
+            const vec2 p = spot(c, q, x, &u);
+            m.X = frameAt(p, y, u);
+            m.bbox({-.09f, -.34f, 0}, {.09f, -.19f, .60f}, 8 | 16), m.bbox({-.08f, -.52f, 0}, {.08f, -.34f, .34f}, 8 | 16);
+            m.X = mat4();
+          }
+      }
+    }
+    for (auto &q : run) {
+      if (q.blank) continue;
+      const float shrink = q.L / q.W;
+      // bow windows
+      if (style == HS_BOWS && n >= 4 && q.nb >= 3) {
+        const float y0 = first + f.F, y1 = first + (n - 1) * f.F - .12f, w = std::min(1.32f, f.bay * shrink * .5f), w1 = w - .38f, d = .66f;
+        for (int j : {q.nb >= 5 ? 1 : q.nb / 2, q.nb >= 5 ? q.nb - 2 : -1}) {
+          if (j < 0) continue;
+          vec2 u;
+          const vec2 p = spot(c, q, (j + .5f) * f.bay, &u);
+          const mat4 X = frameAt(p, 0, u);
+          const float uc = q.u0 + (j + .5f) * f.bay;
+          m.X = X;
+          m.st = front(wall * 1.02f, style, 0, n, 0);
+          face({-w1, y0, d}, {w1, y0, d}, {w1, y1, d}, {-w1, y1, d}, {uc - w1, y0 - first}, {uc + w1, y0 - first}, {uc + w1, y1 - first}, {uc - w1, y1 - first});
+          m.st = front(wall * 1.02f, style, BLANK, n, 0);
+          face({-w, y0, 0}, {-w1, y0, d}, {-w1, y1, d}, {-w, y1, 0}, {uc, y0 - first}, {uc + .7f, y0 - first}, {uc + .7f, y1 - first}, {uc, y1 - first});
+          face({w1, y0, d}, {w, y0, 0}, {w, y1, 0}, {w1, y1, d}, {uc, y0 - first}, {uc + .7f, y0 - first}, {uc + .7f, y1 - first}, {uc, y1 - first});
+          m.st = trim;
+          m.quad({-w * .5f, y0 - .75f, .02f}, {w * .5f, y0 - .75f, .02f}, {w1, y0, d}, {-w1, y0, d});
+          m.quad({-w * .5f, y0 - .75f, .02f}, {-w1, y0, d}, {-w, y0, 0}, {-w, y0, 0}), m.quad({w1, y0, d}, {w * .5f, y0 - .75f, .02f}, {w, y0, 0}, {w, y0, 0});
+          for (int e = 0; e < n - 2; e++) m.bbox({-w1 - .06f, y0 + e * f.F - .07f, d - .1f}, {w1 + .06f, y0 + e * f.F + .07f, d + .07f}, 16);
+          m.quad({-w1, y1, d}, {w1, y1, d}, {w, y1 + .1f, 0}, {-w, y1 + .1f, 0});
+          m.X = mat4();
+        }
+      }
+      // dormers
+      if (f.roof == Facade::MANSARD && n > 1) {
+        const vec3 cheek = rgb(0x7c868e);
+        const float w = style == HS_BOWS ? .66f : .60f, y0 = h.y1 + .22f, y1 = h.y1 + 2.12f, sl = f.run / f.rise;
+        for (int j = 0; j < q.nb; j++) {
+          vec2 u;
+          const vec2 p = spot(c, q, (j + .5f) * f.bay, &u);
+          float t = 1e9f;
+          for (int i = q.a; i <= q.b; i++)
+            if (len(c[i].out - p) < 3 || i == q.a || i == q.b) t = std::min(t, len(c[i].out - p) < 3 ? top[i] : t);
+          if (t < h.y1 + f.rise - .2f) continue;
+          m.X = frameAt(p, 0, u);
+          const float zf = -.06f, zb = -(y1 - h.y1) * sl;
+          m.st = S(wall * (style == HS_BOWS ? 1.f : .98f), M_PLAIN, .85f);
+          m.bbox({-w, y0, zf - .12f}, {-.40f, y1, zf}, 4 | 8 | 16), m.bbox({.40f, y0, zf - .12f}, {w, y1, zf}, 4 | 8 | 16), m.bbox({-.40f, y1 - .24f, zf - .12f}, {.40f, y1, zf}, 8 | 16 | 1 | 2);
+          m.st = S(0xffffff, M_WINDOW, .1f);
+          const float uw = (h.seed % 89 + j * 5) * 3.1f + 1.55f;
+          m.quadUV({-.40f, y0, zf - .08f}, {.40f, y0, zf - .08f}, {.40f, y1 - .24f, zf - .08f}, {-.40f, y1 - .24f, zf - .08f}, {uw - .68f, .9f, uw + .68f, 2.7f});
+          m.st = S(0xe9e6dc, M_PLAIN, .6f);
+          m.bbox({-.03f, y0, zf - .08f}, {.03f, y1 - .24f, zf - .04f}, 4 | 8 | 16), m.bbox({-.40f, y0 + 1.0f, zf - .08f}, {.40f, y0 + 1.05f, zf - .045f}, 1 | 2 | 4 | 16);
+          m.st = S(cheek, M_METAL, .55f, 0, .25f);
+          for (float g : {-1.f, 1.f}) sheetOf({{g * w, y0, zf}, {g * w, y1, zf}, {g * w, y1, zb}}, {g * 9, y1, zf});
+          m.bbox({-w - .10f, y1, zb - .1f}, {w + .10f, y1 + .11f, zf + .10f}, 16);
+          m.X = mat4();
+        }
+      }
+      if (q.lay & 128)  // shops
+        for (int j = 0; j < q.nb;) {
+          if (Facade::kind(q.lay, j) != 2) {
+            j++;
+            continue;
+          }
+          int e = j + 1;
+          while (e < q.nb && Facade::kind(q.lay, e) == 2 && Facade::unit(q.lay, e) == Facade::unit(q.lay, j)) e++;
+          shop(h, f, c, q, j, e, first);
+          j = e;
+        }
+      if (!(q.lay & 64) && f.bay * q.nb > 2) {  // the number beside the door
+        vec2 u;
+        const vec2 p = spot(c, q, ((q.lay & 3) + .5f) * f.bay, &u);
+        m.X = frameAt(p, P.land(p.x, p.y) + CURB, u);
+        ParisSigns::plate(m, h.seed % ParisSigns::NUMBERS, {cut ? 1.32f : .84f, 2.42f, .012f});
+        m.X = mat4();
+      }
+    }
   }
-  void flatTop(const City::Pt &a, const City::Pt &b, float ya, float yb) {
-    const vec3 p[4] = {{b.rim.x, yb, b.rim.y}, {a.rim.x, ya, a.rim.y}, {a.in.x, ya, a.in.y}, {b.in.x, yb, b.in.y}};
-    vec3 n = cross(p[2] - p[0], p[3] - p[1]);
-    n = n.y > 1e-3f ? norm(n) : vec3{0, 1, 0};
-    const uint32_t v = m.vert(p[0], n, b.rim);
-    m.vert(p[1], n, a.rim), m.vert(p[2], n, a.in), m.vert(p[3], n, b.in);
-    m.tri(v, v + 1, v + 2), m.tri(v, v + 2, v + 3);
+  // The entrance and the signs of a hospital or a police station, on the house in the middle of it.
+  void ward(const City::House &h, const std::vector<City::Pt> &c, const std::vector<Run> &run, float first, float roof) {
+    const City::Ward &w = C.ward[h.ward];
+    if (w.house < 0 || &C.house[w.house] != &h) return;
+    const vec2 f{cosf(w.yaw), sinf(w.yaw)};
+    const Run *q = nullptr;
+    for (auto &e : run) {
+      const vec2 d = c[e.b].out - c[e.a].out;
+      if (dot(vec2{-d.y, d.x}, f) > .5f * len(d) && (!q || e.L > q->L)) q = &e;
+    }
+    if (!q || q->L < 3) return;
+    vec2 u;
+    float best = 1e9f, x = 0;
+    const float W = std::min(w.law ? 1.9f : 6.4f, q->L - .5f), k_ = q->W / q->L;
+    for (float s = W * .5f + .2f; s <= q->L - W * .5f - .2f + 1e-3f; s += .25f)
+      if (const float d = len(spot(c, *q, s * k_) - w.p); d < best) best = d, x = s;
+    if (best > 1e8f) x = q->L * .5f;
+    const vec2 p = spot(c, *q, x * k_, &u), out{-u.y, u.x};
+    const float y = P.land(p.x + out.x, p.y + out.y) + CURB, H = std::min(3.0f, first - y - .7f), a = W * .5f;
+    float room = 0;  // how deep the pavement is
+    while (room < 5 && P.zone(p.x + out.x * (room + .4f), p.y + out.y * (room + .4f)) >= 0) room += .2f;
+    m.X = frameAt(p, y, u);
+    const Finish white = S(0xe9e9e4, M_PLAIN, .45f), steel = S(0xb4babd, M_METAL, .35f, 0, .5f), blue = S(0x1c4b96, M_PLAIN, .35f), glow = S(0xfff3dc, M_GLOW, .4f, .5f);
+    auto print = [&](vec4 uv, vec3 o, vec3 r, float wide, float tall, float lit, vec3 col = {1, 1, 1}) {  // o: its middle, r: to the right as one reads it
+      m.st = S(col, M_SIGN, .35f, lit);
+      const vec3 e = r * (wide * .5f), t{0, tall * .5f, 0};
+      m.quadUV(o - e - t, o + e - t, o + e + t, o - e + t, uv);
+    };
+    const bool law = w.law;
+    if (law) {
+      m.st = blue;
+      for (float g : {-1.f, 1.f}) m.bbox({g * a - .14f, -.3f, 0}, {g * a + .14f, H, .16f}, 4);
+      m.bbox({-a - .14f, H - .2f, 0}, {a + .14f, H, .16f}, 0);
+      m.bbox({-a - .7f, H + .05f, 0}, {a + .7f, H + .67f, .22f}, 16);
+      print(ParisSigns::police, {0, H + .36f, .232f}, {1, 0, 0}, 3.0f, .48f, .25f);
+      m.st = S(0x20303f, M_PLAIN, .4f);
+      m.quad({-a + .14f, 0, .03f}, {a - .14f, 0, .03f}, {a - .14f, H - .2f, .03f}, {-a + .14f, H - .2f, .03f});
+      m.st = S(0xffffff, M_WINDOW, .1f);
+      for (float g : {-1.f, 1.f}) m.quadUV({g * .37f - .27f, .9f, .045f}, {g * .37f + .27f, .9f, .045f}, {g * .37f + .27f, 2.1f, .045f}, {g * .37f - .27f, 2.1f, .045f}, {1.1f, 1.0f, 1.6f, 2.2f});
+      m.st = steel;
+      for (float g : {-1.f, 1.f}) m.bbox({g * .10f - .02f, .85f, .05f}, {g * .10f + .02f, 1.35f, .10f}, 0);
+      // the flag over the door
+      const vec3 A{-a - .4f, H + .9f, .05f}, B = A + vec3{0, 1.25f, 1.25f};
+      m.st = S(0xd8d4c8, M_METAL, .4f, 0, .6f);
+      m.cyl(A, B, .022f, .018f, 6, true);
+      static const unsigned TRI[3] = {0x1c3f94, 0xf2f2ee, 0xd02430};
+      for (int i = 0; i < 3; i++) {
+        m.st = S(TRI[i], M_CLOTH, .85f);
+        const vec3 s = lerp(B, A, .02f + i * .22f), e = lerp(B, A, .02f + (i + 1) * .22f), d{0, -.95f, 0};
+        for (int g = 0; g < 2; g++) g ? m.quad(s + d, e + d, e, s) : m.quad(e + d, s + d, s, e);
+      }
+      m.st = steel;
+      m.bbox({a + .55f, H + 1.0f, 0}, {a + .61f, H + 1.06f, .3f}, 16);
+      m.st = S(0x1c3fa8, M_GLOW, .3f, .02f);  // the blue lantern
+      m.bbox({a + .43f, H + .84f, .29f}, {a + .73f, H + 1.28f, .59f}, 0);
+      m.st = S(0x202428, M_METAL, .5f);
+      m.bbox({a + .40f, H + 1.28f, .26f}, {a + .76f, H + 1.34f, .62f}, 0), m.bbox({a + .40f, H + .80f, .26f}, {a + .76f, H + .84f, .62f}, 0);
+      for (float x_ : {a + .41f, a + .72f})
+        for (float z_ : {.27f, .58f}) m.bbox({x_, H + .84f, z_}, {x_ + .03f, H + 1.28f, z_ + .03f}, 4 | 8);
+      k.lights.push_back({up(p + out * .8f, y + H + 1.1f), vec3{.25f, .45f, 1} * 2.2f, 7, {0, 0, 0}, 0});
+    } else {
+      const float D = clampf(room - .9f, 1.2f, 2.6f);
+      m.st = white;
+      for (float g : {-1.f, 1.f}) m.bbox({g * (a - .16f) - .16f, -.4f, 0}, {g * (a - .16f) + .16f, H, .30f}, 4);
+      m.st = S(0xffffff, M_SHOPWIN, .1f);  // the hall behind the glass
+      m.quadUV({-a + .32f, .02f, .12f}, {a - .32f, .02f, .12f}, {a - .32f, H, .12f}, {-a + .32f, H, .12f}, {13 * 25.2f + 3.1f, .02f, 13 * 25.2f + 3.1f + W - .64f, H});
+      m.st = steel;
+      const float dw = std::min(1.15f, a * .4f);  // sliding doors
+      for (float s : {-dw, 0.f, dw}) m.bbox({s - .035f, 0, .10f}, {s + .035f, H, .19f}, 4 | 8 | 16);
+      for (float s = dw + 1.2f; s < a - .5f; s += 1.2f)
+        for (float g : {-1.f, 1.f}) m.bbox({g * s - .025f, 0, .10f}, {g * s + .025f, H, .17f}, 4 | 8 | 16);
+      m.bbox({-a + .32f, 2.2f, .10f}, {a - .32f, 2.28f, .19f}, 16 | 1 | 2);
+      m.st = S(0x1c4b96, M_PLAIN, .4f);
+      m.bbox({-a + .32f, 1.02f, .12f}, {a - .32f, 1.10f, .135f}, 16 | 1 | 2);
+      m.st = white;  // the canopy, hung from two rods
+      m.bbox({-a - .25f, H, 0}, {a + .25f, H + .16f, D}, 16);
+      m.st = glow;
+      for (float s : {-a * .55f, a * .55f}) m.quad({s - .7f, H - .004f, .55f}, {s + .7f, H - .004f, .55f}, {s + .7f, H - .004f, .75f}, {s - .7f, H - .004f, .75f});
+      m.st = steel;
+      for (float g : {-1.f, 1.f}) m.cyl({g * (a - .3f), H + 1.9f, .02f}, {g * (a - .3f), H + .7f, D - .2f}, .02f, .02f, 5, false);
+      m.st = blue;
+      m.bbox({-a - .3f, H - .04f, D}, {a + .3f, H + .68f, D + .12f}, 0);
+      const float tw = std::min(W + .3f, 5.6f);
+      print(ParisSigns::care[h.ward], {0, H + .32f, D + .132f}, {1, 0, 0}, tw, tw * 52 / 512, .22f);
+      k.lights.push_back({up(p + out * (D * .5f), y + H - .35f), vec3{1, .93f, .80f} * 5.f, 9, {0, 0, 0}, 0});
+      // the red board of the emergency entrance
+      const float side = x + a + 3.6f < q->L ? 1.f : x - a - 3.6f > 0 ? -1.f : 0;
+      if (side) {
+        const float s = side * (a + 2.0f);
+        m.st = S(0xb8141c, M_PLAIN, .35f);
+        m.bbox({s - 1.45f, H - .55f, 0}, {s + 1.45f, H + .05f, .12f}, 16);
+        print(ParisSigns::urgent, {s, H - .25f, .132f}, {1, 0, 0}, 2.7f, .46f, .3f);
+      }
+      // a lit square with a white cross out over the pavement, to be seen from both ends of the street
+      const float bx = x - a - .8f > 0 ? -a - .55f : a + .3f, by = first + 1.1f - y;
+      m.st = steel;
+      for (float t : {.25f, 1.05f}) m.bbox({bx - .03f, by + t, 0}, {bx + .03f, by + t + .06f, .32f}, 16);
+      m.st = blue;
+      m.bbox({bx - .09f, by - .05f, .27f}, {bx + .09f, by + 1.73f, 1.60f}, 0);
+      print(ParisSigns::cross, {bx + .094f, by + .84f, .935f}, {0, 0, -1}, 1.25f, 1.67f, .35f);
+      print(ParisSigns::cross, {bx - .094f, by + .84f, .935f}, {0, 0, 1}, 1.25f, 1.67f, .35f);
+      k.lights.push_back({up(p + u * bx + out * 1.2f, y + by + .8f), vec3{.55f, .72f, 1} * 2.4f, 8, {0, 0, 0}, 0});
+      // letters along the edge of the roof
+      const float L = std::min(q->L - .6f, 8.4f), hy = roof - y;
+      if (L > 4) {
+        m.st = S(0x3a3f44, M_METAL, .5f, 0, .4f);
+        const float t = L * 60 / 420;
+        for (float s = -L * .5f + .4f; s < L * .5f; s += 1.4f) m.bbox({s - .03f, hy - .1f, -.10f}, {s + .03f, hy + .35f + t, -.04f}, 4);
+        m.bbox({-L * .5f, hy + .30f, -.09f}, {L * .5f, hy + .35f, -.03f}, 0), m.bbox({-L * .5f, hy + .33f + t, -.09f}, {L * .5f, hy + .38f + t, -.03f}, 0);
+        const float cx = clampf(q->L * .5f, L * .5f, q->L - L * .5f) - x;
+        m.X = frameAt(spot(c, *q, (x + cx) * k_), y, u);
+        print(ParisSigns::hospital, {0, hy + .34f + t * .5f, 0}, {1, 0, 0}, L, t, .16f, rgb(0x2f6fd8));
+      }
+    }
+    m.X = mat4();
   }
-
-  // ---- streets for walkers: setts, stairs with a handrail, posts that keep the cars out ----
+  void stall(float s, float y, bool flowers, Rng &r) {
+    static const unsigned FRUIT[8] = {0xc8342a, 0xe08a1c, 0xd8c23a, 0x5a8a34, 0x7a2c50, 0x8ab04a, 0xe06a28, 0xb8a070}, BLOOM[6] = {0xe0406a, 0xf0d040, 0xf4f0ea, 0xb060c0, 0xe87830, 0xd02838};
+    if (flowers) {
+      for (float z : {.42f, .74f}) {
+        const float x = s + r.r(-.06f, .06f), h = z < .5f ? .34f : .02f;
+        m.st = S(0x6a7074, M_METAL, .5f, 0, .5f);
+        m.cyl({x, y + h, z}, {x, y + h + .32f, z}, .12f, .15f, 8, false);
+        const vec3 col = rgb(BLOOM[r.i(6)]);
+        for (int i = 0; i < 9; i++) {
+          const float a = r.r(0, TAU), q = r.r(0, .15f);
+          m.st = S(i < 3 ? vec3{.12f, .26f, .08f} : col * r.r(.8f, 1.1f), M_LEAF, .8f);
+          const vec3 c{x + cosf(a) * q, y + h + .40f + r.r(0, .16f), z + sinf(a) * q}, u = norm(vec3{cosf(a * 3), .3f, sinf(a * 3)}) * .11f, v = norm(cross(u, vec3{sinf(a), .4f, cosf(a)})) * .11f;
+          const uint32_t b = m.vert(c - u - v, {0, 1, 0}, {(float)i, 0});
+          m.vert(c + u - v, {0, 1, 0}, {i + 1.f, 0}), m.vert(c + u + v, {0, 1, 0}, {i + 1.f, 1}), m.vert(c - u + v, {0, 1, 0}, {(float)i, 1});
+          m.tri(b, b + 1, b + 2), m.tri(b, b + 2, b + 3);
+        }
+      }
+      return;
+    }
+    m.st = S(0x9a7a50, M_WOOD, .8f);
+    m.bbox({s - .33f, y, .22f}, {s + .33f, y + .42f, .34f}, 4), m.bbox({s - .33f, y, .72f}, {s + .33f, y + .26f, .84f}, 4);
+    m.quad({s - .34f, y + .30f, .98f}, {s + .34f, y + .30f, .98f}, {s + .34f, y + .62f, .22f}, {s - .34f, y + .62f, .22f});
+    m.quad({s - .34f, y + .20f, .98f}, {s + .34f, y + .20f, .98f}, {s + .34f, y + .38f, .98f}, {s - .34f, y + .38f, .98f});
+    const int a = r.i(8), b = (a + 1 + r.i(6)) % 8;
+    for (int i = 0; i < 12; i++) {
+      const float v = (i / 4 + .5f) / 3, x = s - .25f + (i % 4) * .165f;
+      m.st = S(rgb(FRUIT[i / 4 == 1 ? b : a]) * r.r(.85f, 1.1f), M_PLAIN, .45f);
+      m.box({x, y + lerp(.335f, .625f, v), lerp(.94f, .26f, v)}, {.075f, .055f, .11f}, 4);
+    }
+  }
+  // A shop on the bays from b0 up to b1 of a stretch: painted wood round a pane, its name above, a blind out over the pavement.
+  void shop(const City::House &h, const Facade &f, const std::vector<City::Pt> &c, const Run &q, int b0, int b1, float first) {
+    const int un = Facade::unit(q.lay, b0);
+    Rng r(h.seed * 31 + (int)q.u0 + un * 7 + 5);
+    r.f();
+    const vec2 A = spot(c, q, b0 * f.bay + (b0 ? .05f : .10f)), B = spot(c, q, b1 * f.bay - (b1 < q.nb ? .05f : .10f)), d = B - A;
+    const float w = len(d);
+    if (w < 1.7f) return;
+    const vec2 u = d * (1 / w), o{-u.y, u.x};
+    float bulge = 0, hi = -1e9f, lo = 1e9f;
+    for (int i = q.a; i <= q.b; i++)
+      if (const float s = dot(c[i].out - A, u); s > 0 && s < w) bulge = std::max(bulge, dot(c[i].out - A, o));
+    for (float s : {0.f, w * .5f, w}) {
+      const vec2 p = A + u * s + o * .3f;
+      const float y = P.land(p.x, p.y) + CURB;
+      hi = std::max(hi, y), lo = std::min(lo, y);
+    }
+    const float y = hi + .02f, room = first - .10f - y;
+    if (room < 2.3f) return;
+    const float H = std::min(3.28f, room), F = H - .56f, D = -(y - lo) - .2f;  // top of the front, foot of its name board, foot of it all
+    m.X = frameAt(A + o * (bulge + .015f), y, u);
+    const vec3 col = Facade::paint(q.lay, un);
+    const int trade = ShopTrade::pick(r);
+    const ShopTrade &t = ShopTrade::of(trade);
+    const bool closed = r.chance(.07f), cafe = trade < 2, blind = Facade::awning(q.lay, un) || cafe;
+    const Finish wood = S(col * r.r(.95f, 1.08f), M_PLAIN, .45f), dark = S(col * .72f, M_PLAIN, .5f);
+    const bool rightDoor = r.chance(.5f);
+    const float dw = .96f, dx = w < 3 ? (rightDoor ? w - .18f - dw : .18f) : r.chance(.4f) ? (w - dw) * .5f : rightDoor ? w - .18f - dw : .18f;
+    m.st = wood;
+    m.bbox({0, D, 0}, {.16f, F, .15f}, 4 | 8 | 16), m.bbox({w - .16f, D, 0}, {w, F, .15f}, 4 | 8 | 16);
+    m.bbox({0, F, 0}, {w, H - .06f, .19f}, 16);
+    m.bbox({-.03f, H - .06f, 0}, {w + .03f, H, .27f}, 16);
+    m.st = dark;
+    if (dx > .3f) m.bbox({.16f, D, 0}, {dx - .05f, .52f, .11f}, 4 | 16);
+    if (dx + dw < w - .3f) m.bbox({dx + dw + .05f, D, 0}, {w - .16f, .52f, .11f}, 4 | 16);
+    m.st = wood;
+    for (float x : {dx - .05f, dx + dw - .02f}) m.bbox({x, D, 0}, {x + .07f, F, .12f}, 4 | 8 | 16);
+    if (closed) {
+      m.st = S(0x9aa0a2, M_CORRUGATE, .6f);
+      m.quad({.16f, .02f, .08f}, {w - .16f, .02f, .08f}, {w - .16f, F, .08f}, {.16f, F, .08f});
+    } else {
+      m.st = S(0xffffff, M_SHOPWIN, .1f);
+      const float u0 = t.inside * 25.2f + 2.8f + r.r(0, 6);
+      m.quadUV({.16f, .52f, .04f}, {w - .16f, .52f, .04f}, {w - .16f, F, .04f}, {.16f, F, .04f}, {u0, .52f, u0 + w - .32f, F});
+      m.quadUV({dx, .02f, .04f}, {dx + dw, .02f, .04f}, {dx + dw, .52f, .04f}, {dx, .52f, .04f}, {u0 + dx - .16f, .02f, u0 + dx + dw - .16f, .52f});
+      m.st = wood;
+      m.bbox({dx, .02f, .03f}, {dx + dw, .24f, .08f}, 16), m.bbox({dx, 2.04f, .03f}, {dx + dw, 2.12f, .09f}, 16), m.bbox({dx, .24f, .03f}, {dx + .08f, 2.04f, .08f}, 4 | 8 | 16), m.bbox({dx + dw - .09f, .24f, .03f}, {dx + dw - .02f, 2.04f, .08f}, 4 | 8 | 16);
+      m.st = S(0xb8a060, M_METAL, .35f, 0, .8f);
+      m.bbox({dx + dw - .16f, .85f, .08f}, {dx + dw - .13f, 1.25f, .12f}, 16);
+      m.st = wood;
+      for (float s : {.16f, dx + dw + .05f}) {  // glazing bars
+        const float e = s < dx ? dx - .05f : w - .16f;
+        for (int i = 1, k_ = (int)((e - s) / 1.5f + .5f); i < k_; i++) m.bbox({s + (e - s) * i / k_ - .025f, .52f, .03f}, {s + (e - s) * i / k_ + .025f, F, .09f}, 4 | 8 | 16);
+      }
+    }
+    const bool pale = dot(col, vec3{.3f, .6f, .1f}) > .5f;
+    if (blind && !closed) {
+      const vec3 cl = Facade::cloth(q.lay, un);
+      const bool stripes = r.chance(.35f);
+      const int k_ = stripes ? std::max(3, (int)(w / .5f)) | 1 : 1;
+      const float yo = 2.24f, zo = r.r(1.0f, 1.35f), a = .06f, b = w - .06f;
+      for (int i = 0; i < k_; i++) {
+        const float p = lerp(a, b, (float)i / k_), s = lerp(a, b, (i + 1.f) / k_);
+        m.st = S(i & 1 ? vec3{.80f, .77f, .70f} : cl, M_CLOTH, .85f);
+        m.quad({p, yo, zo}, {s, yo, zo}, {s, F + .02f, .2f}, {p, F + .02f, .2f});
+        m.quad({p, yo - .22f, zo}, {s, yo - .22f, zo}, {s, yo, zo}, {p, yo, zo});
+      }
+    }
+    ParisSigns::name(m, trade, r, {w * .5f, (F + H - .06f) * .5f, .196f}, w - .3f, H - .06f - F, pale);
+    if (!closed) {
+      auto open = [&](float s, float out, float &g) {  // is this spot on the pavement, with room to walk past?
+        const vec2 p = A + u * s + o * (bulge + out), e = p + o * 2.0f;
+        g = P.land(p.x, p.y) + CURB;
+        return P.zone(p.x, p.y) >= 0 && P.zone(e.x, e.y) >= 0 && C.soilAt(e.x, e.y) == City::PAVED && !plants().treeBy(p, 1.1f) && !plants().itemBy(p, 1.6f);
+      };
+      const float yaw = atan2f(o.y, o.x);
+      float g;
+      if (cafe || (trade == 2 && r.chance(.35f))) {
+        const bool shade = !cafe && r.chance(.6f);
+        for (float s = .75f; s < w - .6f; s += shade ? 1.9f : 1.35f)
+          if (fabsf(s - dx - dw * .5f) > 1.05f && open(s, 1.0f, g)) {
+            const vec2 p = A + u * s + o * (bulge + 1.0f);
+            k.prop(shade ? PR_PARASOL : PR_CAFESET, {p.x, g, p.y}, yaw);
+          }
+      }
+      if ((trade == 2 || trade == 3) && r.chance(.5f) && open(dx + (dx > w * .5f ? -.5f : dw + .5f), .75f, g)) {
+        const vec2 p = A + u * (dx + (dx > w * .5f ? -.5f : dw + .5f)) + o * (bulge + .75f);
+        k.prop(PR_AFRAME, {p.x, g, p.y}, yaw + PI / 2);
+      }
+      if (trade == 5 || trade == 16)  // crates of fruit, buckets of flowers
+        for (float s = .45f; s < w - .4f; s += .72f)
+          if (fabsf(s - dx - dw * .5f) > .85f && open(s, .5f, g)) stall(s, g - y, trade == 16, r);
+    }
+    if (t.blade && !closed) ParisSigns::blade(m, t.blade, {r.chance(.5f) ? .05f : w - .05f, std::min(H + .42f, room + .5f), 0});
+    m.X = mat4();
+  }
   static Finish setts() { return S(0x8f897f, M_PAVER, .85f, 0, 1); }
   // One side of something closed: seen from outside, wherever its corners begin. in: any point inside.
   void shut(vec3 a, vec3 b, vec3 c, vec3 d, vec3 in) {
@@ -970,7 +1484,7 @@ struct CityKit {
       const float L = len(n);
       side[k] = L < .5f ? vec2{-a.y, a.x} : vec2{-n.y, n.x} * (1 / L * std::min(1.6f, 2 / L));
     }
-    const float H = w.half(), L = d.back();
+    const float H = w.park && !w.steps ? 1.6f : w.half(), L = d.back();
     auto free = [&](float s, float margin) {  // is it all pavement here, and the kerb some way off?
       vec2 u;
       const vec2 c = at(clampf(s, 0, L), &u), n = vec2{-u.y, u.x} * H;
@@ -986,13 +1500,14 @@ struct CityKit {
     };
     const float margin = w.steps ? 1.3f : 2.4f;
     if (!w.steps) {
-      m.st = setts();
+      m.st = w.park ? S(0xa59882, M_SIDEWALK, .95f, 0, 1) : setts();
       for (size_t k = 1; k < p.size(); k++) {  // runs of open pavement within each straight part
         float from = -1;
         const int n = std::max(1, (int)ceilf((d[k] - d[k - 1]) / 1.2f));
         for (int j = 0; j <= n; j++) {
           const float a = lerp(d[k - 1], d[k], (float)j / n), b = lerp(d[k - 1], d[k], (j + 1.f) / n);
-          const bool ok = j < n && free((a + b) * .5f, margin) && mine(at((a + b) * .5f, nullptr));
+          const vec2 mid = at((a + b) * .5f, nullptr);
+          const bool ok = j < n && free((a + b) * .5f, margin) && mine(mid) && (!w.park || C.soilAt(mid.x, mid.y) == City::COVER + Paris::PARK);
           if (ok && from < 0) from = a;
           if (!ok && from >= 0) quadOn(across(from, -H), across(from, H), across(a, H), across(a, -H), CURB + .065f), from = -1;
         }
@@ -1169,9 +1684,10 @@ struct CityKit {
     Rng r(t * 91 + 13);
     for (vec2 q : C.yew[t]) {
       const float turn = r.r(0, 6), w = r.r(2.6f, 3.6f), h = r.r(8, 11);
-      const int kind = r.i(3);
-      const vec3 leaf = leaves(r), p = on(q, CURB);
-      if (nr) k.prop(PR_TREE_A + kind, p, turn); else tree(p, w, h, leaf, turn);
+      const int kind = r.chance(.5f) ? 7 : 2;
+      const vec3 p = on(q, CURB);
+      if (plants().treeBy(q, 6)) continue;
+      if (nr) k.treeAt(kind, p, turn, w * (kind == 7 ? .7f : 1), h); else tree(p, w * (kind == 7 ? .7f : 1), h, kind, turn);
     }
   }
   void posts(const Paris::Mouth &o) {  // a row of iron posts behind the kerb
@@ -1271,6 +1787,18 @@ struct CityKit {
         stripe(edge + z - u * (e * .7f), edge + z, .05f);
       }
       stripe(edge - u * .55f, edge + u * .55f, .05f);
+      const int id = i * 4096 + (int)(&p - parisBays()[i].data());
+      if (const auto it = std::lower_bound(wardBays().begin(), wardBays().end(), std::make_pair(id, -1)); it != wardBays().end() && it->first == id) {  // kept for an ambulance or the police
+        const bool medic = it->second == 0;
+        const vec2 L = u * (ParisBay::L * .5f - .12f), w = vec2{-u.y, u.x} * .84f, z = c + o * .06f;
+        m.st = S(medic ? 0x1f54a8 : 0x23406c, M_PAINT, .7f);
+        quadOn(z - L - w, z - L + w, z + L + w, z + L - w, .014f);
+        const vec4 q = medic ? ParisSigns::bay : ParisSigns::police;
+        const vec2 a = vec2{o.y, -o.x} * 2.3f, e = o * (medic ? .40f : .37f);  // to be read from the road
+        m.st = S(0xe8e8e2, M_SIGN, .7f);
+        m.quadUV(on(z - a + e, .024f), on(z + a + e, .024f), on(z + a - e, .024f), on(z - a - e, .024f), q);
+        m.st = paint();
+      }
     }
     // lamps by the kerb, trees along the broad ones
     if (q.sw < 1.3f || q.cls > 6) return;
@@ -1281,22 +1809,74 @@ struct CityKit {
       const vec2 c = q.at(s, &d), nn{-d.y, d.x}, p = c + nn * (g * (q.hw + in));
       if (!mine(p)) return;
       const bool deck = over(s);
-      if (!deck && P.byMouth(p, kind == PR_LAMP ? 3.2f : 4.2f)) return;  // clear of a street for walkers
+      if (!deck && P.byMouth(p, 3.2f)) return;  // clear of a street for walkers
       if (!deck && (P.zone(p.x, p.y) < 0 || P.zone(p.x + nn.x * g * .5f, p.y + nn.y * g * .5f) < 0)) return;
-      if (deck && (kind != PR_LAMP || onRoad(*b, p))) return;
+      if (deck && onRoad(*b, p)) return;
       const vec2 o = nn * -g;
       k.prop(kind, {p.x, deck ? b->y(s) + CURB : P.land(p.x, p.y) + CURB, p.y}, atan2f(o.y, o.x) + yaw);
     };
     const float gap = wide ? 27 : 31, a = s0 + (z0_ ? 6.5f : 2.f), e = s1 - (z1_ ? 6.5f : 2.f);
     int j = r.i(2);
-    for (float s = a + 3; s < e; s += wide ? gap : gap * .8f, j++) {
-      put(PR_LAMP, s, j & 1 ? 1.f : -1.f, .55f, 0);
-      if (wide) put(PR_LAMP, s, j & 1 ? -1.f : 1.f, .55f, 0);
+    auto spot = [&](float s, float g, float in) {
+      vec2 d;
+      const vec2 c = q.at(s, &d);
+      return c + vec2{-d.y, d.x} * (g * (q.hw + in));
+    };
+    const int lamp = !wide && (q.sett || q.hw < 3.4f || !over((s0 + s1) * .5f) && i % 3 == 0) ? PR_OLDLAMP : PR_LAMP;
+    const float step = lamp == PR_OLDLAMP ? gap * .66f : wide ? gap : gap * .8f;
+    for (float s = a + 3; s < e; s += step, j++)
+      for (int w = 0; w < (wide ? 2 : 1); w++) {
+        const float g = (j + w) & 1 ? 1.f : -1.f;
+        float to = s;
+        for (float o : {0.f, 1.7f, -1.7f, 3.f})
+          if (to = s + o; !plants().treeBy(spot(to, g, .55f), 1.2f) && !plants().itemBy(spot(to, g, .55f), 1.1f)) break;
+        put(lamp, to, g, .55f, 0);
+      }
+    furnish(i, a, e, over);
+  }
+
+  // What the survey does not have: post boxes, telephones, electric cabinets, bins put out for the dustmen, and posts against parking.
+  template <class F> void furnish(int i, float a, float e, F over) {
+    const Paris::Street &q = P.street[i];
+    if (q.cls > 5) return;
+    Rng r(i * 53 + 11);
+    r.f();
+    auto put = [&](int kind, float s, float g, float in, float yaw, float room) {
+      vec2 d;
+      const vec2 c = q.at(s, &d), nn = vec2{-d.y, d.x} * g, p = c + nn * (q.hw + in);
+      if (!mine(p) || over(s) || P.byMouth(p, 3.4f) || P.zone(p.x, p.y) < 0 || P.zone(p.x + nn.x * room, p.y + nn.y * room) < 0) return;
+      const Plants &T = plants();
+      if (T.treeBy(p, 1.2f) || T.itemBy(p, 1.6f)) return;
+      const int g_ = C.soilAt(p.x, p.y);
+      if (g_ > City::COVER) return;
+      for (auto &o : k.props)
+        if (fabsf(o.p.x - p.x) < 1.7f && fabsf(o.p.z - p.y) < 1.7f) return;
+      k.prop(kind, {p.x, P.land(p.x, p.y) + CURB, p.y}, atan2f(-nn.y, -nn.x) + yaw);
+    };
+    const bool broad = q.sw >= 2.6f, narrow = q.sw < 3 && q.hw < 5.2f;
+    for (float g : {-1.f, 1.f}) {
+      float at[6];
+      for (float &v : at) v = r.r(4, 60);
+      const float len_ = e - a, pick[4] = {r.f(), r.f(), r.f(), r.f()};
+      if (broad)
+        for (float s = a + at[0]; s < e; s += 104) put(PR_CABINET, s, g, .46f, 0, 1);
+      if (broad && pick[0] < len_ / 330) put(PR_POSTBOX, a + r.r(.1f, .9f) * len_, g, .52f, PI, 1.4f);
+      if (broad && pick[1] < len_ / 260) {
+        const float s = a + r.r(.1f, .9f) * len_;
+        put(PR_PHONEBOX, s, g, .72f, PI, 1.5f);
+        if (pick[2] < .4f) put(PR_PHONEBOX, s + 1.75f, g, .72f, PI, 1.5f);
+      }
+      if (q.sw > 3.4f && pick[3] < len_ / 700) put(PR_BOTTLES, a + r.r(.1f, .9f) * len_, g, 1.05f, 0, 1.8f);
+      for (float s = a + at[1]; s < e; s += r.r(38, 80)) put(PR_WHEELIE, s, g, .52f, 0, .8f);
+      if (narrow && r.chance(.45f))  // three to a prop, a metre and a half apart
+        for (float s = a + 2.6f; s < e - 1.5f; s += 4.5f) {
+          vec2 d;
+          const vec2 c = q.at(s, &d), p = c + vec2{-d.y, d.x} * (g * (q.hw + .28f));
+          bool bay = false;
+          for (const ParisBay &b : parisBays()[i]) bay |= fabsf(b.p.x - p.x) < 4.6f && fabsf(b.p.z - p.y) < 4.6f;
+          if (!bay) put(PR_BOLLARDS, s, g, .28f, 0, .5f);
+        }
     }
-    if (wide)
-      for (float s = a + 8; s < e - 2; s += 9)
-        if (fabsf(fmodf(s - a - 3 + gap * .5f, gap) - gap * .5f) > 2.2f)
-          for (float g : {1.f, -1.f}) put(PR_TREE_A + r.i(3), s, g, 1.1f, r.r(0, 6));
   }
 
   // ---- the edge of the map: a wall, and behind it houses or trees that nobody gets to ----
@@ -1326,6 +1906,10 @@ struct CityKit {
       float lo = 1e9f, hi = -1e9f;
       for (float s = s0; s < s1 - .1f; s += step) {
         const float e = std::min(s1, s + step), ya = top(s + .1f), yb = top(e - .1f), f = std::min(ya, yb) - 6;
+        if (const vec2 h = o + b.u * ((s + e) * .5f); P.zone(h.x, h.y) == Paris::WATER) {  // open to the boats
+          lo = std::min({lo, ya, yb}), hi = std::max({hi, ya, yb});
+          continue;
+        }
         m.st = lime(.84f);
         m.quad(at(s, .3f, f), at(e, .3f, f), at(e, .3f, yb), at(s, .3f, ya));
         m.st = granite();
@@ -1341,14 +1925,44 @@ struct CityKit {
     const vec2 p = b.a + b.u * (b.L * (i % 10) / 10), q = b.a + b.u * (b.L * (i % 10 + 1) / 10) + b.in * -340.f;
     ax = std::min(p.x, q.x), bx = std::max(p.x, q.x), az = std::min(p.y, q.y), bz = std::max(p.y, q.y);
   }
-  void tree(vec3 p, float r, float h, vec3 leaf, float turn) {  // to look at from afar
-    m.st = S(0x51443a, M_WOOD, .95f, 0, 1);
-    m.cyl(p, p + vec3{0, h * .5f, 0}, h * .03f, h * .02f, 3, false);
-    m.crown(p + vec3{0, h * .62f, 0}, {r, h * .38f, r}, leaf, turn);
+  void tree(vec3 p, float r, float h, int kind, float turn) {  // to look at from afar
+    const Kit::TreeLook &l = Kit::treeLook(kind);
+    const float foot = l.foot * h * .1f;
+    if (look != SHELL) {
+      m.st = S(l.bark, M_WOOD, .95f, 0, 1);
+      m.cyl(p, p + vec3{0, foot + h * .15f, 0}, h * .02f, h * .014f, 3, false);
+    }
+    m.st = S((rgb(l.leaf[0]) + rgb(l.leaf[1]) + rgb(l.leaf[2])) * (1 / 3.f), M_LEAF, .9f, 0, .5f);
+    const vec3 c = p + vec3{0, (foot + h) * .5f, 0}, w{0, (h - foot) * .58f, 0};
+    for (int i = 0; i < (look == SHELL ? 1 : 2); i++) {
+      const vec3 u = vec3{cosf(turn + i * PI * .5f), 0, sinf(turn + i * PI * .5f)} * (r * 1.12f);
+      const vec3 a = norm(u) * .75f, up_{0, .45f, 0};
+      const uint32_t v = m.vert(c - u - w, norm(up_ - a), {(float)i, 0});
+      m.vert(c + u - w, norm(up_ + a), {i + 1.f, 0}), m.vert(c + u + w, norm(up_ * 2.4f + a), {i + 1.f, 1}), m.vert(c - u + w, norm(up_ * 2.4f - a), {(float)i, 1});
+      m.tri(v, v + 1, v + 2), m.tri(v, v + 2, v + 3);
+    }
   }
-  static vec3 leaves(Rng &r) {
-    static const unsigned C[5] = {0xb8892c, 0x8f8a34, 0xa8632a, 0x74803a, 0xc79a36};
-    return rgb(C[r.i(5)]) * r.r(.8f, 1.1f);
+  void planted(int t) {  // the trees and whatever else stands where the city's survey says
+    for (auto &q : plants().tree[t]) {
+      if (!nr) {
+        tree(q.p, q.wide, q.tall, q.kind, q.turn);
+        continue;
+      }
+      k.treeAt(q.kind, q.p, q.turn, q.wide, q.tall);
+      if (!q.pit) continue;
+      m.X = mAt(q.p, floorf(q.turn * 1.6f) * .1f);  // a square of earth in an iron frame
+      m.st = S(0x4a3b2c, M_ROOF, .95f);
+      m.quad({-.62f, .008f, .62f}, {.62f, .008f, .62f}, {.62f, .008f, -.62f}, {-.62f, .008f, -.62f});
+      m.st = S(0x24282a, M_METAL, .6f);
+      for (int e = 0; e < 4; e++) {
+        const float a = e * PI / 2;
+        const vec3 u{cosf(a), 0, sinf(a)}, w{-u.z, 0, u.x};
+        m.quad(u * .60f - w * .72f + vec3{0, .014f, 0}, u * .60f + w * .72f + vec3{0, .014f, 0}, u * .72f + w * .72f + vec3{0, .014f, 0}, u * .72f - w * .72f + vec3{0, .014f, 0});
+      }
+      m.X = mat4();
+    }
+    if (nr)
+      for (auto &q : plants().item[t]) k.prop(q.kind, q.p, q.yaw);
   }
   void woods(int t) {  // trees on the open land outside the last streets, and in the parks of which the plan says little
     const float bx = Paris::X0 + (t % City::TX) * City::TILE, bz = Paris::Z0 + (t / City::TX) * City::TILE;
@@ -1357,8 +1971,8 @@ struct CityKit {
     const int N = edge ? 5 : 8;
     for (int i = 0; i < N * N; i++) {
       const float x = bx + (i % N + r.r(.1f, .9f)) * City::TILE / N, z = bz + (i / N + r.r(.1f, .9f)) * City::TILE / N, h = r.r(7.5f, 11), w = r.r(2.6f, 3.8f), turn = r.r(0, 6);
-      const int kind = r.i(3);
-      const vec3 leaf = leaves(r);
+      static const uint8_t WILD[8] = {1, 3, 0, 4, 2, 7, 3, 1};
+      const int kind = WILD[r.i(8)];
       bool ok = x > Paris::X0 + WALLED + 5 && x < Paris::X1 - WALLED - 5 && z > Paris::Z0 + WALLED + 5 && z < Paris::Z1 - WALLED - 5;
       const float far = edge ? 8 : 3;
       for (int k = 0; k < 9 && ok; k++) {
@@ -1373,9 +1987,9 @@ struct CityKit {
         if (stand && x > l.lo.x - 2 && x < l.hi.x + 2 && z > l.lo.y - 2 && z < l.hi.y + 2) stand = !Paris::inside(l.p, {x, z}) && Paris::toEdge(l.p, {x, z}) > 2;
       for (auto &e : C.path[t])
         if (stand && fabsf(e.a.x - x) < 28 && fabsf(e.a.y - z) < 28) stand = Paris::toLine({e.a, e.b}, {x, z}) > 1.7f;
-      if (!stand) continue;
+      if (!stand || plants().treeBy({x, z}, 11)) continue;
       const vec3 p{x, P.land(x, z) + CURB, z};
-      if (nr) k.prop(PR_TREE_A + kind, p, turn); else tree(p, w, h, leaf, turn);
+      if (nr) k.treeAt(kind, p, turn, w, h); else tree(p, w, h, kind, turn);
     }
   }
   void rim(int seg) {
@@ -1404,8 +2018,9 @@ struct CityKit {
       for (float s = from; s < to - 6;) {
         if (green(s) || green(s + 8)) {
           if (!wet(s + 4)) {
-            const vec3 leaf = leaves(r), p = at(s + 4, d0 - 2 + r.r(0, 14), land(s));
-            tree(p, r.r(4, 6), r.r(10, 15), leaf, r.r(0, 6));
+            const int kind = r.i(5);
+            const vec3 p = at(s + 4, d0 - 2 + r.r(0, 14), land(s));
+            tree(p, r.r(4, 6), r.r(10, 15), kind, r.r(0, 6));
           }
           s += r.r(6, 9);
           continue;
@@ -1415,18 +2030,19 @@ struct CityKit {
           s = e;
           continue;
         }
-        const int floors = 4 + r.i(4) + (r.chance(.1f) ? 4 : 0);
-        const float y0 = std::min(land(s), land(e)) - 1, y1 = land(s + w * .5f) + 4.2f + (floors - 1) * STOREY, top = y1 + ATTIC, seed = (r.i(28) + 1) * 64.f, first = y1 - (floors - 1) * STOREY;
+        const int floors = 4 + r.i(4) + (r.chance(.1f) ? 4 : 0), style = floors > 7 ? HS_SLAB : r.chance(.5f) ? HS_BOWS : HS_PHILIPPE;
+        const Facade &f = Facade::of(style);
+        const float y0 = std::min(land(s), land(e)) - 1, y1 = land(s + w * .5f) + f.G + (floors - 1) * f.F, top = y1 + 2.9f, seed = (r.i(28) + 1) * 64.f, first = y1 - (floors - 1) * f.F;
         const vec3 col = rgb(WALL[r.i(4)]) * r.r(.88f, 1.03f);
-        auto face = [&](vec3 A, vec3 B, float len_) {  // a front with windows from A to B, both given at the top of the wall
-          const float ua = seed, ub = seed + std::max(1.f, roundf(len_ / 3.2f)) * 3.2f, v0 = (y0 - first) * (3.4f / STOREY), v1 = (y1 - first) * (3.4f / STOREY);
+        auto wide = [&](vec3 A, vec3 B, float len_) {  // a front with windows from A to B, both given at the top of the wall
+          const float ua = seed, ub = seed + std::max(1.f, roundf(len_ / f.bay)) * f.bay, v0 = y0 - first, v1 = y1 - first;
           m.quadUV({A.x, y0, A.z}, {B.x, y0, B.z}, B, A, {ua, v0, ub, v1});
         };
         const float deep = 12;
-        m.st = S(col, M_FACADE, .85f, 0, 1 / 8.f);
-        face(at(s, D, y1), at(e, D, y1), w);
-        face(at(e, D, y1), at(e, D + deep, y1), deep);
-        face(at(s, D + deep, y1), at(s, D, y1), deep);
+        m.st = front(col, style, AFAR, floors - 1, style == HS_BOWS ? 2 : 0, r.i(64) | 64);
+        wide(at(s, D, y1), at(e, D, y1), w);
+        wide(at(e, D, y1), at(e, D + deep, y1), deep);
+        wide(at(s, D + deep, y1), at(s, D, y1), deep);
         m.st = S(0x6f7a84, M_ROOF, .7f);
         m.quad(at(s, D, y1), at(e, D, y1), at(e, D + 1.8f, top), at(s, D + 1.8f, top));
         m.quad(at(s, D + 1.8f, top), at(e, D + 1.8f, top), at(e, D + deep, top), at(s, D + deep, top));
@@ -1455,7 +2071,7 @@ struct CityKit {
     if (nr) basins();
     if (look != SHELL) stairs();
     fence();
-    for (int t : tiles) woods(t);
+    for (int t : tiles) planted(t), woods(t);
     water();
     if (look != SHELL) gates();
     for (int t : tiles) {
@@ -1475,6 +2091,7 @@ struct CityKit {
       if (c.x > x0 - r && c.x < x1 + r && c.y > z0 - r && c.y < z1 + r) bridge(b);
     }
     if (!nr) return;
+    moorings(k, {x0, z0}, {x1, z1});
     std::vector<int> seen;
     const int tx = (a % City::TX), tz = a / City::TX;
     for (int j = std::max(0, tz - 1); j <= std::min(City::TZ - 1, tz + 1); j++)
@@ -1486,6 +2103,7 @@ struct CityKit {
     for (int j = std::max(0, tz - 1); j <= std::min(City::TZ - 1, tz + 1); j++)
       for (int i = std::max(0, tx - 1); i <= std::min(City::TX - 1, tx + 1); i++) {
         foot.insert(foot.end(), C.lane[j * City::TX + i].begin(), C.lane[j * City::TX + i].end());
+        foot.insert(foot.end(), C.stroll[j * City::TX + i].begin(), C.stroll[j * City::TX + i].end());
         for (int o : P.mouthIn[j * Paris::MX + i]) posts(P.mouth[o]);
       }
     std::sort(foot.begin(), foot.end());
