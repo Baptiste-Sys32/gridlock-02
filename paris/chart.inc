@@ -214,6 +214,7 @@ inline void Chart::streets(const Eye &eye) {
   }
   const float fs = clampf(10.5f * sqrtf(k / .45f), 9.6f, 15);
   int left = 170;
+  std::vector<std::pair<int, vec2>> put;
   for (auto &q : along) {
     if (!left) break;
     if (q.room * k < fs * 3) continue;
@@ -223,6 +224,9 @@ inline void Chart::streets(const Eye &eye) {
     if (q.w <= 0) q.w = ink.width(FN_DIN, 100, s, .02f) / 100;
     const float w = q.w * fs, h = fs * .95f;
     if (w > q.room * k * .96f) continue;
+    bool twice = false;  // the same name close by, which happens when the whole city is in view
+    for (auto &o : put) twice |= o.first == q.name && len(o.second - at) < w + 200;
+    if (twice) continue;
     const vec2 d{cosf(q.rot), sinf(q.rot)};
     const int n = std::max(1, (int)ceilf(w / (h * 1.6f)));
     bool ok = true;
@@ -235,7 +239,7 @@ inline void Chart::streets(const Eye &eye) {
       const vec2 c = at + d * (((i + .5f) / n - .5f) * w);
       used.push_back({c.x - h * .75f, c.y - h * .75f, h * 1.5f, h * 1.5f});
     }
-    left--;
+    left--, put.push_back({q.name, at});
     const bool in = 2 * q.hw * k > fs * .8f;  // on the road itself where it is wide enough, outlined where it is not
     Ink::Fx f;
     f.track = .02f;

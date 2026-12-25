@@ -26,6 +26,17 @@ def load(raw, name):
         for e in json.load(open(f))["elements"]: o[(e["type"], e["id"])] = e
     return list(o.values())
 
+# Names given after 2002, and what the place was called then. Only where the earlier name is certain.
+THEN = {"QUAI JACQUES CHIRAC": "QUAI BRANLY", "QUAI FRANCOIS MITTERRAND": "QUAI DU LOUVRE", "QUAI AIME CESAIRE": "QUAI DES TUILERIES",
+        "QUAI VALERY GISCARD D'ESTAING": "QUAI ANATOLE FRANCE", "QUAI DE LA CORSE - PASQUALE PAOLI": "QUAI DE LA CORSE",
+        "QUAI DU MARCHE NEUF - MAURICE GRIMAUD": "QUAI DU MARCHE NEUF", "PETIT-PONT - CARDINAL LUSTIGER": "PETIT-PONT",
+        "PONT DE GRENELLE - CADETS DE SAUMUR": "PONT DE GRENELLE", "PLACE DU PONT-NEUF - CHRISTO ET JEANNE-CLAUDE": "PLACE DU PONT-NEUF",
+        "PLACE DE L'EUROPE - SIMONE VEIL": "PLACE DE L'EUROPE", "PLACE DE FONTENOY - UNESCO": "PLACE DE FONTENOY",
+        "ROND-POINT DES CHAMPS-ELYSEES - MARCEL DASSAULT": "ROND-POINT DES CHAMPS-ELYSEES", "PARVIS NOTRE-DAME - PLACE JEAN-PAUL II": "PLACE DU PARVIS NOTRE-DAME",
+        "BD MARGUERITE DE ROCHECHOUART": "BD DE ROCHECHOUART", "RUE MARGUERITE DE ROCHECHOUART": "RUE DE ROCHECHOUART",
+        "RUE CATHERINE DE LA ROCHEFOUCAULD": "RUE LA ROCHEFOUCAULD", "RUE LOUISE-EMILIE DE LA TOUR D'AUVERGNE": "RUE DE LA TOUR D'AUVERGNE",
+        "RUE MARIE-ELEONORE DE BELLEFOND": "RUE DE BELLEFOND", "SQUARE LOUISE MICHEL": "SQUARE WILLETTE", "JARDIN NELSON MANDELA": "JARDIN DES HALLES"}
+
 def clean(s):  # names in capitals, without accents
     s = s.replace("\u2019", "'").replace("\u0153", "oe").replace("\u0152", "OE").replace("\u2013", "-").replace("\u2014", "-")
     s = unicodedata.normalize("NFD", s)
@@ -33,7 +44,7 @@ def clean(s):  # names in capitals, without accents
     s = re.sub(r"[^A-Z0-9 '\-.,/]", "", s).strip()
     for a, b in (("BOULEVARD ", "BD "), ("AVENUE ", "AV "), ("PLACE DE LA PORTE", "PORTE")):
         if s.startswith(a): s = b + s[len(a):]
-    return s
+    return THEN.get(s, s)
 
 CLASS = ["motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street"]
 HASH = lambda *a: zlib.crc32(repr(a).encode()) / 2**32
