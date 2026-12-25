@@ -49,6 +49,54 @@ def add_bridge(E, at, name, cls, nf, nb, line):
     e.name, e.cls, e.one, e.nf, e.nb, e.ring, e.bridge, e.link, e.sett, e.low, e.dead, e.way = name, cls, False, nf, nb, False, True, False, False, False, False, {}
     E.append(e)
 
+HOUSE = 8.0  # the least depth of ground, in metres, that gets a house
+
+FORMAL = [(-757, -1242), (-46, 643), (60, -1390), (1665, 940)]  # Tuileries, Luxembourg, Palais-Royal, Jardin des Plantes: gravel is right there
+
+def lawns_of_ours(parks, lawns, paths, lakes, pad):
+    """The plan shows the lawns of some parks, or of one half of them, and leaves the rest bare. There: lawns with winding paths between them, made up."""
+    out = []
+    for k, (o, holes, name, grave) in enumerate(parks):
+        if grave or abs(area(o)) < 900 or any(S.inside(o, *q) for q in FORMAL): continue
+        i0, i1 = max(0, int(min(p[0] for p in o) - X0) - 2), min(NX, int(max(p[0] for p in o) - X0) + 3)
+        j0, j1 = max(0, int(min(p[1] for p in o) - Z0) - 2), min(NZ, int(max(p[1] for p in o) - Z0) + 3)
+        if i1 - i0 < 12 or j1 - j0 < 12: continue
+        gx, gz = (np.arange(i0, i1) + X0).astype(np.float32)[None, :], (np.arange(j0, j1) + Z0).astype(np.float32)[:, None]
+        def dist(rs, closed=True, reach=24):  # metres to these lines, negative inside
+            F, m = np.full((j1 - j0, i1 - i0), reach, np.float32), np.zeros((j1 - j0, i1 - i0), bool)
+            x0, z0 = i0 + X0, j0 + Z0
+            for r in rs:
+                if max(p[0] for p in r) < x0 - reach or min(p[0] for p in r) > i1 + X0 + reach or max(p[1] for p in r) < z0 - reach or min(p[1] for p in r) > j1 + Z0 + reach: continue
+                for (ax, az), (bx, bz) in zip(r, r[1:] + r[:1] if closed else r[1:]):
+                    a0, a1 = max(0, int(min(ax, bx) - reach - x0)), min(i1 - i0, int(max(ax, bx) + reach - x0) + 2)
+                    b0, b1 = max(0, int(min(az, bz) - reach - z0)), min(j1 - j0, int(max(az, bz) + reach - z0) + 2)
+                    if closed and az != bz:
+                        c0, c1 = max(0, int(min(az, bz) - z0) - 1), min(j1 - j0, int(max(az, bz) - z0) + 2)
+                        if c0 < c1:
+                            g = gz[c0:c1]
+                            m[c0:c1] ^= ((az > g) != (bz > g)) & (gx < (bx - ax) * (g - az) / (bz - az) + ax)
+                    if a0 >= a1 or b0 >= b1: continue
+                    u, v = gx[:, a0:a1] - ax, gz[b0:b1] - az
+                    ex, ez = bx - ax, bz - az
+                    t = np.clip((u * ex + v * ez) / max(ex * ex + ez * ez, 1e-6), 0, 1)
+                    np.minimum(F[b0:b1, a0:a1], np.hypot(u - t * ex, v - t * ez), out=F[b0:b1, a0:a1])
+            return np.where(m, -F, F) if closed else F
+        A = -dist([o] + holes) - 2.6                                   # a path runs along the edge
+        known = dist([q[0] for q in lawns] + [q[0][0] for q in lakes])
+        A = np.minimum(A, known - 2.8)
+        A = np.minimum(A, dist([p for p, n, st in paths], False) - 1.7)
+        A = np.minimum(A, pad[j0:j1, i0:i1] - 2.6)
+        if (A > 5).sum() < 150: continue                               # nothing bare of any size
+        h = S.HASH(name, k)
+        c, s_ = math.cos(h * 3), math.sin(h * 3)
+        u, v = gx * c + gz * s_, gz * c - gx * s_
+        for a, b, w, q, sh in ((u, v, 47, 9, h * 40), (v, u, 71, 12, h * 90)):  # two families of winding paths that cross
+            A = np.minimum(A, np.abs((a + q * np.sin(b / 21 + sh) + sh) % w - w / 2) - 1.3)
+        A[0, :] = A[-1, :] = -1; A[:, 0] = A[:, -1] = -1
+        for p, a in B.outlines(A.copy(), .45, 90):
+            if a > 0: out.append(([(x + i0, z + j0) for x, z in p], a, name or str(k)))
+    return out
+
 def build(raw, log=print):
     t0 = time.time()
     say = lambda *a: log("%4d s" % (time.time() - t0), *a)
@@ -109,10 +157,18 @@ def build(raw, log=print):
                 d -= l; p.pop(0)
             if end: p.reverse()
         return p
+    yards = [q[0] for q in parks if q[3]]
+    def aloft(a, b):  # the parts of this piece of a bridge that do not cross a cemetery: only there the road lies on the ground
+        n = max(1, int(math.dist(a, b)))
+        at_ = [(a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n) for k in range(n + 1)]
+        free = [not any(S.inside(r, *q) for r in yards) for q in at_]
+        return [(at_[k], at_[k + 1]) for k in range(n) if free[k] and free[k + 1]]
     for e in E:
         p = cut(e)
         for a, b in zip(p, p[1:]):
-            lay(Fr, a, b, e.hw, 6)
+            if e.bridge:
+                for u, v in aloft(a, b): lay(Fr, u, v, e.hw, 6)
+            else: lay(Fr, a, b, e.hw, 6)
             lay(Fb, a, b, e.hw + e.sw, 6)
             if not e.bridge and min(val(wet, a), val(wet, b)) < 60: lay(Ur, a, b, e.hw, 6)
     # a junction of several nodes is one surface: no islands in it
@@ -132,9 +188,7 @@ def build(raw, log=print):
                 lay(Fr, at[q], at[q], 7.6, 6); lay(Fb, at[q], at[q], 7.6 + e.sw, 6)
     for p, n, st in walks:
         h = 1.7 if st else B.KERB_FOOT
-        for a, b in zip(p, p[1:]):
-            lay(Fr, a, b, h, 6)
-            lay(Fb, a, b, h + 1.1, 6)
+        for a, b in zip(p, p[1:]): lay(Fb, a, b, h + 1.1, 6)  # no roadway: the pavement runs on across its mouth, and the game paves it
     say("streets laid")
 
     # the town above the quays; positive on it
@@ -184,6 +238,15 @@ def build(raw, log=print):
                 if f.a == q: r += f.pts[1:]; q = f.b; del left[k]; more = True; break
         if q == e.a and abs(area(r)) > 60: loops.append(r)
     say(len(loops), "roundabouts")
+    # No house where there is no depth for one: only what lies in or right beside a circle of HOUSE metres across that fits between street and park stays.
+    core = field()
+    for p, a in B.outlines(Fb - HOUSE / 2, .3, 0, False):
+        for i in range(len(p)): lay(core, p[i - 1], p[i], 0, 6)
+    core[Fb > HOUSE / 2] = 0
+    was = int((Fb > 0).sum())
+    np.minimum(Fb, 1.45 * HOUSE / 2 - HOUSE / 2 - core, out=Fb, where=core > 0)  # 1.45: a square corner keeps its tip
+    del core
+    say("ground too shallow for houses:", was - int((Fb > 0).sum()), "of", was, "square metres")
     fronts, F0 = [], Fb.copy()
     for p, a in B.outlines(Fb, .8, 90):  # straight walls: a finer line would follow the grid in little steps
         xs, zs = [q[0] for q in p], [q[1] for q in p]
@@ -211,6 +274,12 @@ def build(raw, log=print):
     cover["woods"] = over(outer([q for q in lawns if q[2]]), inner([q for q in lawns if q[2]]), .6, 60)
     cover["squares"] = over(plaza, [], .0, 60)
     cover["tracks"] = over(outer(rail), inner(rail), .0, 300)
+    fill = lawns_of_ours(parks, lawns, paths, lakes, pad)
+    bare = Counter()
+    for p, a, n in fill: bare[n] += a
+    say("bare parks:", ", ".join("%s %d" % (n.title() or "-", a) for n, a in bare.most_common(24)))
+    say("lawns made up:", len(fill), "in", len({n for p, a, n in fill}), "parks,", round(sum(a for p, a, n in fill)), "square metres")
+    cover["lawns"] += [(p, a) for p, a, n in fill]
     say("covers", {k: (len(v), sum(len(p) for p, a in v)) for k, v in cover.items()})
     H = G.heights(raw, wet)
     # traffic lights: those on the arms of a junction belong to it

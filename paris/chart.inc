@@ -24,9 +24,10 @@ inline void Chart::build() {
       band(o, 0, .4f, c);
     }
   };
-  auto squares = [&](const std::vector<Paris::Area> &from, const std::function<vec4(const Paris::Area &)> &col, bool edge = true) {
+  auto squares = [&](const std::vector<Paris::Area> &from, const std::function<vec4(const Paris::Area &)> &col, const std::function<bool(const Paris::Area &)> &pick = nullptr) {
     std::vector<std::vector<int>> of(NX * NZ);
     for (int i = 0; i < (int)from.size(); i++) {
+      if (pick && !pick(from[i])) continue;
       const vec2 m = (from[i].lo + from[i].hi) * .5f;
       of[clampi((int)((m.y - Paris::Z0) / SQ), 0, NZ - 1) * NX + clampi((int)((m.x - Paris::X0) / SQ), 0, NX - 1)].push_back(i);
     }
@@ -34,7 +35,7 @@ inline void Chart::build() {
       vec2 lo{1e9f, 1e9f}, hi{-1e9f, -1e9f};
       for (int i : v) {
         const auto &a = from[i];
-        flatOf(a.p, col(a), edge);
+        flatOf(a.p, col(a));
         lo = {std::min(lo.x, a.lo.x), std::min(lo.y, a.lo.y)}, hi = {std::max(hi.x, a.hi.x), std::max(hi.y, a.hi.y)};
       }
       if (!v.empty()) cut((lo + hi) * .5f, len(hi - lo) * .5f + 5);
@@ -65,7 +66,8 @@ inline void Chart::build() {
     flatOf(a.p, C(WALK));
     cut((a.lo + a.hi) * .5f, len(a.hi - a.lo) * .5f + 5);
   }
-  squares(P.cover, [&](const Paris::Area &a) {
+  squares(P.front, [&](const Paris::Area &) { return C(0x2d2b33); });
+  auto ink = [&](const Paris::Area &a) {
     switch (a.kind) {
       case Paris::PARK: return C(city().lush[&a - &P.cover[0]] ? GREEN : 0x5c5f48);  // grass, or gravel with lawns in it
       case Paris::GRAVES: return C(0x44603f);
@@ -74,9 +76,33 @@ inline void Chart::build() {
       case Paris::SQUARE: return C(0x6d6455);
       default: return C(0x35333a);
     }
-  });
+  };
+  // the parks first and what lies in them after all of them: a park may belong to another square than its lawns
+  squares(P.cover, ink, [](const Paris::Area &a) { return a.kind != Paris::LAWN && a.kind != Paris::WOOD; });
+  squares(P.cover, ink, [](const Paris::Area &a) { return a.kind == Paris::LAWN || a.kind == Paris::WOOD; });
+  for (int t = 0; t < City::TX * City::TZ; t++) {  // the lanes of the cemeteries
+    const auto &v = city().aisle[t];
+    if (v.empty()) continue;
+    for (auto &e : v) band({e.a, e.b}, e.w, 0, C(0x5b6250));
+    cut({Paris::X0 + (t % City::TX + .5f) * City::TILE, Paris::Z0 + (t / City::TX + .5f) * City::TILE}, City::TILE);
+  }
   squares(P.lake, [&](const Paris::Area &) { return C(WATER); });
-  squares(P.front, [&](const Paris::Area &) { return C(0x2d2b33); });
+  {  // streets for walkers: a thin light line between the houses
+    std::vector<std::vector<int>> of(NX * NZ);
+    for (int i = 0; i < (int)P.walk.size(); i++)
+      if (const auto &w = P.walk[i]; !w.park && w.p.size() > 1)
+        of[clampi((int)((w.p[0].y - Paris::Z0) / SQ), 0, NZ - 1) * NX + clampi((int)((w.p[0].x - Paris::X0) / SQ), 0, NX - 1)].push_back(i);
+    for (auto &v : of) {
+      vec2 lo{1e9f, 1e9f}, hi{-1e9f, -1e9f};
+      for (int i : v) {
+        std::vector<vec2> p;
+        for (vec2 a : P.walk[i].p)
+          if (p.empty() || len(a - p.back()) > .5f) p.push_back(a), lo = {std::min(lo.x, a.x), std::min(lo.y, a.y)}, hi = {std::max(hi.x, a.x), std::max(hi.y, a.y)};
+        if (p.size() > 1) band(p, 1.6f, .3f, C(P.walk[i].steps ? 0x8d6f56 : 0x7d7466));
+      }
+      if (!v.empty()) cut((lo + hi) * .5f, len(hi - lo) * .5f + 5);
+    }
+  }
   {  // the wall round the map
     const float w = 24;
     std::vector<vec2> o{{Paris::X0 + w, Paris::Z0 + w}, {Paris::X1 - w, Paris::Z0 + w}, {Paris::X1 - w, Paris::Z1 - w}, {Paris::X0 + w, Paris::Z1 - w}, {Paris::X0 + w, Paris::Z0 + w}};

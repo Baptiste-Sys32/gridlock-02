@@ -49,6 +49,7 @@ struct City {
   std::vector<House> house;
   std::vector<std::vector<int>> own;     // houses per tile
   std::vector<std::vector<int>> way;     // streets per tile
+  std::vector<std::vector<int>> lane;    // streets for walkers and stairs per tile
   // What the ground is made of, every 2 m: 0 road, 1 pavement, 2 quay, 3 water, 4 and up Paris::Cover.
   static constexpr float SOIL = 2;
   static const int SX = 5120, SZ = 4416;
@@ -56,6 +57,21 @@ struct City {
   std::vector<uint8_t> soil;
   std::vector<char> lush;                // is this park (Paris::cover) mostly grass?
   std::vector<std::vector<Edge>> path;   // edges of the lawns in those, with a path on the outside, per tile
+  std::vector<char> grove;               // a park with trees on its lawns: all but the old formal gardens
+  std::vector<std::vector<Edge>> fence;  // railings round the parks, per tile; left out where a path goes in or out
+  struct Tomb {
+    vec2 p;
+    float yaw, h;
+    uint8_t kind, tone;  // kind: 0 slab, 1 slab with a headstone, 2 slab with a cross, 3 a chapel no larger than a sentry box, 4 a broken column
+  };
+  struct Aisle {
+    vec2 a, b;
+    float w;
+  };
+  std::vector<std::vector<Tomb>> tomb;    // cemeteries, per tile: graves, paved lanes, trees, the wall, the pillars of its gates
+  std::vector<std::vector<Aisle>> aisle;
+  std::vector<std::vector<vec2>> yew, pillar;
+  std::vector<std::vector<Edge>> gwall;
   std::vector<char> outer;  // is this pavement the land all round the town, up to the edge of the map?
   int soilAt(float x, float z) const {
     const int i = (int)floorf((x - Paris::X0) / SOIL), j = (int)floorf((z - Paris::Z0) / SOIL);
@@ -69,9 +85,9 @@ struct City {
       default: return 1;
     }
   }
-  bool lushAt(float x, float z) const {
-    for (size_t i = 0; i < lush.size(); i++)
-      if (const auto &a = paris().cover[i]; lush[i] && x > a.lo.x && x < a.hi.x && z > a.lo.y && z < a.hi.y && Paris::inside(a.p, {x, z})) return true;
+  bool groveAt(float x, float z) const {
+    for (size_t i = 0; i < grove.size(); i++)
+      if (const auto &a = paris().cover[i]; grove[i] && x > a.lo.x && x < a.hi.x && z > a.lo.y && z < a.hi.y && Paris::inside(a.p, {x, z})) return true;
     return false;
   }
   bool green(float x, float z) const {
@@ -162,6 +178,7 @@ struct City {
     float room(vec2 v, vec2 n, float most) const {
       float r = most;
       near(v + n * most, most, [&](const L &l) {
+        if (const vec2 e = l.b - l.a; n.y * e.x - n.x * e.y > .877f * len(e)) return;  // it faces the same way: the front beyond a gentle bend, nothing that stands opposite
         for (vec2 q : {l.a, l.b}) {
           const vec2 d = q - v;
           const float h = dot(n, d);
@@ -226,7 +243,12 @@ struct City {
     std::sort(cuts.begin(), cuts.end());
     cuts.erase(std::unique(cuts.begin(), cuts.end(), [](float a, float b) { return b - a < .5f; }), cuts.end());
     if (cuts.size() > 1 && cuts[0] + all - cuts.back() < .5f) cuts.pop_back();
-    if (cuts.empty()) cuts.push_back(0);
+    if (cuts.empty()) {  // one house all round: it begins in the middle of its longest side, not at a corner
+      int g = 0;
+      for (int i = 1; i < n; i++)
+        if (at[i + 1] - at[i] > at[g + 1] - at[g]) g = i;
+      cuts.push_back((at[g] + at[g + 1]) * .5f);
+    }
     auto spot = [&](float s, int &side) {
       s = fmodf(s + all, all);
       side = (int)(std::upper_bound(at.begin(), at.end(), s) - at.begin()) - 1;
@@ -339,6 +361,269 @@ struct City {
     }
   }
 
+  // The gardens of Paris lie behind iron railings, shut at night. A gate stands wherever a path crosses the line; without one there is no railing.
+  void fences() {
+    const Paris &P = paris();
+    fence.resize((size_t)TX * TZ), gwall.resize((size_t)TX * TZ), pillar.resize((size_t)TX * TZ);
+    auto shut = [&](const Paris::Area &a) {
+      static const char *const OPEN[] = {"CHAMP", "TROCADERO", "ESPLANADE", "AVENUE", "PROMENADE", "PELOUSE", "HALLES", "VILLETTE"};
+      const float size = fabsf(Paris::size(a.p));
+      if (size < 500) return false;
+      const Paris::Place *best = nullptr;
+      float bd = 1e9f;
+      for (auto &q : P.park)
+        if (q.p.x > a.lo.x - 5 && q.p.x < a.hi.x + 5 && q.p.y > a.lo.y - 5 && q.p.y < a.hi.y + 5)
+          if (const float d = fabsf(logf(std::max(1.f, q.size) / size)); d < bd) bd = d, best = &q;
+      if (!best || bd > .9f) return false;
+      const std::string &n = P.name[best->name];
+      for (const char *o : OPEN)
+        if (n.find(o) != std::string::npos) return false;
+      return !n.rfind("SQUARE", 0) || !n.rfind("JARDIN", 0) || !n.rfind("PARC", 0);
+    };
+    for (int c = 0; c < (int)P.cover.size(); c++) {
+      const auto &a = P.cover[c];
+      const bool graves = a.kind == Paris::GRAVES;
+      if (!graves && (a.kind != Paris::PARK || !shut(a))) continue;
+      const int m = (int)a.p.size();
+      struct Gate {
+        vec2 p;
+        float r;
+      };
+      std::vector<Gate> gate;
+      auto turn = [](vec2 p, vec2 q, vec2 r) { return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x); };
+      for (auto &w : P.walk) {
+        for (size_t k = 1; k < w.p.size(); k++) {
+          const vec2 u = w.p[k - 1], v = w.p[k];
+          if (std::max(u.x, v.x) < a.lo.x || std::min(u.x, v.x) > a.hi.x || std::max(u.y, v.y) < a.lo.y || std::min(u.y, v.y) > a.hi.y) continue;
+          for (int i = 0; i < m; i++) {
+            const vec2 p = a.p[i], q = a.p[(i + 1) % m];
+            const float s = turn(u, v, p), t = turn(u, v, q);
+            if ((s > 0) == (t > 0) || (turn(p, q, u) > 0) == (turn(p, q, v) > 0)) continue;
+            gate.push_back({p + (q - p) * (s / (s - t)), w.half() + .8f});
+          }
+        }
+        for (vec2 e : {w.p[0], w.p.back()}) {  // a path that ends just inside goes on to the street
+          if (!Paris::inside(a.p, e)) continue;
+          float bd = 9;
+          vec2 at;
+          for (int i = 0; i < m; i++) {
+            const vec2 p = a.p[i], d = a.p[(i + 1) % m] - p, h = p + d * clampf(dot(e - p, d) / std::max(1e-4f, dot(d, d)), 0, 1);
+            if (len(h - e) < bd) bd = len(h - e), at = h;
+          }
+          if (bd < 9) gate.push_back({at, 2.4f});
+        }
+      }
+      if (graves) {  // the main gate: where a street ends at the wall, else in the middle of the longest side
+        for (auto &q : P.street)
+          for (int e = 0; e < 2; e++) {
+            if (P.node[e ? q.b : q.a].arm.size() != 1) continue;
+            const vec2 v = e ? q.p.back() : q.p[0], u = norm(e ? v - q.p[q.p.size() - 2] : v - q.p[1]);
+            for (float s = 0; s < 32; s += .5f)
+              if (Paris::inside(a.p, v + u * s)) {
+                gate.push_back({v + u * s, 2.6f});
+                break;
+              }
+          }
+        if (gate.empty()) {
+          float best = 0;
+          vec2 at;
+          for (int i = 0; i < m; i++) {
+            const vec2 p = a.p[i], q = a.p[(i + 1) % m], h = (p + q) * .5f, n = norm(vec2{q.y - p.y, p.x - q.x}) * (Paris::size(a.p) > 0 ? 1.6f : -1.6f);
+            if (const float L = len(q - p); L > best && P.zone(h.x + n.x, h.y + n.y) >= 0 && soilAt(h.x + n.x * 1.5f, h.y + n.y * 1.5f) == PAVED) best = L, at = h;
+          }
+          if (best > 6) gate.push_back({at, 2.6f});
+        }
+      }
+      if (gate.empty() && !graves) continue;
+      std::vector<vec2> ends;
+      fenced++, gates += (int)gate.size();
+      const bool ccw = Paris::size(a.p) > 0;
+      std::vector<std::pair<std::array<int, 4>, int>> key;  // the slits that lead to the holes are not part of the edge
+      auto tenth = [](vec2 u, vec2 v) { return std::array<int, 4>{(int)lrintf(u.x * 10), (int)lrintf(u.y * 10), (int)lrintf(v.x * 10), (int)lrintf(v.y * 10)}; };
+      for (int i = 0; i < m; i++) key.push_back({tenth(a.p[i], a.p[(i + 1) % m]), i});
+      std::sort(key.begin(), key.end());
+      for (int i = 0; i < m; i++) {
+        vec2 p = a.p[i], q = a.p[(i + 1) % m];
+        const auto back = std::lower_bound(key.begin(), key.end(), std::make_pair(tenth(q, p), -1));
+        if (back != key.end() && back->first == tenth(q, p)) continue;
+        if (!ccw) std::swap(p, q);
+        const float L = len(q - p);
+        if (L < .4f) continue;
+        const vec2 u = (q - p) * (1 / L), in{-u.y, u.x};
+        const int k = std::max(1, (int)ceilf(L));
+        auto shy = [&](float s) {  // how far a wall steps back there so that people get past between it and the kerb
+          float most = 0;
+          for (float e = std::max(0.f, s - 3); graves && e <= std::min(L, s + 3); e += 1) {
+            float t = 0;
+            const vec2 h = p + u * e - in * 1.6f;
+            while (t < 2.1f && P.zone(h.x + in.x * t, h.y + in.y * t) == Paris::ROAD) t += .3f;
+            most = std::max(most, t);
+          }
+          return most;
+        };
+        float from = -1;
+        for (int j = 0; j <= k; j++) {
+          bool ok = j < k;
+          if (ok) {
+            const vec2 h = p + u * (L * (j + .5f) / k), o = h - in * 1.2f, far = h - in * 2.4f;
+            ok = graves ? P.zone(o.x, o.y) >= Paris::ROAD && P.zone(h.x + in.x, h.y + in.y) >= 0 : P.zone(o.x, o.y) >= 0 && P.zone(h.x + in.x, h.y + in.y) >= 0 && soilAt(far.x, far.y) < COVER;
+            for (auto &g : gate) ok &= len(g.p - h) > g.r;
+            if (graves && ok)
+              for (auto &b : P.span)  // the footpaths of a bridge stay open too
+                if (b.dry && Paris::toLine(P.street[b.street].p, h) < P.street[b.street].hw + P.street[b.street].sw + .3f) ok = false;
+          }
+          const float s = L * j / k;
+          if (ok && from < 0) from = s;
+          if ((!ok || s - from > 6) && from >= 0) {
+            const vec2 e0 = p + u * from + in * (.2f + shy(from)), e1 = p + u * s + in * (.2f + shy(s)), mid = (e0 + e1) * .5f;
+            if (const int t = tileOf(mid.x, mid.y); t >= 0 && s - from > .5f) (graves ? gwall : fence)[t].push_back({e0, e1, c}), fenceLen += s - from, ends.push_back(e0), ends.push_back(e1);
+            from = ok ? s : -1;
+          }
+        }
+      }
+      if (graves) {  // round the corners, where one side has stepped back further than the other
+        std::vector<Edge> all;
+        for (auto &t : gwall)
+          for (auto &e : t)
+            if (e.pad == c) all.push_back(e);
+        for (auto &e : all) {
+          float best = 3.2f;
+          vec2 at{};
+          bool met = false;
+          for (auto &o : all)
+            if (const float w = len(o.a - e.b); &o != &e) {
+              met |= w < .06f;
+              if (w < best) best = w, at = o.a;
+            }
+          bool way = false;
+          for (auto &g : gate) way |= len(g.p - (e.b + at) * .5f) < g.r;
+          if (const int t = tileOf(at.x, at.y); !met && !way && best < 3.2f && t >= 0) gwall[t].push_back({e.b, at, c});
+        }
+      }
+      if (graves)
+        for (auto &b : P.span) {  // the wall goes up to the parapets of a bridge
+          const auto &q = P.street[b.street];
+          if (!b.dry || !Paris::inside(a.p, q.at((b.s0 + b.s1) * .5f))) continue;
+          for (float s : {b.s0, b.s1})
+            for (float g : {-1.f, 1.f}) {
+              vec2 d, at{};
+              const vec2 m = q.at(s, &d), h = m + vec2{-d.y, d.x} * (g * (q.hw + q.sw + .17f));
+              float best = 6;
+              for (vec2 e : ends)
+                if (const float w = len(e - h); w < best && dot(e - h, h - m) > 0) best = w, at = e;
+              if (const int t = tileOf(h.x, h.y); t >= 0 && best > .2f && best < 6) gwall[t].push_back({at, h, 0});
+            }
+        }
+      if (graves)
+        for (auto &g : gate) {  // a pillar on either side of the gate
+          vec2 one{};
+          for (int side = 0; side < 2; side++) {
+            float best = g.r + 3;
+            vec2 at{};
+            for (vec2 e : ends)
+              if (const float d = len(e - g.p); d < best && (!side || dot(e - g.p, one - g.p) < 0)) best = d, at = e;
+            if (best >= g.r + 3) break;
+            if (const int t = tileOf(at.x, at.y); t >= 0) pillar[t].push_back(at);
+            one = at;
+          }
+        }
+    }
+  }
+  // Rows of tombs between paved lanes, laid out along the long axis of each cemetery. No names: they are nobody's.
+  void cemeteries() {
+    const Paris &P = paris();
+    const size_t n = (size_t)TX * TZ;
+    tomb.resize(n), aisle.resize(n), yew.resize(n);
+    static constexpr float AV = 46, LANE = 27, WA = 2.4f, WL = 1.45f, ROW = 3.6f, PITCH = 2.15f;  // avenues and lanes: how far apart, half widths; the rows
+    for (auto &a : P.cover) {
+      if (a.kind != Paris::GRAVES) continue;
+      vec2 c{}, u{1, 0};
+      float sxx = 0, sxy = 0, syy = 0, all = 0;
+      const int m = (int)a.p.size();
+      for (int i = 0; i < m; i++) all += len(a.p[(i + 1) % m] - a.p[i]), c = c + (a.p[i] + a.p[(i + 1) % m]) * (.5f * len(a.p[(i + 1) % m] - a.p[i]));
+      c = c * (1 / std::max(1.f, all));
+      for (int i = 0; i < m; i++) {
+        const vec2 e = a.p[(i + 1) % m] - a.p[i], h = (a.p[i] + a.p[(i + 1) % m]) * .5f - c;
+        const float w = len(e);
+        sxx += w * h.x * h.x, sxy += w * h.x * h.y, syy += w * h.y * h.y;
+      }
+      const float ang = .5f * atan2f(2 * sxy, sxx - syy);
+      u = {cosf(ang), sinf(ang)};
+      const vec2 v{-u.y, u.x};
+      float u0 = 1e9f, u1 = -1e9f, v0 = 1e9f, v1 = -1e9f;
+      for (vec2 q : a.p) u0 = std::min(u0, dot(q - c, u)), u1 = std::max(u1, dot(q - c, u)), v0 = std::min(v0, dot(q - c, v)), v1 = std::max(v1, dot(q - c, v));
+      Rng r(mix(a.lo.x, a.lo.y) | 1);
+      std::vector<const Paris::Walk *> near;
+      for (auto &w : P.walk)
+        for (vec2 q : w.p)
+          if (q.x > a.lo.x - 40 && q.x < a.hi.x + 40 && q.y > a.lo.y - 40 && q.y < a.hi.y + 40) {
+            near.push_back(&w);
+            break;
+          }
+      std::vector<const Paris::Span *> above;
+      for (auto &b : P.span)
+        if (const auto &q = P.street[b.street]; b.dry && Paris::inside(a.p, q.at((b.s0 + b.s1) * .5f))) above.push_back(&b);
+      auto open = [&](vec2 p, float edge, float side) {  // inside by that much, away from other paths and from under the bridge
+        if (p.x < a.lo.x || p.x > a.hi.x || p.y < a.lo.y || p.y > a.hi.y || !Paris::inside(a.p, p) || Paris::toEdge(a.p, p) < edge || P.zone(p.x, p.y) < 0) return false;
+        for (auto *b : above) {
+          const auto &q = P.street[b->street];
+          if (Paris::toLine(q.p, p) < q.hw + q.sw + side) return false;
+        }
+        for (auto *w : near)
+          if (Paris::toLine(w->p, p) < w->half() + side) return false;
+        return true;
+      };
+      auto at = [&](float s, float t) { return c + u * s + v * t; };
+      auto pave = [&](vec2 p, vec2 q, float w) {  // the parts of a lane that lie inside
+        const float L = len(q - p);
+        const int k = std::max(1, (int)(L / 1.5f));
+        int from = -1;
+        for (int j = 0; j <= k; j++) {
+          const vec2 h = p + (q - p) * ((j + .5f) / k);
+          const bool ok = j < k && Paris::inside(a.p, h) && Paris::toEdge(a.p, h) > w + .5f && P.zone(h.x, h.y) >= 0;
+          if (ok && from < 0) from = j;
+          if ((!ok || j - from >= 16) && from >= 0) {
+            const Aisle o{p + (q - p) * ((float)from / k), p + (q - p) * ((float)j / k), w};
+            if (const int t = tileOf((o.a.x + o.b.x) * .5f, (o.a.y + o.b.y) * .5f); t >= 0 && j > from) aisle[t].push_back(o);
+            from = ok ? j : -1;
+          }
+        }
+      };
+      const bool small = Paris::size(a.p) < 3000;
+      const float av0 = u0 + fmodf(u1 - u0, AV) * .5f, la0 = v0 + fmodf(v1 - v0, LANE) * .5f;
+      for (float s = av0 + (small ? AV * .5f : 0); s < u1; s += AV) {
+        pave(at(s, v0), at(s, v1), WA);
+        for (float t = v0 + 4; t < v1; t += 9.5f)
+          for (float g : {-1.f, 1.f}) {
+            const vec2 p = at(s + g * (WA + 1.1f), t + r.r(-.8f, .8f));
+            const float q = t - la0 - LANE * floorf((t - la0) / LANE);
+            if (std::min(q, LANE - q) < WL + 1.2f || !r.chance(.82f) || !open(p, 2.2f, 1.2f)) continue;
+            if (const int k = tileOf(p.x, p.y); k >= 0) yew[k].push_back(p);
+          }
+      }
+      for (float t = la0; t < v1; t += LANE) pave(at(u0, t), at(u1, t), WL);
+      // the graves, feet towards the lane they are reached from
+      for (float s = av0 - AV; s < u1; s += AV)
+        for (float t = la0 - LANE; t < v1; t += LANE) {
+          const float from = t + WL + .5f, to = t + LANE - WL - .5f;
+          const int rows = (int)((to - from) / ROW);
+          const float gap = (to - from - rows * ROW) / std::max(1, rows);
+          for (int k = 0; k < rows; k++)
+            for (float x = s + WA + 2.6f; x < s + AV - WA - 2.4f; x += PITCH) {
+              if (r.chance(.13f)) continue;  // a gap, a bush that has gone
+              const vec2 p = at(x + r.r(-.12f, .12f), from + (k + .5f) * (ROW + gap));
+              if (!open(p, 3.6f, 1.6f)) continue;
+              const float f = r.f();
+              Tomb o{p, atan2f(v.y, v.x) + (k & 1 ? PI : 0) + r.r(-.02f, .02f), r.r(.8f, 1.2f), (uint8_t)(f < .30f ? 0 : f < .66f ? 1 : f < .84f ? 2 : f < .96f ? 3 : 4), (uint8_t)r.i(6)};
+              if (const int g = tileOf(p.x, p.y); g >= 0) tomb[g].push_back(o), tombs++;
+            }
+        }
+    }
+  }
+  int tombs = 0;
+  int fenced = 0, gates = 0;
+  float fenceLen = 0;
+
   void flights() {
     const Paris &P = paris();
     auto dry = [&](vec2 p, float far) {  // no bridge near
@@ -403,7 +688,7 @@ struct City {
       lakeY.push_back(y + CURB + .08f);
     }
     const int n = TX * TZ;
-    tri.resize(n), kerb.resize(n), wall.resize(n), shore.resize(n), own.resize(n), way.resize(n);
+    tri.resize(n), kerb.resize(n), wall.resize(n), shore.resize(n), own.resize(n), way.resize(n), lane.resize(n);
     auto spread = [&](const Tri &t) {
       const float x0 = std::min({t.a.x, t.b.x, t.c.x}), x1 = std::max({t.a.x, t.b.x, t.c.x}), z0 = std::min({t.a.y, t.b.y, t.c.y}), z1 = std::max({t.a.y, t.b.y, t.c.y});
       for (int j = std::max(0, (int)floorf((z0 - Paris::Z0) / TILE)); j <= std::min(TZ - 1, (int)floorf((z1 - Paris::Z0) / TILE)); j++)
@@ -447,12 +732,12 @@ struct City {
           break;
         }
       }
-      lush.assign(P.cover.size(), 0);
+      lush.assign(P.cover.size(), 0), grove.assign(P.cover.size(), 0);
       for (int k : park) {
         const auto &b = P.cover[k];
-        bool f = green_[k] > .45f * fabsf(Paris::size(b.p));
+        bool f = false;
         for (vec2 v : FORMAL) f |= v.x > b.lo.x && v.x < b.hi.x && v.y > b.lo.y && v.y < b.hi.y && Paris::inside(b.p, v);
-        lush[k] = !f;
+        grove[k] = !f, lush[k] = !f && green_[k] < .45f * fabsf(Paris::size(b.p));
       }
       for (int i = 0; i < (int)P.cover.size(); i++) {
         if (in[i] >= 0 && lush[in[i]] && P.cover[i].kind == Paris::LAWN) hedged.push_back(i);
@@ -532,6 +817,8 @@ struct City {
         }
       }
     };
+    fences();
+    cemeteries();
     path.resize(n);
     for (int i : hedged) lines(P.cover[i].p, i, path, false);
     for (size_t i = 0; i < P.pad.size(); i++) lines(P.pad[i].p, (int)i, kerb, true);
@@ -553,6 +840,16 @@ struct City {
         if (const int t = tileOf(q.x, q.y); t >= 0 && t != last && std::find(way[t].begin(), way[t].end(), i) == way[t].end()) way[last = t].push_back(i);
         if (s > P.street[i].len()) break;
       }
+    }
+    for (int i = 0; i < (int)P.walk.size(); i++) {
+      const auto &w = P.walk[i];
+      if (w.park && !w.steps) continue;
+      for (size_t k = 1; k < w.p.size(); k++)
+        for (float s = 0, L = len(w.p[k] - w.p[k - 1]);; s += 20) {
+          const vec2 q = w.p[k - 1] + (w.p[k] - w.p[k - 1]) * (L > 0 ? std::min(s / L, 1.f) : 0);
+          if (const int t = tileOf(q.x, q.y); t >= 0 && std::find(lane[t].begin(), lane[t].end(), i) == lane[t].end()) lane[t].push_back(i);
+          if (s >= L) break;
+        }
     }
   }
 };

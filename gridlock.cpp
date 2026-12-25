@@ -1633,6 +1633,9 @@ void main(){
   } else if(id==32){                               // the whole city from afar: streets, pavements and parks printed on the land from the map
     vec2 p=vP.xz; float v=texture(uPlan,(p-vec2(-5120.,-4416.))/vec2(10240.,8832.)).r,g=texture(uNoise,p*.05).b,l=ns(p*.009),q=ns(p*.041+.3); vec3 road=vec3(.062,.062,.063),pave=vec3(.255,.238,.208),lawn=mix(vec3(.070,.098,.030),vec3(.105,.120,.045),l);
     alb=v<.5?mix(road,pave,smoothstep(.12,.42,v)):mix(pave,lawn,smoothstep(.58,.9,v)); alb*=(.74+.30*l+.22*q)*(.84+.32*g); rough=.94; film=pools(p)*vec3(1.,.5,1.);
+  } else if(id==15&&par>.5){                       // small granite setts in rows, each a little domed and of its own grey
+    vec2 p=vP.xz/.13; float r=floor(p.y); p.x+=.5*mod(r,2.)+.22*h11(r); vec2 c=vec2(floor(p.x),r),f=abs(fract(p)-.5); float k=fg/.13,fd=1.-smoothstep(.25,.9,k),d=.5-max(f.x,f.y),j=mix(1.-smoothstep(.03,.10+k,d),.22,smoothstep(.2,.8,k)),h=mix(.5,h21(c),fd),l=ns(vP.xz*.09),g=texture(uNoise,vP.xz*1.7).b;
+    alb*=(.72+.42*h)*(.74+.40*l)*(.86+.28*g)*mix(vec3(1.05,.99,.92),vec3(.93,.99,1.07),mix(.5,h21(c+5.),fd)); alb*=1.-.55*j; alb*=1.-.3*texture(uWear,vP.xz/9.).a; wet=puddle(vP.xz)*.6; rough=.80; if(hi&&k<.7) N=bump(N,((1.-j)*.6+(1.-dot(f,f)*2.)*.5+g*.15)*close,.007*fd);
   } else if(id==15){                               // hexagonal plaza pavers
     vec2 p=vP.xz/.32; const vec2 s=vec2(1.,1.7320508); vec4 hc=floor(vec4(p,p-vec2(.5,1.))/s.xyxy)+.5; vec4 h=vec4(p-hc.xy*s,p-(hc.zw+.5)*s); vec4 z=dot(h.xy,h.xy)<dot(h.zw,h.zw)?vec4(h.xy,hc.xy):vec4(h.zw,hc.zw+.5);
     vec2 a=abs(z.xy); float d=.5-max(dot(a,s*.5),a.x); float k=fg/.32; float j=mix(clamp((.034-d)/max(k,.02)+.5,0.,1.),.13,smoothstep(.12,.45,k)); float fd=1.-smoothstep(.2,.7,k),l=ns(vP.xz*.06),g=texture(uNoise,vP.xz*1.4).b,q=ns(vP.xz*.27+.1),t=mix(.5,h21(z.zw),fd);
@@ -82602,7 +82605,13 @@ static const std::vector<std::vector<ParisBay>> &parisBays() {
           if (s > b - 2.4f) break;
           vec2 d;
           const vec2 c = q.at(s, &d), p = c + vec2{-d.y, d.x} * (g * (q.hw - 1.08f));
-          if ((w && s > w->s0 - 4 && s < w->s1 + 4) || P.zone(p.x, p.y) != Paris::ROAD) continue;
+          if ((w && s > w->s0 - 4 && s < w->s1 + 4) || P.zone(p.x, p.y) != Paris::ROAD || P.byMouth(p, ParisBay::L * .5f + 2.6f)) continue;  // the way into a street for walkers stays open
+          bool room = true;
+          for (int k = 0; k < 4; k++) {
+            const vec2 e = p + d * (k & 1 ? 2.3f : -2.3f) + vec2{-d.y, d.x} * (k & 2 ? .85f : -.85f);
+            room &= P.zone(e.x, e.y) == Paris::ROAD;
+          }
+          if (!room) continue;  // the kerb bends away or in
           o[i].push_back({{p.x, P.land(p.x, p.y) + .01f, p.y}, atan2f(d.y, d.x) + (back ? PI : 0), back ? -g : g});
         }
       }

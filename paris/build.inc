@@ -103,41 +103,54 @@ struct CityKit {
 
   // ---- the ground ----
   void sheet() {  // the roads, or seen from afar the whole land with its pattern printed on
-    const float cell = look == SHELL ? STEP * 2 : STEP, sub = nr ? 1.6f : look == FAR ? 3.2f : 6.4f;
-    const int n = (int)roundf((x1 - x0) / cell), q = (int)roundf(cell / sub);
+    const float sub = nr ? 1.6f : look == FAR ? 3.2f : 6.4f, base = nr ? STEP : look == FAR ? STEP * 2 : STEP * 4, tol = look == FAR ? .07f : .3f;
     m.st = nr ? asphalt() : S(0x808080, M_PLAN, .92f);
-    std::vector<int> z((q + 1) * (q + 1));
-    for (int b = 0; b < n; b++)
-      for (int a = 0; a < n; a++) {
-        const float xa = x0 + a * cell, zb = z0 + b * cell;
-        bool wet = false, road = false, one = true;
-        for (int j = 0; j <= q; j++)
-          for (int i = 0; i <= q; i++) {
-            const int c = z[j * (q + 1) + i] = P.zone(xa + i * sub, zb + j * sub);
-            wet |= c < Paris::ROAD, road |= c == Paris::ROAD, one &= c == z[0];
-          }
-        if (nr && one && !road && !wet) continue;  // all pavement
-        auto patch = [&](float xs, float zs, float w) {
-          const vec2 c[4] = {{xs, zs}, {xs, zs + w}, {xs + w, zs + w}, {xs + w, zs}};
-          uint32_t v0 = 0;
-          for (int i = 0; i < 4; i++) {
-            float sx, sz;
-            const float y = P.tilt(c[i].x, c[i].y, &sx, &sz);
-            const uint32_t v = m.vert({c[i].x, y, c[i].y}, norm(vec3{-sx, 1, -sz}), c[i]);
-            if (!i) v0 = v;
-          }
-          m.tri(v0, v0 + 1, v0 + 2), m.tri(v0, v0 + 2, v0 + 3);  // along the diagonal the heights are split by
-        };
-        if (!wet) {
-          patch(xa, zb, cell);
-          continue;
+    auto patch = [&](float xs, float zs, float w) {
+      const vec2 c[4] = {{xs, zs}, {xs, zs + w}, {xs + w, zs + w}, {xs + w, zs}};
+      uint32_t v0 = 0;
+      for (int i = 0; i < 4; i++) {
+        float sx, sz;
+        const float y = P.tilt(c[i].x, c[i].y, &sx, &sz);
+        const uint32_t v = m.vert({c[i].x, y, c[i].y}, norm(vec3{-sx, 1, -sz}), c[i]);
+        if (!i) v0 = v;
+      }
+      m.tri(v0, v0 + 1, v0 + 2), m.tri(v0, v0 + 2, v0 + 3);  // along the diagonal the heights are split by
+    };
+    auto plain = [&](float xs, float zs, float w) {  // would one patch do for this square, seen from afar?
+      const float a = P.land(xs, zs), b = P.land(xs, zs + w), c = P.land(xs + w, zs + w), d = P.land(xs + w, zs);
+      const int n = (int)roundf(w / STEP);
+      for (int j = 0; j <= n; j++)
+        for (int i = 0; i <= n; i++) {
+          const float u = (float)i / n, v = (float)j / n;
+          if (fabsf((u > v ? a + (d - a) * u + (c - d) * v : a + (b - a) * v + (c - b) * u) - P.land(xs + u * w, zs + v * w)) > tol) return false;
         }
+      return true;
+    };
+    int z[(16 + 1) * (16 + 1)];
+    auto lay = [&](auto &self, float xa, float zb, float cell) -> void {
+      const int q = (int)roundf(cell / sub);
+      bool wet = false, road = false, one = true;
+      for (int j = 0; j <= q; j++)
+        for (int i = 0; i <= q; i++) {
+          const int c = z[j * (q + 1) + i] = P.zone(xa + i * sub, zb + j * sub);
+          wet |= c < Paris::ROAD, road |= c == Paris::ROAD, one &= c == z[0];
+        }
+      if (nr && one && !road && !wet) return;  // all pavement
+      if (wet ? cell > base * 1.5f : cell > STEP * 1.5f && !plain(xa, zb, cell)) {
+        for (int k = 0; k < 4; k++) self(self, xa + (k & 1) * cell * .5f, zb + (k >> 1) * cell * .5f, cell * .5f);
+      } else if (!wet)
+        patch(xa, zb, cell);
+      else
         for (int j = 0; j < q; j++)
           for (int i = 0; i < q; i++) {
             const int *c = &z[j * (q + 1) + i];
             if (std::min({c[0], c[1], c[q + 1], c[q + 2]}) >= Paris::ROAD) patch(xa + i * sub, zb + j * sub, sub);
           }
-      }
+    };
+    const float top = nr ? base : base * 2;
+    const int n = (int)roundf((x1 - x0) / top);
+    for (int b = 0; b < n; b++)
+      for (int a = 0; a < n; a++) lay(lay, x0 + a * top, z0 + b * top, top);
   }
   void soft() {  // pavements, parks, quays, ponds
     static const std::function<float(vec2)> no;
@@ -453,8 +466,8 @@ struct CityKit {
   // ---- bridges: a stone deck on low arches ----
   void bridge(const Paris::Span &b) {
     const Paris::Street &q = P.street[b.street];
-    const float L = b.s1 - b.s0, w = P.level(q.at((b.s0 + b.s1) * .5f).x, q.at((b.s0 + b.s1) * .5f).y), clear_ = std::min(b.y0, b.y1) - w;
-    const bool arched = clear_ > 4.5f && L > 24;
+    const float L = b.s1 - b.s0, w = b.dry ? P.land(q.at((b.s0 + b.s1) * .5f).x, q.at((b.s0 + b.s1) * .5f).y) : P.level(q.at((b.s0 + b.s1) * .5f).x, q.at((b.s0 + b.s1) * .5f).y), clear_ = std::min(b.y0, b.y1) - w;
+    const bool arched = clear_ > 4.5f && L > 24 && !b.dry;
     const int arcs = arched ? std::max(1, (int)roundf(L / 34)) : 1, parts = std::max(1, (int)ceilf(L / (nr ? 4 : look == FAR ? 6 : 14)));
     const float hw = q.hw, W = q.hw + q.sw, spring = std::max(w + .8f, std::min(b.y0, b.y1) - 6.f);
     auto under = [&](float s) {  // the curve of the arches
@@ -489,7 +502,7 @@ struct CityKit {
         const float yp = 1.0f, T = .34f;
         for (float g : {1.f, -1.f}) {
           const Cut &u = g > 0 ? prev : c, &v = g > 0 ? c : prev;  // so that the outside faces away
-          m.st = lime(.95f);
+          m.st = b.dry ? S(0x4d6f7a, M_METAL, .55f, 0, .5f) : lime(.95f);
           // outside, inside and top of the parapet; below it the face of the bridge down to its arches
           m.quad(at(v, g * (W + T), v.lo), at(u, g * (W + T), u.lo), at(u, g * (W + T), u.y + yp), at(v, g * (W + T), v.y + yp));
           if (look == SHELL) continue;
@@ -498,7 +511,7 @@ struct CityKit {
           m.quad(at(v, g * (W + T + .05f), v.y + yp), at(u, g * (W + T + .05f), u.y + yp), at(u, g * (W - .05f), u.y + yp), at(v, g * (W - .05f), v.y + yp));
           if (nr) m.quad(at(v, g * hw, v.y - .05f), at(u, g * hw, u.y - .05f), at(u, g * hw, u.y + CURB + .02f), at(v, g * hw, v.y + CURB + .02f));
         }
-        m.st = lime(.62f);
+        m.st = b.dry ? S(0x3c5761, M_METAL, .6f, 0, .5f) : lime(.62f);
         if (look != SHELL) m.quad(at(prev, W + T, prev.lo), at(c, W + T, c.lo), at(c, -W - T, c.lo), at(prev, -W - T, prev.lo));
         if (nr) {
           const vec2 e = c.c - prev.c, mid = (c.c + prev.c) * .5f;
@@ -516,6 +529,30 @@ struct CityKit {
       }
       prev = c;
     }
+    if (b.dry && look != SHELL)  // a steel viaduct: rows of iron columns under a cross beam
+      for (int i = 1, rows = std::max(2, (int)roundf(L / 15)); i < rows; i++) {
+        vec2 d;
+        const float s = b.s0 + L * i / rows;
+        const vec2 c = q.at(s, &d), n{-d.y, d.x};
+        if (!mine(c)) continue;
+        const float yaw = atan2f(d.y, d.x), top = b.y(s) - .95f;
+        if (top - P.land(c.x, c.y) < 1.6f) continue;
+        const mat4 X = m.X;
+        m.X = mAt({c.x, 0, c.y}, yaw);
+        m.st = S(0x3c5761, M_METAL, .6f, 0, .5f);
+        m.bbox({-.22f, top - .55f, -W - .2f}, {.22f, top + .05f, W + .2f}, 4);
+        m.X = X;
+        for (int g = -1; g <= 1; g++) {
+          const vec2 p = c + n * (g * (W - .6f));
+          const float y = P.land(p.x, p.y) + CURB;
+          m.st = S(0x4d6f7a, M_METAL, .55f, 0, .5f);
+          m.cyl({p.x, y + .5f, p.y}, {p.x, top - .5f, p.y}, .2f, .16f, nr ? 10 : 6);
+          m.cyl({p.x, top - .85f, p.y}, {p.x, top - .5f, p.y}, .17f, .34f, nr ? 10 : 6);
+          m.st = granite(.95f);
+          m.bbox({p.x - .45f, y - .5f, p.y - .45f}, {p.x + .45f, y + .5f, p.y + .45f}, 4);
+          if (nr) k.solid(SOL_BOX, {p.x, 0, p.y}, {.4f, 0, .4f}, 0, y - .5f, top, top, SF_CONCRETE);
+        }
+      }
     if (arched && look != SHELL)
       for (int i = 1; i < arcs; i++) {
         vec2 d;
@@ -685,6 +722,249 @@ struct CityKit {
     m.tri(v, v + 1, v + 2), m.tri(v, v + 2, v + 3);
   }
 
+  // ---- streets for walkers: setts, stairs with a handrail, posts that keep the cars out ----
+  static Finish setts() { return S(0x8f897f, M_PAVER, .85f, 0, 1); }
+  void alley(int i) {
+    const Paris::Walk &w = P.walk[i];
+    std::vector<vec2> p;
+    for (vec2 q : w.p)
+      if (p.empty() || len(q - p.back()) > .3f) p.push_back(q);
+    if (p.size() < 2) return;
+    std::vector<float> d{0};
+    for (size_t k = 1; k < p.size(); k++) d.push_back(d[k - 1] + len(p[k] - p[k - 1]));
+    auto at = [&](float s, vec2 *u) {
+      size_t k = 1;
+      while (k + 1 < p.size() && d[k] < s) k++;
+      const vec2 e = (p[k] - p[k - 1]) * (1 / (d[k] - d[k - 1]));
+      if (u) *u = e;
+      return p[k - 1] + e * (s - d[k - 1]);
+    };
+    std::vector<vec2> side(p.size());  // across, at the bends halfway between the two parts
+    for (size_t k = 0; k < p.size(); k++) {
+      const vec2 a = k ? norm(p[k] - p[k - 1]) : norm(p[1] - p[0]), b = k + 1 < p.size() ? norm(p[k + 1] - p[k]) : a, n = a + b;
+      const float L = len(n);
+      side[k] = L < .5f ? vec2{-a.y, a.x} : vec2{-n.y, n.x} * (1 / L * std::min(1.6f, 2 / L));
+    }
+    const float H = w.half(), L = d.back();
+    auto free = [&](float s, float margin) {  // is it all pavement here, and the kerb some way off?
+      vec2 u;
+      const vec2 c = at(clampf(s, 0, L), &u), n = vec2{-u.y, u.x} * H;
+      for (vec2 q : {c + n, c - n, c + u * margin, c - u * margin})
+        if (P.zone(q.x, q.y) < 0) return false;
+      return true;
+    };
+    auto across = [&](float s, float v) {
+      size_t k = 1;
+      while (k + 1 < p.size() && d[k] < s) k++;
+      const float t = (s - d[k - 1]) / (d[k] - d[k - 1]);
+      return p[k - 1] + (p[k] - p[k - 1]) * t + (side[k - 1] + (side[k] - side[k - 1]) * t) * v;
+    };
+    const float margin = w.steps ? 1.3f : 2.4f;
+    if (!w.steps) {
+      m.st = setts();
+      for (size_t k = 1; k < p.size(); k++) {  // runs of open pavement within each straight part
+        float from = -1;
+        const int n = std::max(1, (int)ceilf((d[k] - d[k - 1]) / 1.2f));
+        for (int j = 0; j <= n; j++) {
+          const float a = lerp(d[k - 1], d[k], (float)j / n), b = lerp(d[k - 1], d[k], (j + 1.f) / n);
+          const bool ok = j < n && free((a + b) * .5f, margin) && mine(at((a + b) * .5f, nullptr));
+          if (ok && from < 0) from = a;
+          if (!ok && from >= 0) quadOn(across(from, -H), across(from, H), across(a, H), across(a, -H), CURB + .065f), from = -1;
+        }
+      }
+      return;
+    }
+    // Stairs: a riser wherever the land has gone up or down by one step, so that the treads are as deep as the slope wants them.
+    const float R = .16f;
+    auto land = [&](float s) { const vec2 q = at(s, nullptr); return P.land(q.x, q.y); };
+    auto box = [&](float a, float b, float top, float h) {
+      const vec2 A = across(a, -h), B = across(a, h), C_ = across(b, h), D = across(b, -h), mid = (A + C_) * .5f;
+      if (!mine(mid)) return;
+      const float lo = std::min({P.land(A.x, A.y), P.land(B.x, B.y), P.land(C_.x, C_.y), P.land(D.x, D.y)}) + CURB - .05f;
+      auto v = [](vec2 q, float y) { return vec3{q.x, y, q.y}; };
+      m.st = lime(.95f);
+      m.quad(v(B, top), v(C_, top), v(D, top), v(A, top));
+      m.st = lime(.78f);
+      m.quad(v(B, lo), v(A, lo), v(A, top), v(B, top)), m.quad(v(D, lo), v(C_, lo), v(C_, top), v(D, top));
+      m.st = lime(.84f);
+      m.quad(v(C_, lo), v(B, lo), v(B, top), v(C_, top)), m.quad(v(A, lo), v(D, lo), v(D, top), v(A, top));
+      vec2 u;
+      at((a + b) * .5f, &u);
+      if (nr) k.solid(SOL_BOX, {mid.x, 0, mid.y}, {(b - a) * .5f, 0, h}, atan2f(u.y, u.x), lo - .2f, top, top, SF_CONCRETE);
+    };
+    for (float s = 0; s < L;) {  // each stretch between two kerbs
+      while (s < L && !free(s, margin)) s += .25f;
+      const float s0 = s;
+      while (s < L && free(s, margin)) s += .25f;
+      const float s1 = std::min(s, L);
+      if (s1 - s0 < 1.5f) continue;
+      float level = land(s0), from = s0, climb = 0;
+      for (float t = s0; t < s1; t += .05f) {
+        const float y = land(t);
+        if (const float e = y - level; fabsf(e) >= R * .5f) {
+          if (t - from > .04f && climb > 0) box(from, t, level + CURB + R * .5f + .02f, H);
+          level += e > 0 ? R : -R, from = t, climb += R;
+        }
+      }
+      if (climb < .9f) continue;
+      // a handrail down the middle, in straight pieces
+      std::function<void(float, float, int)> rail = [&](float a, float b, int deep) {
+        if (b - a < 1.6f) return;
+        float off = 0;
+        vec2 ua, ub;
+        const vec2 A = at(a, &ua), B = at(b, &ub);
+        const float ya = land(a), yb = land(b);
+        for (int j = 1; j < 8; j++) {
+          const vec2 q = at(lerp(a, b, j / 8.f), nullptr);
+          off = std::max({off, fabsf(land(lerp(a, b, j / 8.f)) - lerp(ya, yb, j / 8.f)), len(q - (A + (B - A) * (j / 8.f)))});
+        }
+        if (off > .10f && deep < 5) return rail(a, (a + b) * .5f - .1f, deep + 1), rail((a + b) * .5f + .1f, b, deep + 1);
+        if (off > .16f || !mine((A + B) * .5f)) return;
+        const vec3 lo{A.x, ya + CURB + 1.04f, A.y}, hi{B.x, yb + CURB + 1.04f, B.y};
+        k.pipeRail(ya > yb ? lo : hi, ya > yb ? hi : lo, .03f, S(0x2c4034, M_METAL, .5f, 0, .5f), "Handrail", 2.2f);
+      };
+      const int n = std::max(1, (int)roundf((s1 - s0 - 1) / 13));
+      if (nr)
+        for (int j = 0; j < n; j++) rail(lerp(s0 + .5f, s1 - .5f, (float)j / n) + (j ? .7f : 0), lerp(s0 + .5f, s1 - .5f, (j + 1.f) / n) - (j + 1 < n ? .7f : 0), 0);
+    }
+  }
+  void railings(int t) {  // round a park: a low stone wall, iron bars on it, a post every few metres
+    for (auto &e : C.fence[t]) {
+      const vec2 d = e.b - e.a;
+      const float L = len(d), H = 1.75f, W = .09f, PL = .32f;
+      const vec2 u = d * (1 / L), n = vec2{-u.y, u.x} * W;
+      const float ya = P.land(e.a.x, e.a.y) + CURB, yb = P.land(e.b.x, e.b.y) + CURB;
+      auto v = [](vec2 p, float y) { return vec3{p.x, y, p.y}; };
+      if (nr) {
+        m.st = lime(.86f);
+        m.quad(v(e.b + n, yb - .3f), v(e.a + n, ya - .3f), v(e.a + n, ya + PL), v(e.b + n, yb + PL));
+        m.quad(v(e.a - n, ya - .3f), v(e.b - n, yb - .3f), v(e.b - n, yb + PL), v(e.a - n, ya + PL));
+        m.quad(v(e.a - n, ya + PL), v(e.b - n, yb + PL), v(e.b + n, yb + PL), v(e.a + n, ya + PL));
+        m.quad(v(e.a + n, ya - .3f), v(e.a - n, ya - .3f), v(e.a - n, ya + PL), v(e.a + n, ya + PL));
+        m.quad(v(e.b - n, yb - .3f), v(e.b + n, yb - .3f), v(e.b + n, yb + PL), v(e.b - n, yb + PL));
+        m.st = S(0x22332a, M_METAL, .5f, 0, .5f);
+        for (vec2 p : {e.a, e.b}) {
+          const float y = P.land(p.x, p.y) + CURB + PL;
+          m.cyl(v(p, y), v(p, y + H + .08f), .03f, .03f, 6);
+          m.ball(v(p, y + H + .11f), {.045f, .055f, .045f}, 6, 4);
+        }
+        k.solid(SOL_BOX, v((e.a + e.b) * .5f, 0), {L * .5f, 0, W}, atan2f(u.y, u.x), std::min(ya, yb) - .3f, std::max(ya, yb) + PL + H, std::max(ya, yb) + PL + H, SF_METAL, true);
+      }
+      m.st = S(0x22332a, M_FENCE, .5f, 0, 1);
+      m.quadUV(v(e.a, ya + PL), v(e.b, yb + PL), v(e.b, yb + PL + H), v(e.a, ya + PL + H), {0, 0, L, .84f});
+    }
+  }
+  void graves(int t) {
+    static const unsigned STONE[6] = {0x9c9a94, 0x86857f, 0xb1aa9b, 0x6f706e, 0xa39a88, 0x5c5f60};
+    if (nr) {
+      m.st = setts();
+      for (auto &e : C.aisle[t]) {
+        const vec2 u = norm(e.b - e.a), n = vec2{-u.y, u.x} * e.w;
+        quadOn(e.a - n, e.a + n, e.b + n, e.b - n, CURB + (e.w > 2 ? .05f : .035f));
+      }
+    }
+    const mat4 was = m.X;
+    for (auto &o : C.tomb[t]) {
+      if (!nr && o.kind != 3) continue;
+      const vec3 p = on(o.p, CURB);
+      const vec3 col = rgb(STONE[o.tone]);
+      m.X = mAt(p, o.yaw);  // +x to the feet
+      m.st = S(col, M_STONE, .8f, 0, .9f);
+      const float w = .52f;
+      if (o.kind == 3) {  // a chapel: four walls, a door, a steep roof with a cross
+        const float H = 1.95f * o.h, W = .68f, D = .88f;
+        m.bbox({-D, -.4f, -W}, {D, H, W}, 4 | 8);
+        m.st = S(col * .72f, M_STONE, .75f, 0, .6f);
+        const float top = H + .62f;
+        m.quad({D + .06f, H, W + .06f}, {-D - .06f, H, W + .06f}, {-D - .06f, top, 0}, {D + .06f, top, 0});
+        m.quad({-D - .06f, H, -W - .06f}, {D + .06f, H, -W - .06f}, {D + .06f, top, 0}, {-D - .06f, top, 0});
+        m.st = S(col, M_STONE, .8f, 0, .9f);
+        for (float g : {1.f, -1.f}) {
+          const uint32_t i = m.vert({g * D, H, -g * W}, {g, 0, 0}, {0, 0});
+          m.vert({g * D, H, g * W}, {g, 0, 0}, {1, 0}), m.vert({g * D, top, 0}, {g, 0, 0}, {.5f, 1});
+          m.tri(i, i + 2, i + 1);
+        }
+        if (nr) {
+          m.st = S(0x2c3a33, M_METAL, .6f, 0, .4f);
+          m.bbox({D - .02f, .1f, -.34f}, {D + .02f, H * .82f, .34f}, 4 | 8);
+          m.st = S(col, M_STONE, .8f, 0, .9f);
+          m.bbox({-.05f, top - .05f, -.05f}, {.05f, top + .5f, .05f}, 4 | 8), m.bbox({-.04f, top + .22f, -.17f}, {.04f, top + .31f, .17f}, 4);
+          k.solid(SOL_BOX, p, {D, 0, W}, o.yaw, p.y - .4f, p.y + H, p.y + H, SF_CONCRETE);
+        }
+        continue;
+      }
+      const float hs = .22f + .16f * (o.tone % 3), L = .98f;
+      m.bbox({-L, -.35f, -w}, {L, hs, w}, 4 | 8);
+      k.solid(SOL_BOX, p, {L, 0, w}, o.yaw, p.y - .35f, p.y + hs, p.y + hs, SF_CONCRETE);
+      const vec3 head = p + yawDir(o.yaw) * (-L + .1f);
+      if (o.kind == 1) {
+        const float H = hs + .72f * o.h;
+        m.st = S(col * .92f, M_STONE, .7f, 0, .9f);
+        m.bbox({-L, hs, -w * .92f}, {-L + .16f, H, w * .92f}, 4 | 8);
+        m.bbox({-L, H, -w * .6f}, {-L + .16f, H + .12f, w * .6f}, 4 | 8);
+        k.solid(SOL_BOX, head, {.08f, 0, w * .92f}, o.yaw, p.y, p.y + H, p.y + H, SF_CONCRETE, true);
+      } else if (o.kind == 2) {
+        const float H = hs + 1.0f * o.h;
+        m.bbox({-L + .02f, hs, -.075f}, {-L + .16f, H, .075f}, 4 | 8), m.bbox({-L + .03f, H - .42f, -.30f}, {-L + .15f, H - .28f, .30f}, 4 | 8);
+        k.solid(SOL_BOX, head, {.08f, 0, .12f}, o.yaw, p.y, p.y + H, p.y + H, SF_CONCRETE, true);
+      } else if (o.kind == 4) {
+        m.cyl({-L + .3f, hs, 0}, {-L + .3f, hs + 1.1f * o.h, 0}, .17f, .14f, 9);
+        k.solid(SOL_BOX, p + yawDir(o.yaw) * (-L + .3f), {.13f, 0, .13f}, o.yaw, p.y, p.y + hs + 1.1f * o.h, p.y + hs + 1.1f * o.h, SF_CONCRETE, true);
+      }
+    }
+    m.X = was;
+    auto v = [](vec2 p, float y) { return vec3{p.x, y, p.y}; };
+    for (auto &e : C.gwall[t]) {  // rubble stone under a coping
+      const vec2 d = e.b - e.a;
+      const float L = len(d), W = .19f, H = 2.45f;
+      const vec2 u = d * (1 / L), n = vec2{-u.y, u.x} * W, o = n * 1.35f;
+      const float ya = P.land(e.a.x, e.a.y) + CURB, yb = P.land(e.b.x, e.b.y) + CURB;
+      m.st = lime(.74f);
+      m.quad(v(e.b + n, yb - 1), v(e.a + n, ya - 1), v(e.a + n, ya + H), v(e.b + n, yb + H));
+      m.quad(v(e.a - n, ya - 1), v(e.b - n, yb - 1), v(e.b - n, yb + H), v(e.a - n, ya + H));
+      m.quad(v(e.a + n, ya - 1), v(e.a - n, ya - 1), v(e.a - n, ya + H), v(e.a + n, ya + H));
+      m.quad(v(e.b - n, yb - 1), v(e.b + n, yb - 1), v(e.b + n, yb + H), v(e.b - n, yb + H));
+      m.st = granite(.95f);
+      m.quad(v(e.a - o, ya + H), v(e.b - o, yb + H), v(e.b, yb + H + .16f), v(e.a, ya + H + .16f));
+      m.quad(v(e.b + o, yb + H), v(e.a + o, ya + H), v(e.a, ya + H + .16f), v(e.b, yb + H + .16f));
+      if (nr) k.solid(SOL_BOX, v((e.a + e.b) * .5f, 0), {L * .5f, 0, W}, atan2f(u.y, u.x), std::min(ya, yb) - 1, std::max(ya, yb) + H, std::max(ya, yb) + H, SF_CONCRETE);
+    }
+    for (vec2 q : C.pillar[t]) {
+      const vec3 p = on(q, CURB);
+      m.st = lime(.9f);
+      m.bbox(p + vec3{-.4f, -.6f, -.4f}, p + vec3{.4f, 3.1f, .4f}, 4 | 8);
+      m.st = granite(1.05f);
+      m.bbox(p + vec3{-.5f, 3.1f, -.5f}, p + vec3{.5f, 3.28f, .5f});
+      m.ball(p + vec3{0, 3.5f, 0}, {.24f, .24f, .24f}, 10, 6);
+      if (nr) k.solid(SOL_BOX, p, {.4f, 0, .4f}, 0, p.y - .6f, p.y + 3.3f, p.y + 3.3f, SF_CONCRETE);
+    }
+    Rng r(t * 91 + 13);
+    for (vec2 q : C.yew[t]) {
+      const float turn = r.r(0, 6), w = r.r(2.6f, 3.6f), h = r.r(8, 11);
+      const int kind = r.i(3);
+      const vec3 leaf = leaves(r), p = on(q, CURB);
+      if (nr) k.prop(PR_TREE_A + kind, p, turn); else tree(p, w, h, leaf, turn);
+    }
+  }
+  void posts(const Paris::Mouth &o) {  // a row of iron posts behind the kerb
+    const Paris::Walk &w = P.walk[o.walk];
+    if (w.steps) return;
+    const vec2 n{-o.d.y, o.d.x};
+    for (float v : {-2.1f, -.7f, .7f, 2.1f}) {
+      vec2 q = o.p + n * v - o.d * 2.f;
+      bool ok = false;
+      for (float s = 0; s < 4.5f && !ok; s += .1f)
+        if (const vec2 e = q + o.d * s; P.zone(e.x, e.y) >= 0) q = e + o.d * .4f, ok = true;
+      if (!ok || !mine(q) || P.zone(q.x, q.y) < 0) continue;
+      const vec3 b = on(q, CURB);
+      m.st = S(0x3a2f28, M_METAL, .55f, 0, .6f);
+      m.cyl(b, b + vec3{0, .74f, 0}, .038f, .038f, 8);
+      m.cyl(b, b + vec3{0, .10f, 0}, .055f, .045f, 8);
+      m.ball(b + vec3{0, .77f, 0}, {.05f, .05f, .05f}, 8, 6);
+      k.solid(SOL_BOX, b, {.05f, 0, .05f}, 0, b.y - .1f, b.y + .8f, b.y + .8f, SF_METAL, true);
+    }
+  }
+
   // ---- lines on the road, lamps, trees, lights ----
   void street(int i) {
     const Paris::Street &q = P.street[i];
@@ -773,6 +1053,7 @@ struct CityKit {
       const vec2 c = q.at(s, &d), nn{-d.y, d.x}, p = c + nn * (g * (q.hw + in));
       if (!mine(p)) return;
       const bool deck = over(s);
+      if (!deck && P.byMouth(p, kind == PR_LAMP ? 3.2f : 4.2f)) return;  // clear of a street for walkers
       if (!deck && (P.zone(p.x, p.y) < 0 || P.zone(p.x + nn.x * g * .5f, p.y + nn.y * g * .5f) < 0)) return;
       if (deck && kind != PR_LAMP) return;
       const vec2 o = nn * -g;
@@ -844,14 +1125,21 @@ struct CityKit {
   void woods(int t) {  // trees on the open land outside the last streets, and in the parks of which the plan says little
     const float bx = Paris::X0 + (t % City::TX) * City::TILE, bz = Paris::Z0 + (t / City::TX) * City::TILE;
     Rng r(t * 77 + 5);
-    for (int i = 0; i < 25; i++) {
-      const float x = bx + (i % 5 + r.r(.1f, .9f)) * City::TILE / 5, z = bz + (i / 5 + r.r(.1f, .9f)) * City::TILE / 5, h = r.r(7.5f, 11), w = r.r(2.6f, 3.8f), turn = r.r(0, 6);
+    const bool edge = [&] { const int p = P.zone(bx + 64, bz + 64); return p >= 0 && p < (int)C.outer.size() && C.outer[p]; }();
+    const int N = edge ? 5 : 8;
+    for (int i = 0; i < N * N; i++) {
+      const float x = bx + (i % N + r.r(.1f, .9f)) * City::TILE / N, z = bz + (i / N + r.r(.1f, .9f)) * City::TILE / N, h = r.r(7.5f, 11), w = r.r(2.6f, 3.8f), turn = r.r(0, 6);
       const int kind = r.i(3);
       const vec3 leaf = leaves(r);
       bool ok = x > Paris::X0 + WALLED + 5 && x < Paris::X1 - WALLED - 5 && z > Paris::Z0 + WALLED + 5 && z < Paris::Z1 - WALLED - 5;
-      for (int k = 0; k < 9 && ok; k++) ok = C.soilAt(x + (k % 3 - 1) * 8, z + (k / 3 - 1) * 8) == City::COVER + Paris::LAWN;
+      const float far = edge ? 8 : 3;
+      for (int k = 0; k < 9 && ok; k++) {
+        const int g = C.soilAt(x + (k % 3 - 1) * far, z + (k / 3 - 1) * far);
+        ok = g == City::COVER + Paris::LAWN || g == City::COVER + Paris::WOOD;
+      }
+      if (!edge && ok && r.chance(C.soilAt(x, z) == City::COVER + Paris::WOOD ? 0 : .35f)) ok = false;  // lawns to lie on
       const int pad = ok ? P.zone(x, z) : -1;
-      if (pad < 0 || pad >= (int)C.outer.size() || (!C.outer[pad] && !C.lushAt(x, z))) continue;
+      if (pad < 0 || pad >= (int)C.outer.size() || (!C.outer[pad] && !C.groveAt(x, z))) continue;
       const vec3 p{x, P.land(x, z) + CURB, z};
       if (nr) k.prop(PR_TREE_A + kind, p, turn); else tree(p, w, h, leaf, turn);
     }
@@ -937,6 +1225,7 @@ struct CityKit {
     water();
     for (int t : tiles) {
       if (nr) kerbs(t);
+      if (look != SHELL) railings(t), graves(t);
       quays(t);
       for (int h : C.own[t]) house(C.house[h]);
     }
@@ -954,6 +1243,15 @@ struct CityKit {
     std::sort(seen.begin(), seen.end());
     seen.erase(std::unique(seen.begin(), seen.end()), seen.end());
     for (int s : seen) street(s);
+    std::vector<int> foot;
+    for (int j = std::max(0, tz - 1); j <= std::min(City::TZ - 1, tz + 1); j++)
+      for (int i = std::max(0, tx - 1); i <= std::min(City::TX - 1, tx + 1); i++) {
+        foot.insert(foot.end(), C.lane[j * City::TX + i].begin(), C.lane[j * City::TX + i].end());
+        for (int o : P.mouthIn[j * Paris::MX + i]) posts(P.mouth[o]);
+      }
+    std::sort(foot.begin(), foot.end());
+    foot.erase(std::unique(foot.begin(), foot.end()), foot.end());
+    for (int s : foot) alley(s);
     std::vector<RoadMap::Post> posts;
     for (int j = 0; j < (int)P.node.size(); j++)
       if (const vec2 p = P.node[j].p; P.node[j].signal && p.x > x0 - 60 && p.x < x1 + 60 && p.y > z0 - 60 && p.y < z1 + 60) {

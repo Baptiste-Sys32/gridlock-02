@@ -50,7 +50,7 @@ def sharpen(p, most=2.2):  # the grid cuts corners by up to a metre: puts them b
             if s > most or l0 < s * 1.6 or l1 < s * 1.6: continue
             u, v = (b[0] - a[0], b[1] - a[1]), (d[0] - c[0], d[1] - c[1])
             cr = u[0] * v[1] - u[1] * v[0]
-            if abs(cr) < .3 * l0 * l1: continue
+            if abs(cr) < .3 * l0 * l1 or u[0] * v[0] + u[1] * v[1] < -.62 * l0 * l1: continue  # a narrow tip stays blunt
             t = ((c[0] - a[0]) * v[1] - (c[1] - a[1]) * v[0]) / cr
             x = (a[0] + u[0] * t, a[1] + u[1] * t)
             if math.dist(x, b) > 2.4 or math.dist(x, c) > 2.4 or t < .3: continue

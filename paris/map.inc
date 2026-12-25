@@ -38,6 +38,11 @@ struct Paris {
     int name;
     bool steps, park;
     std::vector<vec2> p;
+    float half() const { return park ? 1.1f : steps ? 1.6f : 2.2f; }  // of what is paved or stepped
+  };
+  struct Mouth {  // where a street for walkers begins: on the kerb of a road, d leads into it
+    vec2 p, d;
+    int walk;
   };
   struct Area {
     std::vector<vec2> p;
@@ -54,6 +59,7 @@ struct Paris {
   struct Span {  // where a street leaves the land: from s0 to s1 it lies on a bridge
     int street;
     float s0, s1, y0, y1, rise;
+    bool dry = false;  // it leads over land
     float y(float s) const {
       const float u = sat((s - s0) / (s1 - s0));
       return lerp(y0, y1, u) + 4 * u * (1 - u) * rise;
@@ -65,6 +71,8 @@ struct Paris {
   std::vector<Street> street;
   std::vector<std::pair<int, int>> ban;  // from one street into another at a junction where the plan allows no such turn
   std::vector<Walk> walk;
+  std::vector<Mouth> mouth;
+  std::vector<std::vector<int>> mouthIn;  // per square of 128 m
   std::vector<Area> pad, trench, river, quay, front, cover, lake;
   std::vector<Place> park, hospital, police;
   std::vector<Span> span;
@@ -121,10 +129,11 @@ struct Paris {
   };
 
   // ---- the ground ----
-  // Heights every 12.8 m, each square split along the same diagonal, so that what is drawn and what is stood on are one and the same.
-  static constexpr float STEP = 12.8f;
-  static const int GX = 801, GZ = 691;
+  // Heights every 6.4 m, each square split along the same diagonal, so that what is drawn and what is stood on are one and the same.
+  static constexpr float STEP = 6.4f;
+  static const int GX = 1601, GZ = 1381;
   std::vector<float> g;
+  std::vector<char> still;  // these points lie at the edge of a pond and must not move any more
   float tilt(float x, float z, float *sx, float *sz) const {
     const float u = clampf((x - X0) / STEP, 0, GX - 1.001f), v = clampf((z - Z0) / STEP, 0, GZ - 1.001f);
     const int i = (int)u, j = (int)v;
@@ -270,7 +279,9 @@ struct Paris {
     suburbs();
     bends();
     corners();
+    quarry();
     ponds();
+    grade();
     for (int n = r.num(1); n > 0; n--) {
       Place p;
       p.name = r.num(6);
@@ -294,6 +305,46 @@ struct Paris {
     waters();
     bridges();
     junctions();
+    mouths();
+  }
+  static constexpr float MS = 128;
+  static const int MX = 80, MZ = 69;
+  void mouths() {
+    mouthIn.resize((size_t)MX * MZ);
+    for (int i = 0; i < (int)walk.size(); i++) {
+      const auto &w = walk[i];
+      if (w.park) continue;
+      for (size_t k = 1; k < w.p.size(); k++) {
+        const vec2 e = w.p[k] - w.p[k - 1];
+        const float L = len(e);
+        if (L < .1f) continue;
+        const vec2 u = e * (1 / L);
+        auto road = [&](float s) { const vec2 q = w.p[k - 1] + u * s; return zone(q.x, q.y) == ROAD; };
+        bool was = road(0);
+        for (float s = .5f; s < L + .5f; s += .5f) {
+          const bool now = road(std::min(s, L));
+          if (now != was) {
+            float a = s - .5f, b = std::min(s, L);
+            for (int n = 0; n < 5; n++) (road((a + b) * .5f) == was ? a : b) = (a + b) * .5f;
+            const Mouth m{w.p[k - 1] + u * b, was ? u : u * -1.f, i};
+            const vec2 in = m.p + m.d * 1.5f, out = m.p - m.d * 1.5f;
+            if (zone(in.x, in.y) >= 0 && zone(out.x, out.y) == ROAD && fabsf(m.p.x) < X1 && fabsf(m.p.y) < Z1) {
+              mouthIn[(size_t)clampf((m.p.y - Z0) / MS, 0, MZ - 1) * MX + (size_t)clampf((m.p.x - X0) / MS, 0, MX - 1)].push_back((int)mouth.size());
+              mouth.push_back(m);
+            }
+          }
+          was = now;
+        }
+      }
+    }
+  }
+  bool byMouth(vec2 p, float r) const {  // is there one within r of p?
+    const int i0 = (int)floorf((p.x - r - X0) / MS), i1 = (int)floorf((p.x + r - X0) / MS), j0 = (int)floorf((p.y - r - Z0) / MS), j1 = (int)floorf((p.y + r - Z0) / MS);
+    for (int j = std::max(0, j0); j <= std::min(MZ - 1, j1); j++)
+      for (int i = std::max(0, i0); i <= std::min(MX - 1, i1); i++)
+        for (int k : mouthIn[(size_t)j * MX + i])
+          if (len(mouth[k].p - p) < r) return true;
+    return false;
   }
   void heights(Reader &r) {
     const int nx = r.num(1), nz = r.num(1);
@@ -489,6 +540,121 @@ struct Paris {
       }
     }
   }
+  // The measured heights are 100 m apart and know nothing of streets. A street is cut into its hillside: level from kerb to kerb, without sudden
+  // changes along its way. The land is pulled that way under every street and runs back to what was measured between them.
+  void grade() {
+    static constexpr float LEVEL = .8f, EVEN = .5f, SPREAD = .3f;
+    static const int PASSES = 40;
+    struct Spot {  // the three grid points a place lies between, and its share in each
+      int k[3];
+      float w[3];
+    };
+    struct Cut {
+      Spot at[3];  // the middle of the street, the back of either kerb
+      int a, b;    // the places before and after
+    };
+    auto spot = [&](vec2 p) {
+      const float u = clampf((p.x - X0) / STEP, 0, GX - 1.001f), v = clampf((p.y - Z0) / STEP, 0, GZ - 1.001f);
+      const int i = (int)u, j = (int)v, o = j * GX + i;
+      const float x = u - i, y = v - j;
+      return Spot{{o, o + (x > y ? 1 : GX), o + GX + 1}, {1 - std::max(x, y), fabsf(x - y), std::min(x, y)}};
+    };
+    std::vector<Cut> cut;
+    for (auto &q : street) {
+      if (q.bridge) continue;
+      const float L = q.len(), w = q.hw + std::min(q.sw, 1.5f);
+      const int m = std::max(1, (int)ceilf(L / 4)), first = (int)cut.size();
+      for (int k = 0; k <= m; k++) {
+        vec2 d;
+        const vec2 c = q.at(L * k / m, &d), n = vec2{-d.y, d.x} * w;
+        cut.push_back({{spot(c), spot(c + n), spot(c - n)}, k ? first + k - 1 : -1, k < m ? first + k + 1 : -1});
+      }
+    }
+    // One wish at a time: a sum of heights that ought to be nothing. The points move by the least that brings it there, or part of the way.
+    struct Row {
+      int k[9], n = 0;
+      float w[9];
+      void add(const Spot &s, float f) {
+        for (int i = 0; i < 3; i++) {
+          int j = 0;
+          while (j < n && k[j] != s.k[i]) j++;
+          if (j == n) k[n] = s.k[i], w[n++] = 0;
+          w[j] += s.w[i] * f;
+        }
+      }
+      void settle(std::vector<float> &g, const std::vector<char> &still, float part, float floor_) const {
+        float e = 0, q = floor_;
+        for (int i = 0; i < n; i++) e += g[k[i]] * w[i], q += still[k[i]] ? 0 : w[i] * w[i];
+        for (int i = 0; i < n; i++)
+          if (!still[k[i]]) g[k[i]] -= part * e * w[i] / q;
+      }
+    };
+    const std::vector<float> was = g;
+    std::vector<float> d(g.size());  // what has been moved so far
+    for (int pass = 0; pass < PASSES; pass++) {
+      for (const Cut &q : cut) {
+        for (int side : {1, 2}) {
+          Row r;
+          r.add(q.at[side], 1), r.add(q.at[0], -1);
+          r.settle(g, still, LEVEL, .05f);
+        }
+        if (q.a < 0 || q.b < 0) continue;
+        Row r;
+        r.add(q.at[0], -2), r.add(cut[q.a].at[0], 1), r.add(cut[q.b].at[0], 1);
+        r.settle(g, still, EVEN, .3f);
+      }
+      // the change spreads into the land beside, and slowly wears off: no spikes, and far from any street the ground stays as measured
+      for (size_t i = 0; i < g.size(); i++) d[i] = g[i] - was[i];
+      for (int j = 1; j < GZ - 1; j++)
+        for (int i = 1; i < GX - 1; i++) {
+          const size_t k = (size_t)j * GX + i;
+          if (!still[k]) g[k] = was[k] + (d[k] * (1 - SPREAD) + (d[k - 1] + d[k + 1] + d[k - GX] + d[k + GX]) * (SPREAD * .25f)) * .998f;
+        }
+    }
+    for (float &y : g) y = std::max(y, 4.2f);
+    still.clear(), still.shrink_to_fit();
+  }
+  static float toLine(const std::vector<vec2> &p, vec2 v) {
+    float d = 1e9f;
+    for (size_t k = 1; k < p.size(); k++) {
+      const vec2 a = p[k - 1], e = p[k] - a;
+      d = std::min(d, len(v - (a + e * clampf(dot(v - a, e) / std::max(1e-6f, dot(e, e)), 0, 1))));
+    }
+    return d;
+  }
+  static float toEdge(const std::vector<vec2> &p, vec2 v) {
+    float d = 1e9f;
+    for (size_t k = 0; k < p.size(); k++) {
+      const vec2 a = p[k], e = p[(k + 1) % p.size()] - a;
+      d = std::min(d, len(v - (a + e * clampf(dot(v - a, e) / std::max(1e-6f, dot(e, e)), 0, 1))));
+    }
+    return d;
+  }
+  // The cemetery of Montmartre lies in an old quarry and a street leads over it on a bridge. The measured heights are too far apart to show that:
+  // the ground under such a bridge goes down as far as it takes to walk there.
+  void quarry() {
+    for (const Street &q : street) {
+      if (!q.bridge) continue;
+      for (const Area &a : cover) {
+        if (const vec2 m = q.at(q.len() * .5f); a.kind != GRAVES || !inside(a.p, m)) continue;
+        float s0 = 1e9f, s1 = 0;
+        for (float s = 0; s <= q.len(); s += 1)
+          if (inside(a.p, q.at(s))) s0 = std::min(s0, s), s1 = std::max(s1, s);
+        const vec2 u = q.at(s0), v = q.at(s1);
+        const float floor_ = std::min(land(u.x, u.y), land(v.x, v.y)) - 6.4f;
+        for (int j = std::max(0, (int)((a.lo.y - Z0) / STEP)); j <= std::min(GZ - 1, (int)((a.hi.y - Z0) / STEP) + 1); j++)
+          for (int i = std::max(0, (int)((a.lo.x - X0) / STEP)); i <= std::min(GX - 1, (int)((a.hi.x - X0) / STEP) + 1); i++) {
+            const vec2 p{X0 + i * STEP, Z0 + j * STEP};
+            float &y = g[(size_t)j * GX + i];
+            if (y <= floor_ || !inside(a.p, p)) continue;
+            float far = 1e9f;
+            for (float s = s0; s < s1; s += 4) far = std::min(far, len(q.at(s) - p));
+            y = lerp(y, floor_, smooth(1, 24, toEdge(a.p, p)) * (1 - smooth(25, 190, far)));
+          }
+        break;
+      }
+    }
+  }
   void ponds() {  // water lies level: so does the ground round a pond, and runs back into the hill further out
     const float FLAT = STEP * 1.5f;
     std::map<size_t, std::array<float, 3>> at;  // grid point: the most any pond asks of it, the sum of the shares, and of the levels by share
@@ -523,8 +689,7 @@ struct Paris {
       for (auto &q : bed)
         if (q.with == bed[n].with) y += q.y * q.size, all += q.size, rise = std::max({rise, q.rise, fabsf(q.y - bed[n].y)});
       y /= all;
-      if (rise < .12f) continue;
-      const float far = FLAT + clampf(rise * 7, 20, 60);
+      const float far = FLAT + (rise < .12f ? 8 : clampf(rise * 7, 20, 60));
       for (int j = std::max(0, (int)((a.lo.y - far - Z0) / STEP)); j <= std::min(GZ - 1, (int)((a.hi.y + far - Z0) / STEP) + 1); j++)
         for (int i = std::max(0, (int)((a.lo.x - far - X0) / STEP)); i <= std::min(GX - 1, (int)((a.hi.x + far - X0) / STEP) + 1); i++) {
           const vec2 v{X0 + i * STEP, Z0 + j * STEP};
@@ -542,7 +707,8 @@ struct Paris {
           e[0] = std::max(e[0], w), e[1] += w * w, e[2] += w * w * y;
         }
     }
-    for (auto &e : at) g[e.first] = lerp(g[e.first], e.second[2] / e.second[1], e.second[0]);
+    still.assign(g.size(), 0);
+    for (auto &e : at) g[e.first] = lerp(g[e.first], e.second[2] / e.second[1], e.second[0]), still[e.first] = e.second[0] > .995f;
   }
   void hash() {
     cell.assign((size_t)CX * CZ, {});
@@ -620,6 +786,17 @@ struct Paris {
             if (w == 0 || b.s1 >= 0 || q.bridge) b.s0 = std::min(b.s0, s), b.s1 = std::max(b.s1, s);
             break;
           }
+      }
+      if (q.bridge && b.s1 < 0) {  // no water: does it lead over open land, over a cemetery?
+        for (float s = 0; s <= q.len(); s += .5f)
+          if (const vec2 m = q.at(s); zone(m.x, m.y) >= 0) b.s0 = std::min(b.s0, s), b.s1 = std::max(b.s1, s);
+        if (b.s1 - b.s0 < 30) continue;
+        b.s0 = std::max(0.f, b.s0 - 2), b.s1 = std::min(q.len(), b.s1 + 2), b.dry = true;
+        const vec2 u = q.at(b.s0), v = q.at(b.s1);
+        b.y0 = land(u.x, u.y), b.y1 = land(v.x, v.y), b.rise = 2.2f;
+        spanOf[i] = (int)span.size();
+        span.push_back(b);
+        continue;
       }
       if (b.s1 - b.s0 < 6) continue;
       const vec2 m = q.at((b.s0 + b.s1) * .5f);

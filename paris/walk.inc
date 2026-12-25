@@ -9,6 +9,9 @@ inline void WalkNet::build() {
   City::Hash wall;  // the building lines
   for (int k = 0; k < (int)P.front.size(); k++)
     for (size_t i = 0, n = P.front[k].p.size(); i < n; i++) wall.add(P.front[k].p[i], P.front[k].p[(i + 1) % n]);
+  for (auto *v : {&city().fence, &city().gwall})  // and the railings and walls
+    for (auto &t : *v)
+      for (auto &e : t) wall.add(e.a, e.b);
   auto blocked = [&](vec2 a, vec2 b) {  // does a building line lie between them?
     bool hit = false;
     const vec2 m = (a + b) * .5f;
@@ -160,7 +163,7 @@ inline void WalkNet::build() {
         int &n = spot.try_emplace({(int)lrintf(p.x * 5), (int)lrintf(p.y * 5)}, -1).first->second;
         const bool fresh = n < 0;
         if (fresh) n = add(on(p, w.park ? CURB + .02f : CURB));
-        if (last >= 0 && !blocked(was, p) && P.zone((p.x + was.x) * .5f, (p.y + was.y) * .5f) == z) join(last, n, PATH, -.8f, .8f);
+        if (last >= 0 && !blocked(was, p) && P.zone((p.x + was.x) * .5f, (p.y + was.y) * .5f) == z) w.steps ? join(last, n, PATH, .45f, 1.2f) : join(last, n, PATH, -.8f, .8f);  // a handrail stands in the middle of the stairs
         else if (last < 0) ends.push_back({n, p});
         last = n, was = p;
       }
