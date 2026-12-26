@@ -89523,7 +89523,24 @@ struct Ink {
   static const int N = 2048, IRIM = 18;
   static const unsigned NIGHT = 0x0f0d13, PAPER = 0xf7f0de, CAB = 0xfbb51c, STOP = 0xe5361f, GO = 0x5bd07a, SIGN = 0x0c6b45, COP = 0x3d7bff, DUST = 0x8d8676;
   std::vector<V> vb;
-  Glyph gl[FN_N][96], ic[IC_N];
+  // The letters of French names, beside plain ASCII, for the faces that names are written in; the others make do with the bare letter.
+  static constexpr int FRENCH = 28;
+  static constexpr uint16_t LETTER[FRENCH] = {0xc0, 0xc2, 0xc7, 0xc8, 0xc9, 0xca, 0xcb, 0xce, 0xcf, 0xd4, 0xd9, 0xdb, 0xdc, 0x152, 0xe0, 0xe2, 0xe7, 0xe8, 0xe9, 0xea, 0xeb, 0xee, 0xef, 0xf4, 0xf9, 0xfb, 0xfc, 0x153};
+  static constexpr const char *BARE = "AACEEEEIIOUUUOaaceeeeiiouuuo";
+  static bool french(int f) { return f == FN_BODY || f == FN_CAPS; }
+  static int next(const std::string &s, size_t &i) {  // the letter at i: its place in ASCII less 32, or 96 and more for those above; i goes on behind it
+    int c = (uint8_t)s[i++];
+    if (c < 128) return c < 32 || c > 126 ? '?' - 32 : c - 32;
+    const int more = c >= 0xf0 ? 3 : c >= 0xe0 ? 2 : c >= 0xc0 ? 1 : 0;
+    c &= 0x3f >> more;
+    for (int k = 0; k < more && i < s.size() && ((uint8_t)s[i] & 0xc0) == 0x80; k++) c = c << 6 | ((uint8_t)s[i++] & 0x3f);
+    for (int k = 0; k < FRENCH; k++)
+      if (LETTER[k] == c) return 96 + k;
+    return (c == 0x2019 ? '\'' : '?') - 32;
+  }
+  static char plain(int g) { return g < 96 ? (char)(g + 32) : BARE[g - 96]; }
+  const Glyph &glyph(Face f, int g) const { return gl[f][g < 96 || french(f) ? g : BARE[g - 96] - 32]; }
+  Glyph gl[FN_N][96 + FRENCH], ic[IC_N];
   float cap[FN_N] = {}, em[FN_N] = {}, rim[FN_N] = {}, px = 1, W = 1280, H = 720, dim = 1, y0 = -1e9f, y1 = 1e9f;
   GLuint tex = 0, vao = 0, vbo = 0, fb = 0;
   int pw = 0, ph = 0;
@@ -89633,8 +89650,9 @@ struct Ink {
       em[f] = E[f];
       rim[f] = RM[f];
       cap[f] = (float)CTFontGetCapHeight(ft) / (E[f] * SS);
-      for (int c = 32; c < 127; c++) {
-        int k = f == FN_STEN && c >= 'a' && c <= 'z' ? c - 32 : c;
+      for (int c = 32; c < (french(f) ? 128 + FRENCH : 127); c++) {
+        if (c == 127) continue;
+        int k = f == FN_STEN && c >= 'a' && c <= 'z' ? c - 32 : c > 127 ? LETTER[c - 128] : c;
         UniChar u = k == '$' && !NEW_YORK ? 0x20ac : (UniChar)k;  // money is written $ in the code and shown in the coin of the place
         CGGlyph gg;
         CTFontGetGlyphsForCharacters(ft, &u, &gg, 1);
@@ -89645,7 +89663,7 @@ struct Ink {
         Glyph &o = gl[f][c - 32];
         float e = E[f] * SS, r = RM[f] * SS;
         o.adv = (float)ad.width / e;
-        if (c == 32 || k != c) continue;
+        if (c == 32 || (k != c && c < 128)) continue;
         Job j;
         j.w = (int)ceil((b.size.width + 2 * r) / SS) + 1;
         j.h = (int)ceil((b.size.height + 2 * r) / SS) + 1;
@@ -90084,11 +90102,7 @@ struct Ink {
   // ---- lettering. y is the middle of the capitals; align -1 left, 0 centred, 1 right ----
   float width(Face f, float sz, const std::string &s, float track = 0) const {
     float x = 0;
-    for (size_t i = 0; i < s.size(); i++) {
-      int c = letter(s, i);
-      if (c < 32 || c > 126) c = '?';
-      x += (gl[f][c - 32].adv + track) * sz;
-    }
+    for (size_t i = 0; i < s.size();) x += (glyph(f, next(s, i)).adv + track) * sz;
     return x - (s.empty() ? 0 : track * sz);
   }
   float text(Face f, float sz, float x, float y, vec4 c, const std::string &s, int align = -1, const Fx &fx = Fx()) {
@@ -90099,10 +90113,8 @@ struct Ink {
     const vec4 low = fx.low.w < 0 ? c : vec4{fx.low.x, fx.low.y, fx.low.z, c.w};
     for (int pass = fx.drop > 0 ? 0 : 1; pass < 2; pass++) {
       float X = x + (pass ? 0 : fx.drop * .55f), B = base + (pass ? 0 : fx.drop);
-      for (size_t i = 0; i < s.size(); i++) {
-        int q = letter(s, i);
-        if (q < 32 || q > 126) q = '?';
-        const Glyph &g = gl[f][q - 32];
+      for (size_t i = 0; i < s.size();) {
+        const Glyph &g = glyph(f, next(s, i));
         if (g.w > 0) {
           float xa = X + g.ox * sz, xb = xa + g.w * sz, yb = B - g.oy * sz, ya = yb - g.h * sz, va = g.v0, vb_ = g.v1;
           if (ya < y0) {
@@ -91841,6 +91853,8 @@ static const char *FS_PLAN = R"GLSL(
 in vec4 vC; out vec4 o; uniform vec3 uRound; void main(){ o=vC; if(uRound.z>0.) o.a*=clamp(uRound.z-distance(gl_FragCoord.xy,uRound.xy)+.5,0.,1.); }
 )GLSL";
 
+#include "paris/transport.inc"
+
 struct Chart {
   struct V {
     float x, z, nx, nz, w, least, out;
@@ -92590,7 +92604,9 @@ struct Chart {
   float least() const { return std::max(ink.H / (MAP_Z1 - MAP_Z0 + 60), ink.W / (MAP_X1 - MAP_X0 + 260)); }
   void open(vec3 p) {
     openT = 0;
-    transport = NEW_YORK && gMetro.under(p);  // down there the other map is the useful one
+    transport = (gMetro.under(p) && !Transit::bones(p)) || (!NEW_YORK && (gTrains.ride >= 0 || gMetro.onHigh(p)));  // down there the other map is the useful one
+    if (!NEW_YORK && gTrains.ride < 0 && gTransit.idle()) transport = false;  // no line runs yet: what lies below the street are the catacombs
+    if (!NEW_YORK) gTransit.enter();
     look = {p.x, p.z};
     magTo = .62f;
     mag = .9f;
@@ -93005,9 +93021,40 @@ struct Chart {
     wayT = 9;
     return 1;
   }
+  static Transit::Me rider(vec3 p, float heading) {
+    Transit::Me m{p, heading};
+    if (gTrains.ride < 0) return m;
+    const MetroLine &l = gMetro.line[m.line = gTrains.ride / 10000];
+    m.s = l.trains > 0 ? l.at(gTrains.ride / 100 % 100, gTrains.clock).s : 0;
+    return m;
+  }
+  int steerTransit(float dt, vec2 mv, float zm, float wheel, vec2 mouse, bool mouseMoved, bool press, bool click, bool ok, bool find) {
+    openT += dt;
+    flashT += dt;
+    const Transit::Me me = rider(hero.p, 0);
+    vec3 p{0, 0, 0};
+    const int k = gTransit.steer(dt, mv, zm, wheel, mouse, mouseMoved, press, click, ok, find ? &me : nullptr, gDash.pinOn, gDash.pin, &p);
+    if (!k) return 0;
+    if (k == 1) p.y = std::max(0.f, W.ground(p.x, p.z, 200).y), gDash.pin = p;
+    gDash.pinOn = k == 1;
+    flash = k == 1 ? "PIN SET" : "PIN REMOVED";
+    flashT = 0;
+    wayT = 9;
+    return k;
+  }
   void big(const Snap &s, float dt) {
-    if (transport) {
+    if (transport && NEW_YORK) {
       plan(s, dt);
+      return;
+    }
+    if (transport) {
+      gTransit.draw(rider(s.pos, s.heading), gDash.pinOn, gDash.pin, smooth(0, .22f, openT));
+      if (flashT < 1.5f) {  // on the other half than the card of the station
+        Ink::Fx f;
+        f.ol = 2.5f;
+        f.drop = 2;
+        ink.text(FN_STEN, 30, (ink.W - gTransit.side()) * .5f, gTransit.cur.y > ink.H * .4f ? 60 : ink.H - 84, Ink::C(flash == "PIN SET" ? 0xff8cc2 : Ink::PAPER, sat(flashT * 9) * sat((1.5f - flashT) * 4)), flash, 0, f);
+      }
       return;
     }
     clock += dt;
@@ -93225,7 +93272,6 @@ struct Chart {
     for (auto &e :
          {K{"T", "Transport map"}, K{"W A S D", "Move"}, K{"Q E", "Zoom"}, K{"ENTER", gDash.pinOn && len(eye.to({gDash.pin.x, gDash.pin.z}) - cur) < 16 ? "Remove pin" : "Set a pin"},
           K{"R", "Find me"}, K{"M", "Back"}}) {
-      if (!NEW_YORK && *e.k == 'T') continue;  // no lines to show yet
       x += ink.keys(x, y, e.k, 13) + 8;
       ink.text(FN_BODY, 16, x, y, Ink::C(Ink::PAPER), e.d);
       x += ink.width(FN_BODY, 16, e.d) + 24;
@@ -94192,14 +94238,18 @@ struct Front {
         go(HOME);
         return NOTHING;
       }
-      if (NEW_YORK && in.hit[K_T]) {
+      if (in.hit[K_T]) {
         chart.transport = !chart.transport;
         chart.openT = 0;
         tick_(1.1f);
       }
       if (chart.transport) {
         const vec2 m{(float)(in.down[K_RIGHT] - in.down[K_LEFT]), (float)(in.down[K_DOWN] - in.down[K_UP])};
-        if (chart.steerPlan(dt, m, mouse, mv, ck || in.hit[K_OK] || in.hit[K_OLLIE])) snd.play(SX_CLICK, .5f, 0, 1.2f);
+        if (!NEW_YORK) {
+          const int s = chart.steerTransit(dt, m, (float)(in.down[K_ACT] - in.down[K_Q]), wh, mouse, mv, press, ck, in.hit[K_OK] || in.hit[K_OLLIE], in.hit[K_RESET]);
+          if (s) snd.play(SX_CLICK, .5f, 0, s == 1 ? 1.2f : .8f);
+        } else if (chart.steerPlan(dt, m, mouse, mv, ck || in.hit[K_OK] || in.hit[K_OLLIE]))
+          snd.play(SX_CLICK, .5f, 0, 1.2f);
         return NOTHING;
       }
       if (in.hit[K_RESET]) {

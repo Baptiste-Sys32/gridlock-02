@@ -81,6 +81,7 @@ The macOS code is still in the file, but it is untested with Paris. The command 
 | C, V | Change the camera, look back |
 | Z | Replay the last trick, stunt or crash |
 | M | City map |
+| T | Map of the metro and RER. The lines are drawn, trains come later |
 | Tab | Show all controls |
 | P or Esc | Pause |
 | F11 | Full screen |
