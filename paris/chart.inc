@@ -89,6 +89,28 @@ inline void Chart::build() {
     cut({Paris::X0 + (t % City::TX + .5f) * City::TILE, Paris::Z0 + (t / City::TX + .5f) * City::TILE}, City::TILE);
   }
   squares(P.lake, [&](const Paris::Area &) { return C(WATER); });
+  for (int i = 0; i < Site::SITES; i++) {  // the landmarks: whatever of them stands on the ground and is higher than a man
+    const Site &q = sites()[i];
+    float far_ = 0;
+    for (int j = 0; j < (int)q.part.size(); j++) {
+      Kit k;
+      landmark(k, i, j, true);
+      for (auto &e : k.sol) {
+        const float g = P.land(e.cx, e.cz) + CURB, hz = e.t == SOL_CYL ? e.hx : e.hz;
+        if (e.thin || e.y0 > g + 3 || std::max(e.ya, e.yb) < g + 3.2f || std::min(e.hx, hz) < .45f) continue;
+        std::vector<vec2> p;
+        if (e.t == SOL_POLY)
+          for (int n = 0; n < e.np; n++) p.push_back(e.pt[n] + vec2{e.cx, e.cz});
+        else if (e.t == SOL_CYL)
+          for (int n = 0; n < 12; n++) p.push_back(vec2{e.cx, e.cz} + vec2{cosf(n * TAU / 12), sinf(n * TAU / 12)} * hz);
+        else
+          for (vec2 u : {vec2{-e.hx, -hz}, vec2{e.hx, -hz}, vec2{e.hx, hz}, vec2{-e.hx, hz}}) p.push_back({e.cx + u.x * e.cs - u.y * e.sn, e.cz + u.x * e.sn + u.y * e.cs});
+        flatOf(p, C(0xa08a62));
+        for (vec2 v : p) far_ = std::max(far_, len(v - q.at));
+      }
+    }
+    if (far_ > 0) cut(q.at, far_ + 5);
+  }
   {  // streets for walkers: a thin light line between the houses
     std::vector<std::vector<int>> of(NX * NZ);
     for (int i = 0; i < (int)P.walk.size(); i++)
@@ -154,6 +176,16 @@ inline void Chart::names() {
       for (const char *b : BIG) big |= !strcmp(b, q.name);
       if (big == !tier) marks.push_back({q.name, q.p, tier});
     }
+  static std::vector<std::string> own;  // the landmarks, unless the quarter is called the same
+  own.reserve(Site::SITES);
+  for (auto &q : sites()) {
+    if (!q.name || q.part.empty()) continue;
+    std::string s = q.name;
+    for (char &c : s) c = (char)toupper(c);
+    bool same = false;
+    for (auto &o : quarters()) same |= s == o.name && len(o.p - q.at) < 500;
+    if (!same && own.size() < own.capacity()) own.push_back(s), marks.push_back({own.back().c_str(), q.at, 2});
+  }
   // Where the names of the streets go: the middle of every long straight part, not twice within 450 m.
   const Paris &P = paris();
   std::map<int, std::vector<int>> by;

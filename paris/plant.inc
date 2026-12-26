@@ -109,7 +109,7 @@ struct Plants {
       if (wall.near(p, room * .8f, f) || built(p)) return false;
     } else if (z < 0)
       return false;
-    if (P.byMouth(p, 2.6f)) return false;
+    if (P.byMouth(p, 2.6f) || siteAt(p, true) >= 0) return false;
     y = P.land(p.x, p.y) + CURB;
     if (clear) *clear = wall.near(p, 9, f) ? len(f - p) : 9;
     return true;

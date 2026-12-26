@@ -1024,7 +1024,18 @@ struct City {
     flights();
     house.reserve(100000), chain.reserve(420000);
     for (auto &f : P.front) lots(f.p);
+    std::vector<char> gone(house.size(), 0);
+    for (size_t i = 0; i < house.size(); i++) {
+      House &h = house[i];
+      gone[i] = siteAt(h.mid, false) >= 0;
+      for (int k = h.first; k < h.first + h.n && !gone[i]; k++) gone[i] = siteAt(chain[k].out, false) >= 0 || siteAt(chain[k].in, false) >= 0;
+    }
+    for (House &h : house) {
+      if (h.next >= 0 && gone[h.next]) h.next = -1;
+      if (h.prev >= 0 && gone[h.prev]) h.prev = -1;
+    }
     for (int i = 0; i < (int)house.size(); i++)
+      if (!gone[i])
       if (const int t = tileOf(house[i].mid.x, house[i].mid.y); t >= 0) own[t].push_back(i);
     for (int i = 0; i < (int)P.street.size(); i++) {
       int last = -1;

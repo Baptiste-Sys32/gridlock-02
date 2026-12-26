@@ -38,7 +38,8 @@ struct Paris {
     int name;
     bool steps, park;
     std::vector<vec2> p;
-    float half() const { return park ? 1.1f : steps ? 1.6f : 2.2f; }  // of what is paved or stepped
+    float wide = 0;  // where a stair is broader than most
+    float half() const { return wide > 0 ? wide : park ? 1.1f : steps ? 1.6f : 2.2f; }  // of what is paved or stepped
   };
   struct Mouth {  // where a street for walkers begins: on the kerb of a road, d leads into it
     vec2 p, d;
@@ -317,6 +318,8 @@ struct Paris {
         name.back() += (char)c;
     }
     for (int i = 0; i < (int)street.size(); i++) node[street[i].a].arm.push_back(i * 2), node[street[i].b].arm.push_back(i * 2 + 1);
+    for (auto &w : walk)  // the two great stairs beside the garden below the Sacre-Coeur
+      if (w.steps && (name[w.name].find("Foyatier") != std::string::npos || name[w.name].find("Maurice Utrillo") != std::string::npos)) w.wide = 2.9f;
     locks();
     hash();
     grade();
@@ -475,6 +478,10 @@ struct Paris {
     }
     const size_t n = front.size();
     front.erase(std::remove_if(front.begin(), front.end(), [](const Area &f) { return size(f.p) > 0 && mean(f.p) < 2.4f; }), front.end());
+    front.erase(std::remove_if(front.begin(), front.end(), [](const Area &f) {  // a landmark stands there instead
+      size_t n = 0;
+      for (vec2 q : f.p) n += siteAt(q, false) >= 0;
+      return n == f.p.size(); }), front.end());
     blunt.gone = (int)(n - front.size());
   }
   // The streets end with the city, the plan of the parks and squares does not: those out there, in the middle of nowhere, are left out.

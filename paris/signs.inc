@@ -43,7 +43,7 @@ struct ShopTrade {
 struct ParisSigns {
   static const int NUMBERS = 90;
   inline static std::vector<std::vector<vec4>> shop;  // per trade
-  inline static vec4 number[NUMBERS], police, hospital, urgent, cross, bay;
+  inline static vec4 number[NUMBERS], police, hospital, urgent, cross, bay, funicular, halt, tomb[3], cellar;
   inline static std::vector<vec4> care;  // the name of each of City::wards()
   static void paint() {
     auto &A = gAtlas;
@@ -61,6 +61,20 @@ struct ParisSigns {
       number[k] = A.add(72, 48, [&](Paint &q) { q.all(0x14663c), q.fill(0x1b3f94, 4, 4, 64, 40), q.text(s, F_HELV, k % 9 == 4 ? 20 : 34, 36, 24, 0xffffff, 58); });
     }
     hospital = A.add(420, 60, [&](Paint &q) { q.text("HOSPITAL", F_HELV, 66, 210, 30, 0xffffff, 412); });
+    auto slab = [&](int w, int h, unsigned ground, unsigned ink, std::vector<std::pair<const char *, int>> rows) {  // words cut in stone and painted
+      return A.add(w, h, [&](Paint &q) {
+        q.all(ground), q.frame(ink, 6, 3);
+        float y = h * .5f;
+        for (auto &e : rows) y -= e.second * .62f;
+        for (auto &e : rows) y += e.second * .62f, q.text(e.first, F_COPPER, e.second, w * .5f, y, ink, w - 40), y += e.second * .62f;
+      });
+    };
+    halt = slab(512, 84, 0x1a1a1c, 0xe8e2d0, {{"HALT!  HERE BEGINS THE EMPIRE OF DEATH", 34}});
+    tomb[0] = slab(300, 130, 0xb8ad96, 0x2a2622, {{"BONES FROM THE", 22}, {"OLD CEMETERY OF THE", 22}, {"HOLY INNOCENTS", 26}, {"LAID HERE IN 1786", 22}});
+    tomb[1] = slab(300, 130, 0xb8ad96, 0x2a2622, {{"BONES FROM THE", 22}, {"CHURCHYARD OF", 22}, {"SAINT-NICOLAS", 26}, {"LAID HERE IN 1804", 22}});
+    tomb[2] = slab(300, 130, 0xb8ad96, 0x2a2622, {{"WHAT YOU ARE,", 24}, {"WE WERE.", 28}, {"WHAT WE ARE,", 24}, {"YOU WILL BE.", 28}});
+    cellar = A.add(300, 60, [&](Paint &q) { q.all(0x2c3a30), q.frame(0xd8c890, 4, 2), q.text("CATACOMBS", F_COPPER, 40, 150, 31, 0xe8dcb0, 280); });
+    funicular = A.add(500, 60, [&](Paint &q) { q.text("MONTMARTRE FUNICULAR", F_HELV, 42, 250, 31, 0xffffff, 488); });
     bay = A.add(300, 52, [&](Paint &q) { q.text("AMBULANCE", F_HELV, 46, 150, 26, 0xffffff, 292); });
     urgent = A.add(300, 50, [&](Paint &q) { q.text("EMERGENCY", F_HELV, 42, 150, 25, 0xffffff, 290); });
     cross = A.add(150, 200, [&](Paint &q) {

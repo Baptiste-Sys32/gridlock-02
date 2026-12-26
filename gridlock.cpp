@@ -939,8 +939,11 @@ enum Mat : uint8_t {
   M_SCREEN,
   M_TILE,
   M_PLAN,
-  M_HOUSE  // see the renderer notes: M_FACADE and M_CURTAIN draw a whole wall of windows on one quad, M_SCREEN is a moving video billboard, M_TILE is what the
+  M_HOUSE,
+  M_MONUMENT,  // cut stone of a landmark: param the height of a course in metres, 0 for sculpture; emis the floodlights, which burn at night only
+  M_LATTICE,  // crossed iron bars: uv one panel to a unit, param twice the width of a bar as a share of the panel, emis as above. See the renderer notes: M_FACADE and M_CURTAIN draw a whole wall of windows on one quad, M_SCREEN is a moving video billboard, M_TILE is what the
           // metro is lined with
+  M_BONES  // the walls of the catacombs: the ends of thigh bones in rows, now and then a row of skulls. uv in metres
 };
 
 static const int LX = 7, LY = 3, LZ = 4, LN = LX * LY * LZ;  // soft-body lattice: nodes along the length, height and width of a vehicle
@@ -1695,6 +1698,11 @@ R"GLSL(  if(lid){ float g=texture(uNoise,vP.xz*.9).b,l=ns(vP.xz*.031); alb=mix(v
 #ifdef P_CUT
   if(id==6){                                       // printed signage
     vec4 t=texture(uAtlas,vec3(fract(uv.x),uv.y,floor(uv.x))); alpha=t.a; if(alpha<.35) discard; alb=desat(t.rgb,.90)*vC.rgb*.90; emi=alb*em; alb*=.80+.3*ns(vP.xz*.4+vP.y*.3); if(par>.5) alpha=1.; if(rough<.68&&dot(vN.xyz,V)<0.){ alb=vec3(.115,.118,.122)*(.7+.6*ns(vP.xz*.9+vP.y*1.7)); emi=vec3(0.); } rough=.55;      // from behind: plain sheet metal; cloth (rough) shows through
+  } else if(id==35){                               // crossed iron bars, each of them a small girder of its own; far away the share of the panel they cover
+    vec2 c=fract(uv); float t=par*.5,w=max(fw,1e-4),e=min(min(c.x,1.-c.x),min(c.y,1.-c.y)),d1=abs(c.x-c.y)*.7071,d2=abs(c.x+c.y-1.)*.7071,d=min(min(d1,d2),e); float a=1.-smoothstep(t,t+w,d);
+    float s=(d==e?(e==c.x||e==1.-c.x?c.y:c.x):d==d1?(c.x+c.y)*.7071:(c.x-c.y)*.7071)/(t*3.2),z=abs(abs(fract(s)-.5)*2.-.5)*2.; float in_=max(smoothstep(.62,.74,d/t),1.-smoothstep(.20,.20+w/t,abs(d/t-z)*.6)); a*=mix(.95,in_,smoothstep(.30*t,.08*t,w));
+    if(dot(N,V)<0.) N=-N; alpha=mix(a,min(.92,t*9.),smoothstep(.12,.5,w)); if(alpha<.06) discard; metal=.05; rough=.62; alb*=.85+.3*ns(vP.xz*.2+vP.y*.15);
+    float hw=vP.y-mod(uTime*20.,760.)+60.,wv=exp(-hw*hw/900.); emi=mix(vec3(1.,.56,.20),vec3(.50,.72,1.),wv)*(em*uNight*(.55+.9*wv+.35*ns(vec2(vP.x+vP.z,vP.y)*.05)));      // the lamps are inside the frame, and now and then a cool wave climbs it
   } else if(id==12){                               // foliage: cards cut out by a picture of twigs, lit as one soft crown
     vec2 dx=dFdx(uv),dy=dFdy(uv); float lay=leafLayer(par,length(dFdx(vP))/max(length(dx),1e-7)); vec4 t=textureGrad(uLeaf,vec3(leafUV(uv,par),lay),dx,dy); alpha=clamp((t.a-.5)/max(fwidth(t.a),.02)+.5,0.,1.); if(alpha<.02) discard;
     float sh=t.r*1.35+.10,hue=t.g-.5; alb=desat(alb,.86)*mix(vec3(1.),vec3(1.22,.96,.62),hue)*sh*(.60+.62*t.b); N=normalize(vN.xyz+vec3(0,.25,0)+V*.6*max(1.-length(vN.xyz),0.)); wrap=.45; rough=.72; spec=.03; alb*=mix(1.,.8,uWet);
@@ -1790,6 +1798,7 @@ static const char *FS_DEPTH = R"GLSL(
 in vec3 vP; in vec2 vUV; flat in int vId;
 uniform sampler2DArray uAtlas;
 void main(){ int id=vId&255; if(id==13){ vec2 g=vec2(vUV.x+vUV.y,vUV.x-vUV.y)/.085; vec2 f=abs(fract(g)-.5); if(.5-max(f.x,f.y)>.13) discard; }
+  if(id==35){ float t=float((vId>>8)&255)/255.*.5; vec2 c=fract(vUV); if(min(min(abs(c.x-c.y),abs(c.x+c.y-1.))*.7071,min(min(c.x,1.-c.x),min(c.y,1.-c.y)))>t) discard; }
   if(id==12){ float par=float((vId>>8)&255)/255.; vec2 dx=dFdx(vUV),dy=dFdy(vUV); if(textureGrad(uLeaf,vec3(leafUV(vUV,par),leafLayer(par,length(dFdx(vP))/max(length(dx),1e-7))),dx,dy).a<.5) discard; }
   if(id==6&&texture(uAtlas,vec3(fract(vUV.x),vUV.y,floor(vUV.x))).a<.4) discard; }
 )GLSL";
@@ -2142,6 +2151,8 @@ static Fam famOf(uint8_t m) {
     case M_CURTAIN:
     case M_TILE:
     case M_HOUSE:
+    case M_MONUMENT:
+    case M_BONES:
       return FM_WALL;
     case M_SHOPWIN:
     case M_WATER:
@@ -2153,6 +2164,7 @@ static Fam famOf(uint8_t m) {
     case M_SIGN:
     case M_LEAF:
     case M_FENCE:
+    case M_LATTICE:
       return FM_CUT;
     case M_PANE:
       return FM_PANE;
@@ -2322,7 +2334,7 @@ static Cooked cook(const Mesh &m, float grain, bool lod = true) {
   o.i.reserve(nt * 6);
   auto near_ = [&](uint32_t a, uint32_t b) {  // two house fronts share a corner but not their windows: there the texture coordinates have to agree too
     const uint8_t k = m.v[a].m[0];
-    if (k != M_FACADE && k != M_HOUSE && k != M_CURTAIN && k != M_WINDOW && k != M_SHOPWIN && k != M_SCREEN) return true;
+    if (k != M_FACADE && k != M_HOUSE && k != M_LATTICE && k != M_CURTAIN && k != M_WINDOW && k != M_SHOPWIN && k != M_SCREEN) return true;
     vec2 d = m.v[a].uv - m.v[b].uv;
     const float t = k == M_SCREEN ? .01f : .8f;
     return fabsf(d.x) < t && fabsf(d.y) < t && abs(m.v[a].c[0] - m.v[b].c[0]) + abs(m.v[a].c[1] - m.v[b].c[1]) + abs(m.v[a].c[2] - m.v[b].c[2]) < 12;
@@ -4584,6 +4596,7 @@ static constexpr float PER_H = NEW_YORK ? 2.23694f : 3.6f, YARD = NEW_YORK ? 3.2
 #define FEET_ (NEW_YORK ? "ft" : "m")
 #define FEET_UP (NEW_YORK ? "FT" : "M")
 static constexpr float CURB = .14f;  // height of a kerb
+#include "paris/sites.inc"
 #include "paris/map.inc"
 #include "paris/house.inc"
 #include "paris/city.inc"
@@ -7171,9 +7184,13 @@ struct Dug {
   static constexpr float OUT0 = 9, OUT1 = 12;                                 // the way out leaves the hall between these, counted from where the hall begins
   static constexpr float ST_W = 2.2f, ST_L = 8.2f, MOUTH = 5.8f;              // stairs to the street: width, length, how much of it lies open
 };
-struct StairMouth {
-  float x0, x1, z0, z1;
-};  // an opening in the sidewalk
+struct StairMouth {  // an opening in the sidewalk; in Paris turned about its middle, cs and sn from +x towards +z
+  float x0, x1, z0, z1, cs = 1, sn = 0;
+  float gap(float x, float z) const {  // metres to it, 0 over it
+    const float a = (x0 + x1) * .5f, b = (z0 + z1) * .5f, u = (x - a) * cs + (z - b) * sn, v = (z - b) * cs - (x - a) * sn;
+    return len(vec2{std::max(0.f, fabsf(u) - (x1 - x0) * .5f), std::max(0.f, fabsf(v) - (z1 - z0) * .5f)});
+  }
+};
 struct MetroPart {
   int kind, a, b;
   float x0, x1, z0, z1, s0, s1;
@@ -7212,7 +7229,7 @@ struct MetroMap {
   bool open(float x, float z) const {  // over a stair opening?
     if (!(bits(x, z) & 2)) return false;
     for (auto &m : mouth)
-      if (x > m.x0 && x < m.x1 && z > m.z0 && z < m.z1) return true;
+      if (m.sn == 0 ? x > m.x0 && x < m.x1 && z > m.z0 && z < m.z1 : m.gap(x, z) <= 0) return true;
     return false;
   }
   // Is this place in the metro's own space, below the street? There the land counts for nothing.
@@ -7224,7 +7241,7 @@ struct MetroMap {
   }
   float toMouth(float x, float z) const {  // metres to the nearest stair opening
     float d = 1e9f;
-    for (auto &m : mouth) d = std::min(d, len(vec2{std::max({m.x0 - x, 0.f, x - m.x1}), std::max({m.z0 - z, 0.f, z - m.z1})}));
+    for (auto &m : mouth) d = std::min(d, m.gap(x, z));
     return d;
   }
   float toSky(float x, float z) const {  // metres to the nearest end of a tunnel
@@ -40531,10 +40548,12 @@ struct ParisBay {  // a parking space at a kerb: its middle, the way the car fac
 static const std::vector<std::vector<ParisBay>> &parisBays();
 static const std::vector<std::pair<int, int>> &wardBays();
 #include "paris/afloat.inc"
+#include "paris/funicular.inc"
 #include "paris/plant.inc"
 #include "paris/signs.inc"
 #include "paris/build.inc"
-enum TileKind { TK_BLOCK, TK_SHORE, TK_EAST, TK_PARK, TK_EDGE_N, TK_EDGE_S, TK_BRIDGE, TK_JERSEY, TK_WATER, TK_METRO, TK_RAIL, TK_LIFT, TK_GARAGE, TK_CITY, TK_SHELL };  // METRO: what of it lies below, RAIL: in the open
+#include "paris/sight.inc"
+enum TileKind { TK_BLOCK, TK_SHORE, TK_EAST, TK_PARK, TK_EDGE_N, TK_EDGE_S, TK_BRIDGE, TK_JERSEY, TK_WATER, TK_METRO, TK_RAIL, TK_LIFT, TK_GARAGE, TK_CITY, TK_SHELL, TK_SIGHT };  // METRO: what of it lies below, RAIL: in the open
 struct Tile {
   enum State { EMPTY, QUEUED, BUILT, LIVE };
   int id = 0;
@@ -40883,6 +40902,20 @@ struct World {
         CityKit::rimBox(i, ax, bx, az, bz);
         addTile(TK_WATER, i, 0, ax, bx, az, bz);
       }
+      for (int i = 0; i < Site::SITES; i++)
+        for (int j = 0; j < (int)sites()[i].part.size(); j++) {
+          vec2 a{1e9f, 1e9f}, b{-1e9f, -1e9f};
+          for (vec2 q : Site::box(sites()[i].part[j].lo.x, sites()[i].part[j].lo.y, sites()[i].part[j].hi.x, sites()[i].part[j].hi.y)) {
+            const vec2 w = sites()[i].world(q);
+            a = {std::min(a.x, w.x), std::min(a.y, w.y)}, b = {std::max(b.x, w.x), std::max(b.y, w.y)};
+          }
+          addTile(TK_SIGHT, i, j, a.x, b.x, a.y, b.y);
+        }
+      for (int i = 0; i < SightKit::VAULTS; i++) {  // the catacombs; of those only the stairs are ever seen from the street
+        vec2 a, b;
+        SightKit::vault(i, a, b);
+        addTile(TK_METRO, 1000 + i, i < 2 ? 4 : 1, a.x, b.x, a.y, b.y);
+      }
       return;
     }
     for (auto &b : gMap.block)
@@ -40961,7 +40994,8 @@ struct World {
         break;
       case TK_METRO:
       case TK_RAIL:
-        metroNear(k, t.a);
+        if (t.a >= 1000) SightKit(k, Site::DENFERT, t.a - 1000, true).catacombs();
+        else metroNear(k, t.a);
         return;
       case TK_LIFT:
         if (t.b) k.liftPylon(t.a, true); else k.liftStation(t.a, true);
@@ -40969,6 +41003,9 @@ struct World {
       case TK_GARAGE:
         if (t.b) k.parkFloor(t.a, t.b - 1); else k.parkStreet(t.a, true);
         return;
+      case TK_SIGHT:
+        landmark(k, t.a, t.b, true);
+        break;
       default:
         break;
     }
@@ -40980,6 +41017,9 @@ struct World {
       case TK_CITY:
       case TK_SHELL:
         CityKit(k, t.kind == TK_CITY ? CityKit::FAR : CityKit::SHELL).build(t.a);
+        break;
+      case TK_SIGHT:
+        landmark(k, t.a, t.b, false);
         break;
       case TK_BLOCK:
         k.blockFar(gMap.block[t.a]);
@@ -41197,7 +41237,8 @@ struct World {
       gLift.build();
       gJet.build();
       gHall.build();
-    }
+    } else
+      SightKit::dig();
     gAtlas.begin();
     {
       Kit k;
@@ -41323,6 +41364,7 @@ struct World {
     R.below = far_ ? 1 : in ? smooth(.3f, 3.5f, land - eye.y) * smooth(5, 50, sky) : 0;
     R.deep = in && way > 14 && sky > 150 && eye.y < land - 1.5f;
     R.under = {far_ ? 1000 : in ? land : eye.x < NJ_SHORE + 300 ? NJ_Y : 0, in || way < 75 || hole ? 1.f : 0.f, 1, far_ || (in && eye.y < land - 3 && sky > 150) ? 1.f : 0.f};
+    if (!NEW_YORK && in) R.under.z = .34f;  // the catacombs are darker than a station
     const int lot = gPark.in(eye);
     const float far_p = std::max(210.f, gfx.reach() + 60);  // how far things on the pavement show
     const bool shut = lot >= 0 && !gPark.sky(eye);  // in a car park, with no way out in sight
@@ -82714,6 +82756,10 @@ static const std::vector<std::vector<ParisBay>> &parisBays() {
             const vec2 e = p + d * (k & 1 ? 2.3f : -2.3f) + vec2{-d.y, d.x} * (k & 2 ? .85f : -.85f);
             room &= P.zone(e.x, e.y) == Paris::ROAD;
           }
+          for (int k = -1; k <= 1; k++) {  // and there is a kerb: where two roads run into one, the edge of either lies out on the road
+            const vec2 e = p + d * (k * 2.2f) + vec2{-d.y, d.x} * (g * 1.75f);
+            room &= P.zone(e.x, e.y) != Paris::ROAD;
+          }
           if (!room) continue;  // the kerb bends away or in
           o[i].push_back({{p.x, P.land(p.x, p.y) + .01f, p.y}, atan2f(d.y, d.x) + (back ? PI : 0), back ? -g : g});
         }
@@ -82722,7 +82768,22 @@ static const std::vector<std::vector<ParisBay>> &parisBays() {
     std::vector<KerbBox> box;
     for (auto &v : o)
       for (auto &q : v) box.push_back({q.p, q.yaw, {2.35f, 0, .9f}});
-    const std::vector<char> bad = kerbClash(box, nullptr);
+    std::vector<char> bad = kerbClash(box, nullptr);
+    std::unordered_map<int, std::vector<int>> cell;  // 8 m squares, for spaces of two streets that would lie on top of each other
+    for (int i = 0; i < (int)box.size(); i++) {
+      if (bad[i]) continue;
+      const KerbBox &a = box[i];
+      const int x = (int)floorf((a.p.x - Paris::X0) / 8), z = (int)floorf((a.p.z - Paris::Z0) / 8);
+      const vec3 f = yawDir(a.yaw);
+      for (int c = 0; c < 9 && !bad[i]; c++)
+        if (const auto it = cell.find((z + c / 3 - 1) * 4096 + x + c % 3 - 1); it != cell.end())
+          for (int j : it->second) {
+            const vec3 r = flat(box[j].p - a.p), h = yawDir(box[j].yaw);
+            const float cs = fabsf(dot(f, h)), sn = sqrtf(std::max(0.f, 1 - cs * cs));
+            if (fabsf(dot(r, f)) < 2.35f + 2.35f * cs + .9f * sn && fabsf(r.z * f.x - r.x * f.z) < .9f + .9f * cs + 2.35f * sn) bad[i] = 1;
+          }
+      if (!bad[i]) cell[z * 4096 + x].push_back(i);
+    }
     size_t k = 0;
     for (auto &v : o) v.erase(std::remove_if(v.begin(), v.end(), [&](const ParisBay &) { return bad[k++] != 0; }), v.end());
     return o;
@@ -90583,7 +90644,7 @@ struct Hud {
           streetNew = gMetro.lineName(gMetro.stn[i].line);
           for (char &c : streetNew) c = (char)toupper((unsigned char)c);
         } else if (dist >= 0)
-          distNew = dist, streetNew = i == -2 ? "TRANSFER" : street;
+          distNew = dist, streetNew = !NEW_YORK ? "THE CATACOMBS" : i == -2 ? "TRANSFER" : street;
       }
       if (distNew != dist || streetNew != street)
         newT += .25f;
@@ -92224,7 +92285,7 @@ struct Chart {
   float least() const { return std::max(ink.H / (MAP_Z1 - MAP_Z0 + 60), ink.W / (MAP_X1 - MAP_X0 + 260)); }
   void open(vec3 p) {
     openT = 0;
-    transport = gMetro.under(p);  // down there the other map is the useful one
+    transport = NEW_YORK && gMetro.under(p);  // down there the other map is the useful one
     look = {p.x, p.z};
     magTo = .62f;
     mag = .9f;
@@ -92713,9 +92774,9 @@ struct Chart {
       used.push_back({q.x - 11, q.y - 11, 22, 22});
     }
     // names: places, then districts, then streets where there is room
-    for (int tier = 0; tier < (k > .7f ? 2 : 1); tier++)
+    for (int tier : {0, 2, 1})
       for (auto &m : marks)
-        if (m.tier == tier) name(FN_CAPS, tier ? 11.5f : 13, m.p, Ink::C(tier ? 0xf0dcb4 : 0xffe2a0), m.name, 0, .02f, 4);
+        if (m.tier == tier && k > (tier == 0 ? 0 : tier == 1 ? .7f : .3f)) name(FN_CAPS, tier ? 11.5f : 13, m.p, Ink::C(tier == 1 ? 0xf0dcb4 : tier ? 0xffffff : 0xffe2a0), m.name, 0, .02f, 4);
     struct D {
       const char *n;
       vec2 p;
@@ -95029,7 +95090,7 @@ struct Game {
     m.clear();
     MB b(&m);
     const Snap &s = shown;
-    Kit::westLive(b, v.eye);
+    if (NEW_YORK) Kit::westLive(b, v.eye);
     player.draw(b, s, v);
     if ((s.flags & SNF_BOARD) && (s.mode == PM_BOARD || (len(s.boardP - v.eye) > .62f && len(v.eye - s.sk.j[J_HEAD]) > .42f)))
       R.inst(&life.boardMesh, mTrans(s.boardP) * mQuat(s.boardQ));
@@ -95039,7 +95100,7 @@ struct Game {
     if (!deep) {
       drawRiders(b, s, v);
       cars.draw(s, v);
-      if (!shut) traffic.drawSignals(b, v.eye), NEW_YORK ? harbor.draw(b, v) : seine.draw(b, v);
+      if (!shut) traffic.drawSignals(b, v.eye), NEW_YORK ? harbor.draw(b, v) : (seine.draw(b, v), funicular.draw(v));
     }
     if (NEW_YORK) {
       metroArt.draw(b, s, v);

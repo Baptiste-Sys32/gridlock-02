@@ -15,6 +15,8 @@ inline void WalkNet::build() {
   auto blocked = [&](vec2 a, vec2 b) {  // does a building line lie between them?
     bool hit = false;
     const vec2 m = (a + b) * .5f;
+    for (float L = len(b - a), t = 0; !hit && t <= L; t += 2.5f) hit = siteAt(a + (b - a) * (t / std::max(L, .01f)), true) >= 0;  // or a landmark?
+    if (hit) return true;
     wall.near(m, len(b - a) * .5f + 1, [&](const City::Hash::L &l) {
       auto turn = [](vec2 p, vec2 q, vec2 r) { return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x); };
       if ((turn(a, b, l.a) > 0) != (turn(a, b, l.b) > 0) && (turn(l.a, l.b, a) > 0) != (turn(l.a, l.b, b) > 0)) hit = true;
@@ -159,6 +161,11 @@ inline void WalkNet::build() {
         const int z = P.zone(p.x, p.y);
         if (z < 0 || z >= (int)ring.size()) {
           if (last >= 0 && z == Paris::ROAD) ends.push_back({last, was});
+          last = -1;
+          continue;
+        }
+        if (siteAt(p, true) >= 0) {  // a landmark stands on it
+          if (last >= 0) ends.push_back({last, was});
           last = -1;
           continue;
         }

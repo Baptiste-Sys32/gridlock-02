@@ -85,6 +85,25 @@ struct CityKit {
       }
     }
   }
+  void without(const Shape &s, size_t from, float lift) {  // the same, but not over the stairs that lead below the street
+    for (size_t i = from; i < gMetro.mouth.size(); i++) {
+      const StairMouth &q = gMetro.mouth[i];
+      const vec2 c{(q.x0 + q.x1) * .5f, (q.z0 + q.z1) * .5f};
+      const float hx = (q.x1 - q.x0) * .5f, hz = (q.z1 - q.z0) * .5f, R = hx + hz;
+      if (c.x + R < x0 || c.x - R > x1 || c.y + R < z0 || c.y - R > z1) continue;
+      Shape rest = s;
+      for (int k = 0; k < 4 && rest.n > 2; k++) {  // cut off what lies beyond each of its sides, go on with what is left
+        const vec2 n = k == 0 ? vec2{q.cs, q.sn} : k == 1 ? vec2{-q.sn, q.cs} : k == 2 ? vec2{-q.cs, -q.sn} : vec2{q.sn, -q.cs};
+        const float d = dot(n, c) + (k & 1 ? hz : hx);
+        Shape o, in;
+        clip(rest, n.x, n.y, d, o), clip(rest, -n.x, -n.y, -d, in);
+        if (o.n > 2) without(o, i + 1, lift);
+        rest = in;
+      }
+      return;
+    }
+    drape(s, lift, true);
+  }
   void quadOn(vec2 a, vec2 b, vec2 c, vec2 d, float lift) {
     Shape s;
     s.put(a), s.put(b), s.put(c), s.put(d);
@@ -196,7 +215,8 @@ struct CityKit {
           case 12: m.st = grass; break;
           case 13: m.st = grass, lift += .02f; break;
         }
-        drape(s, lift, true);
+        if (nr) without(s, 0, lift);
+        else drape(s, lift, true);
       }
     if (nr)
       for (int t : tiles)
@@ -1991,7 +2011,7 @@ struct CityKit {
       if (!edge && ok && r.chance(C.soilAt(x, z) == City::COVER + Paris::WOOD ? 0 : .35f)) ok = false;  // lawns to lie on
       const int pad = ok ? P.zone(x, z) : -1;
       if (pad < 0 || pad >= (int)C.outer.size() || (!C.outer[pad] && !C.groveAt(x, z))) continue;
-      bool stand = true;
+      bool stand = siteAt({x, z}, true) < 0;
       for (auto &l : P.lake)
         if (stand && x > l.lo.x - 2 && x < l.hi.x + 2 && z > l.lo.y - 2 && z < l.hi.y + 2) stand = !Paris::inside(l.p, {x, z}) && Paris::toEdge(l.p, {x, z}) > 2;
       for (auto &e : C.path[t])

@@ -1,6 +1,7 @@
 # Puts the city together: junctions, streets, pavements, building lines, water, parks. The result is a plain dictionary that pack.py writes out.
 import math, os, time
 import numpy as np
+from PIL import Image, ImageDraw
 from collections import defaultdict, Counter
 import streets as S, ground as G, blocks as B
 from ground import X0, Z0, NX, NZ, lay, field, signed, area
@@ -41,6 +42,11 @@ VOIE = [(-1152, -1244), (-1131.2, -1225.9), (-1124.9, -1220.8), (-1118.4, -1215.
 OPEN = [(2.32115, 48.86555, 175), (2.36915, 48.85300, 75), (2.36880, 48.85160, 60), (2.28760, 48.86270, 120), (2.39590, 48.84840, 105), (2.34700, 48.85800, 45),
         (2.33170, 48.87110, 60), (2.31370, 48.86050, 130), (2.31300, 48.85830, 130), (2.29450, 48.85820, 110), (2.34880, 48.85330, 70), (2.32960, 48.86750, 62),
         (2.36330, 48.86740, 100), (2.35590, 48.83110, 80), (2.33250, 48.83390, 60), (2.33780, 48.86080, 0)]
+
+# Ground without houses, each named by a point on it: the trees along Cours Albert 1er, the middle of Avenue de Breteuil
+BARE = [(-1900, -1365), (-1829, 157)]
+# Water that was not there in 2002, with a radius: the pool and the ring round the monument on Place de la Republique, both of 2013
+DRY = [(1970, -1660, 110)]
 
 def val(F, p):
     i, j = int(round(p[0] - X0)), int(round(p[1] - Z0))
@@ -89,6 +95,51 @@ def add_voie(E, at):
     g.ids = [n] + [-7000 - q for q in range(len(VOIE) - 2)] + [j[1]]
     g.name, g.cls, g.one, g.nf, g.nb, g.ring, g.bridge, g.link, g.sett, g.low, g.dead, g.way = "VOIE GEORGES-POMPIDOU", "primary", True, 2, 0, False, True, False, False, True, False, {}
     E += [f, g]
+
+# Roads of 2002 that are missing in the data because no car may use them today: name, class, lanes along (they are one-way), whether paved with setts,
+# their course in metres. Both ends are tied to the nearest street.
+LOST = [("RUE DU CLOITRE NOTRE-DAME", "residential", 1, False, [(895, -124), (897, -119), (931, -103), (995, -72)]),
+        ("RUE DU CLOITRE NOTRE-DAME", "residential", 1, False, [(995, -72), (1042, -50)]),
+        ("PLACE DE LA CONCORDE", "primary", 3, True, [(-1141, -1240), (-1139, -1278), (-1128, -1299), (-1116, -1320), (-1077, -1401), (-1034, -1488), (-1022, -1515), (-1019, -1553)]),
+        ("QUAI DE L'HORLOGE", "tertiary", 2, False, [(475, -492), (508.6, -474.4), (548, -463), (578.4, -454), (614, -441), (646, -424), (674, -410), (694, -403)]),
+        ("PLACE DE LA BASTILLE", "primary", 3, False, [(2303, -43), (2318, -30), (2337, -21), (2358, -19), (2374, -23), (2386, -31)]),
+        ("PLACE DU CARROUSEL", "tertiary", 1, True,
+         [(-183.8, -1172.1), (-187.9, -1164), (-200.4, -1138.9), (-216.9, -1101.4), (-282.9, -955.2), (-309.4, -907), (-312.6, -897.5), (-319, -863)]), ("PLACE DU CARROUSEL", "tertiary", 1, True,
+         [(-300.2, -865.9), (-298.9, -869.6), (-291.2, -892.4), (-279.6, -911.5), (-213.6, -1057.7), (-188, -1124.9), (-184, -1133), (-172.4, -1156.3), (-168.3, -1164.3)])]
+
+def add_road(E, at, name, cls, lanes, sett, line, no):
+    ends = []
+    for q in (line[0], line[-1]):
+        best = None
+        for e in E:
+            if e.cls == "living_street" or e.low or (e.name == name and "BASTILLE" not in name): continue
+            for i, (a, b) in enumerate(zip(e.pts, e.pts[1:])):
+                L = math.dist(a, b)
+                if L < .1: continue
+                t = max(0, min(1, ((q[0] - a[0]) * (b[0] - a[0]) + (q[1] - a[1]) * (b[1] - a[1])) / L / L))
+                p = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+                if best is None or math.dist(p, q) < best[0]: best = (math.dist(p, q), e, i, t * L, L, p)
+        d, e, i, s, L, p = best
+        assert d < 40, (name, q, d)
+        if s < 7: k = i
+        elif L - s < 7: k = i + 1
+        else:  # a new corner in the middle of it
+            k = i + 1
+            e.pts, e.ids = e.pts[:k] + [p] + e.pts[k:], e.ids[:k] + [-9000 - no * 10 - len(ends)] + e.ids[k:]
+        if k in (0, len(e.pts) - 1): ends.append(e.a if k == 0 else e.b); continue
+        f = S.Edge()
+        for w in S.Edge.__slots__: setattr(f, w, getattr(e, w, None))
+        n = e.ids[k]
+        f.a, f.pts, f.ids = n, e.pts[k:], e.ids[k:]
+        e.b, e.pts, e.ids = n, e.pts[:k + 1], e.ids[:k + 1]
+        at[n] = e.pts[-1]
+        E.append(f); ends.append(n)
+    g = S.Edge()
+    g.a, g.b = ends
+    g.pts = [at[ends[0]]] + [p for p in line[1:-1] if min(math.dist(p, at[n]) for n in ends) > 3] + [at[ends[1]]]
+    g.ids = [ends[0]] + [-9500 - no * 20 - k for k in range(len(g.pts) - 2)] + [ends[1]]
+    g.name, g.cls, g.one, g.nf, g.nb, g.ring, g.bridge, g.link, g.sett, g.low, g.dead, g.way = name, cls, True, lanes, 0, False, False, False, sett, False, False, {}
+    E.append(g)
 
 HOUSE = 8.0  # the least depth of ground, in metres, that gets a house
 
@@ -149,15 +200,24 @@ def build(raw, log=print):
         if e.name in OLD:
             e.cls, e.nf, nb = OLD[e.name]
             if not e.one: e.nb = max(1, nb)
+        if e.name == "RUE D'ARCOLE":  # from the quay to the square and on past the cathedral, as nobody can come the other way
+            if e.pts[0][1] > e.pts[-1][1]: e.a, e.b, e.pts, e.ids = e.b, e.a, e.pts[::-1], e.ids[::-1]
+            e.one, e.nf, e.nb = True, 1, 0
     E = S.join(E, at)
     for b in BRIDGES: add_bridge(E, at, *b)
     add_voie(E, at)
+    for k, r in enumerate(LOST): add_road(E, at, *r, k)
     E, J = S.usable(E, at, log)
     for e in E:
         S.widths(e)
         if e.low: e.sw = .5
+        if e.name in ("PLACE DU CARROUSEL", "PLACE DE LA CONCORDE", "PLACE DE LA BASTILLE") and e.one and e.nf in (1, 3):  # nobody parks there; the first goes through the gates of the palace, 5.2 m wide
+            n, w = len(e.off), 3.2
+            e.park, e.hw = 0, 2.3 if n == 1 else n * w / 2 + .35
+            e.off = [0] if n == 1 else [round(-e.hw + .35 + w * (i + .5), 2) for i in range(n)]
         if e.ring and e.name == "PLACE CHARLES DE GAULLE": e.hw, e.sw, e.off = 14.0, 9.0, [round(-13.6 + 5.44 * (i + .5), 2) for i in range(5)]  # round the arch without lanes
     seine, canal, lakes = G.water(raw)
+    lakes = [q for q in lakes if not any(math.dist(q[0][0][0], (x, z)) < r for x, z, r in DRY)]
     wet = signed(*seine)
     can = signed(*canal, reach=8) if canal[0] else field()
     # A street that is no bridge has ground under it: where the plan lets it reach over the water, the bank does too.
@@ -331,6 +391,50 @@ def build(raw, log=print):
                 if f.a == q: r += f.pts[1:]; q = f.b; del left[k]; more = True; break
         if q == e.a and abs(area(r)) > 60: loops.append(r)
     say(len(loops), "roundabouts")
+    # nor on an island in the middle of a square: ground with nothing but streets called after the square around it. The strip in the middle of an
+    # avenue is such an island too, with one and the same street all round. And nothing stands between the first street along the Seine and the water.
+    near = defaultdict(list)
+    for e in E:
+        for a, b in zip(e.pts, e.pts[1:]):
+            for q in along((a, b), 8): near[int(q[0] // 24), int(q[1] // 24)].append((q, e))
+    def off(q, e):  # metres from the edge of the roadway
+        d = 1e9
+        for a, b in zip(e.pts, e.pts[1:]):
+            t = max(0, min(1, ((q[0] - a[0]) * (b[0] - a[0]) + (q[1] - a[1]) * (b[1] - a[1])) / max(1e-6, (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2)))
+            d = min(d, math.hypot(a[0] + (b[0] - a[0]) * t - q[0], a[1] + (b[1] - a[1]) * t - q[1]))
+        return d - e.hw
+    isles, strips, shore = [], [], 0
+    for p, a in pads:
+        if a < 250: continue
+        n, hit, wetside = 0, 0, []
+        by = Counter()
+        for q in along(p + p[:1], 4):
+            i, j = int(q[0] // 24), int(q[1] // 24)
+            best = min(((math.dist(q, w) - e.hw, e.name or "") for u in (-1, 0, 1) for v in (-1, 0, 1) for w, e in near[i + u, j + v]), default=(9, ""))
+            n += 1
+            hit += best[1].startswith(("PLACE ", "ROND-POINT ", "CARREFOUR ", "PORTE "))
+            by[best[1]] += best[1] != ""
+            if val(wet, q) < B.QUAY + 6 and all(off(q, e) > .8 for e in {id(e): e for u in (-1, 0, 1) for v in (-1, 0, 1) for w, e in near[i + u, j + v]}.values()):
+                wetside.append(q)  # the edge of the quay, not a kerb across a narrow road from it
+        c = (round(sum(q[0] for q in p) / len(p)), round(sum(q[1] for q in p) / len(p)), round(a))
+        if a < 6000 and hit > .72 * n: loops.append(p); isles.append(c)
+        elif by and by.most_common(1)[0][1] > (.74 if a / (n * 4) < 20 else .84) * n and (a / (n * 4) < 7 or by.most_common(1)[0][0].startswith(("AV ", "BD ", "COURS ", "PLACE ", "QUAI ", "VOIE "))): loops.append(p); strips.append((by.most_common(1)[0][0],) + c)
+        elif any(S.inside(p, *q) for q in BARE): loops.append(p)
+        elif len(wetside) > 6:
+            x0, x1, z0, z1 = (int(f(q[k] for q in p) - o) + d for k, o in ((0, X0), (1, Z0)) for f, d in ((min, -1), (max, 2)))
+            x0, z0, x1, z1 = max(x0, 0), max(z0, 0), min(x1, NX), min(z1, NZ)
+            im, by_ = (Image.new("1", (x1 - x0, z1 - z0)) for _ in range(2))
+            ImageDraw.Draw(im).polygon([(q[0] - X0 - x0, q[1] - Z0 - z0) for q in p], fill=1)
+            for h, b in pads:  # a pavement right round an island has the streets and houses of the island in its hole
+                if b < 0 and S.inside(p, *h[0]): ImageDraw.Draw(im).polygon([(q[0] - X0 - x0, q[1] - Z0 - z0) for q in h], fill=0)
+            for h, b in pads:  # a pavement right round an island has the streets and houses of the island in its hole
+                if b < 0 and S.inside(p, *h[0]): ImageDraw.Draw(im).polygon([(q[0] - X0 - x0, q[1] - Z0 - z0) for q in h], fill=0)
+            for q in wetside: ImageDraw.Draw(by_).ellipse([q[0] - X0 - x0 - 64, q[1] - Z0 - z0 - 64, q[0] - X0 - x0 + 64, q[1] - Z0 - z0 + 64], fill=1)
+            cut = np.array(im) & np.array(by_)
+            Fb[z0:z1, x0:x1][cut] = np.minimum(Fb[z0:z1, x0:x1][cut], -1)
+            shore += 1
+    if os.environ.get("ISLES"): say("in squares", isles); say("in avenues", strips)
+    say(len(isles), "islands in squares,", len(strips), "strips in avenues,", shore, "pavements by the water")
     # No house where there is no depth for one: only what lies in or right beside a circle of HOUSE metres across that fits between street and park stays.
     core = field()
     for p, a in B.outlines(Fb - HOUSE / 2, .3, 0, False):
@@ -347,7 +451,7 @@ def build(raw, log=print):
             i0, i1, j0, j1 = int(min(xs) - X0), int(max(xs) - X0) + 2, int(min(zs) - Z0), int(max(zs) - Z0) + 2
             if a < 60000 and F0[j0:j1, i0:i1].max() < 4.4: continue
             c = (sum(xs) / len(xs), sum(zs) / len(zs))
-            if a < 25000 and any(S.inside(r, *c) for r in loops): continue
+            if any(S.inside(r, *c) for r in loops) and (a < 25000 or any(S.inside(r, *p[k]) for r in loops for k in range(0, len(p), 9))): continue
         fronts.append((p, a))
     del F0
     say(len(fronts), "building lines", sum(len(p) for p, a in fronts), "points")

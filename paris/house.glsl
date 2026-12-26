@@ -110,5 +110,20 @@ R"GLSL(
       }
     }
   }
+  // Cut stone of a landmark. parameter: the height of a course in metres, 0 for sculpture and mouldings; emission: floodlights from below, at night only.
+  if(id==34){
+    float g=texture(uNoise,uv*.9).b,l=ns(uv*.11+vP.xz*.03),str=ns(vec2((vP.x+vP.z)*1.3,vP.y*.06)),hb=g*.25*close; alb*=.84+.16*l+.10*g;
+    if(par>.02){ vec2 bs=vec2(par*2.1,par),b=uv/bs; b.x+=.5*mod(floor(b.y),2.); float fs=smoothstep(.3,1.,max(f2.x/bs.x,f2.y/bs.y)),j=max(pline(b.x,.006/bs.x,f2.x/bs.x),pline(b.y,.007/bs.y,f2.y/bs.y)); alb*=.95+.10*mix(h21(floor(b)+7.),.5,fs); alb*=1.-.34*j; hb-=j; }
+    alb*=1.-.20*smoothstep(.5,.8,str)*(1.-abs(N.y)); alb*=mix(1.,.80,smoothstep(.2,.9,-N.y)); rough=.86; emi=alb*vec3(1.,.70,.38)*(em*uNight*(.70-.40*N.y+.35*ns(vec2(vP.x+vP.z,vP.y)*.07))); if(hi) N=bump(N,hb,.003);
+  }
+  // A wall of bones: the ends of thigh bones lie in rows like bricks, every ten rows there is one of skulls.
+  if(id==36){
+    vec2 g=vec2(.078,.062); float far_=smoothstep(.35,1.1,max(f2.x/g.x,f2.y/g.y)),band=.80,v=mod(uv.y+.12,band),in_=step(v,.17);
+    vec2 b=uv/g; b.x+=.5*mod(floor(b.y),2.); vec2 c=floor(b),q=fract(b)-.5+.16*(vec2(h21(c),h21(c+31.7))-.5); q.x=abs(q.x); float r=length(vec2(q.x*.8-.13,q.y*.92)),kn=1.-smoothstep(.16,.42,r);
+    vec2 k=vec2(uv.x/.158,(v-.085)/.17); float n=floor(k.x); k.x=fract(k.x)-.5+.05*(h21(vec2(n,floor(uv.y/band)))-.5); vec2 e=vec2(abs(k.x),k.y);
+    float head=1.-smoothstep(.40,.50,length(vec2(k.x*1.02,k.y-.04))),jaw=(1.-smoothstep(.20,.27,e.x))*step(-.48,k.y)*step(k.y,.0),sk=max(head,jaw),eye=1.-smoothstep(.09,.13,length(e-vec2(.17,-.02))),nose=1.-smoothstep(.04,.07,length(vec2(k.x,(k.y+.19)*.7))),teeth=step(k.y,-.33)*step(.5,fract(k.x*14.));
+    float hb=mix(kn,sk*sqrt(max(0.,1.-dot(k,k)*2.4))-.8*max(eye,nose),in_),lit=mix(kn,sk*(1.-.86*max(eye,nose))*(1.-.35*teeth),in_);
+    alb*=mix(.10+.90*lit,.62,far_)*(.82+.30*mix(h21(c+3.),h21(vec2(n,7.)),in_)); alb*=.78+.34*ns(uv*.9); alb=mix(alb,alb*vec3(.86,.92,.74),smoothstep(.55,.8,ns(uv*.45+9.))); rough=.8; if(hi) N=bump(N,hb*(1.-far_),.010);
+  }
 #endif
 )GLSL"

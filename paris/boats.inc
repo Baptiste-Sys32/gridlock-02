@@ -442,6 +442,7 @@ struct Seine : BoatHull {  // paris/afloat.inc
     if (p.y < 14)
       for (size_t i = 0; i < fleet.size(); i++)
         if (CarPose q; pose(i, gTime, q) && fabsf(q.p.x - p.x) < 110 && fabsf(q.p.z - p.z) < 110) q.p.y += Y, now.push_back({(int)i, fleet[i].kind, q});
+    Funicular::near(p, now);  // the cabins at Montmartre carry people in the same way
     gAfloat.step(dt, now, p, yaw, walks);
   }
   void draw(MB &b, const View &v) {

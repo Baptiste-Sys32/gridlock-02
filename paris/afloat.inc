@@ -1,20 +1,34 @@
 // ============================================================================
-//  PARIS: WHAT IS SOLID OF A BOAT
+//  PARIS: WHAT IS SOLID OF A BOAT, OR OF A CABIN OF THE FUNICULAR
 //     One table of boxes for each kind, used by the moored boats and by those under way. Whoever stands on a boat goes along with it.
 // ============================================================================
 struct BoatHull {
-  enum { OPEN_, GLASS_, BARGE_, SAND_, HOUSE_A, HOUSE_B, LAUNCH_, MOTOR_A, MOTOR_B, N };
+  enum { OPEN_, GLASS_, BARGE_, SAND_, HOUSE_A, HOUSE_B, LAUNCH_, MOTOR_A, MOTOR_B, N,
+         CABIN = N, CABIN_RIGHT, CABIN_LEFT, KINDS };  // the funicular: shut, or its door open on one side
+  static constexpr float CABIN_L = 5.6f, CABIN_W = 1.42f, CABIN_Y = 1.15f, CABIN_H = 3.6f, DOOR = .74f;  // long, half as wide, floor and roof above the rail under its middle; half the doorway
   static constexpr float Y = Paris::RIVER;  // of the water
   static float longOf(int k) {
-    static const float L[N] = {59.6f, 46.3f, 38.5f, 38.5f, 38.5f, 26.1f, 11, 7, 7};
+    static const float L[KINDS] = {59.6f, 46.3f, 38.5f, 38.5f, 38.5f, 26.1f, 11, 7, 7, CABIN_L, CABIN_L, CABIN_L};
     return L[k];
   }
   static float beamOf(int k) {
-    static const float B[N] = {9.4f, 9, 5.05f, 5.05f, 5.05f, 4.7f, 3.4f, 2.4f, 2.4f};
+    static const float B[KINDS] = {9.4f, 9, 5.05f, 5.05f, 5.05f, 4.7f, 3.4f, 2.4f, 2.4f, CABIN_W * 2, CABIN_W * 2, CABIN_W * 2};
     return B[k];
   }
   // f(x0, x1, y0, y1, z0, z1): x from the stern, y from the water.
   template <class F> static void boxes(int kind, F &&f) {
+    if (kind >= N) {
+      const float L = CABIN_L, W = CABIN_W, y = CABIN_Y, T = .10f, H = CABIN_H, c = L * .5f;
+      f(0, L, .3f, y, -W, W), f(0, L, H, H + .2f, -W, W);
+      f(0, T, y, H, -W, W), f(L - T, L, y, H, -W, W);
+      f(T, .52f, y, y + .46f, .1f - W, W - .1f), f(L - .52f, L - T, y, y + .46f, .1f - W, W - .1f);  // a bench at either end
+      for (int e = 0; e < 2; e++) {
+        const float a = e ? W - T : -W, b = a + T;
+        if (kind == (e ? CABIN_RIGHT : CABIN_LEFT)) f(0, c - DOOR, y, H, a, b), f(c + DOOR, L, y, H, a, b);
+        else f(0, L, y, H, a, b);
+      }
+      return;
+    }
     static const float DECK[N] = {1.3f, .8f, 1.5f, .62f, 1.25f, 1.25f, 1.0f, .5f, .5f};
     const float L = longOf(kind), w = beamOf(kind) * .5f, d = DECK[kind], K = -1.5f;
     if (kind == GLASS_) {
