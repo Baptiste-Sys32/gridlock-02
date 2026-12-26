@@ -97,6 +97,106 @@ def widths(e):  # half width of the roadway, kerb to centre; pavement; sides whe
 
 BRIDGED = set()  # pairs of neighbouring points between which a street lies on a bridge
 
+UNDER = []  # roads below ground: read() puts them here instead of among the streets
+
+def beside(pts, others, near=15.0):  # how much of a road has one of the others running along it
+    hit = n = 0
+    for (ax, az), (bx, bz) in zip(pts, pts[1:]):
+        L = math.dist((ax, az), (bx, bz))
+        m = max(1, int(L / 8))
+        for i in range(m):
+            x, z = ax + (bx - ax) * (i + .5) / m, az + (bz - az) * (i + .5) / m
+            n += L / m
+            for q in others:
+                if any(math.dist(u, v) > .5 and abs((bx - ax) * (v[0] - u[0]) + (bz - az) * (v[1] - u[1])) > .9 * L * math.dist(u, v) and gap(x, z, u, v) < near for u, v in zip(q, q[1:])):
+                    hit += L / m
+                    break
+    return hit / max(n, .1)
+
+def gap(x, z, a, b):  # from a point sideways to a stretch; one that lies ahead or behind does not count
+    dx, dz = b[0] - a[0], b[1] - a[1]
+    t = ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz or 1)
+    return math.hypot(a[0] + t * dx - x, a[1] + t * dz - z) if -.05 < t < 1.05 else 1e9
+
+def box(p, m=0): return min(q[0] for q in p) - m, max(q[0] for q in p) + m, min(q[1] for q in p) - m, max(q[1] for q in p) + m
+def meet(a, b): return a[0] <= b[1] and b[0] <= a[1] and a[2] <= b[3] and b[2] <= a[3]
+
+def shallow(ways):
+    """Streets that only pass under a railway or a viaduct stay on the level of the ground, so they are streets like all others; where such a short one passes
+    under another street, the two meet at a crossing instead. What dives below houses, or beside a roadway that stays up, is left out, see stumps().
+    Returns all ways, with the new corners put into those that are crossed, and the names of the streets it opened."""
+    up = {}
+    def root(q):
+        while up.get(q, q) != q: q = up[q]
+        return q
+    for w, *_ in UNDER:
+        for a, b in zip(w["nodes"], w["nodes"][1:]):
+            if root(a) != root(b): up[root(b)] = root(a)
+    chain = defaultdict(list)
+    for u in UNDER: chain[root(u[0]["nodes"][0])].append(u)
+    ends = {q for w, *_ in ways for q in w["nodes"]}
+    boxes = [box(p) for *_, p in ways]
+    side = lambda a, b, c: (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    cut, names, fresh = defaultdict(list), set(), 0  # way -> [(stretch, how far along it, node, point)]
+    for l in chain.values():
+        if sum(length(p) for *_, p in l) > 130 or any(t.get("tunnel") == "building_passage" or (t.get("covered") == "yes" and length(p) > 30) for _, t, _, p in l): continue
+        nodes = Counter(q for w, *_ in l for q in (w["nodes"][0], w["nodes"][-1]))
+        tips = {q for q, n in nodes.items() if n == 1}
+        if not tips or any(q not in ends for q in tips): continue
+        around = box([c for *_, p in l for c in p], 16)
+        near = [i for i, k in enumerate(boxes) if meet(k, around)]
+        if sum(length(p) * beside(p, [ways[i][3] for i in near if not tips & set(ways[i][0]["nodes"])]) for *_, p in l) > .5 * sum(length(p) for *_, p in l): continue
+        new = []
+        for w, t, k, p in l:
+            here = len(ways)
+            for m, (a, b) in enumerate(zip(p, p[1:])):
+                for i in near:
+                    q = ways[i][3]
+                    for n, (c, d) in enumerate(zip(q, q[1:])):
+                        if side(a, b, c) * side(a, b, d) < 0 and side(c, d, a) * side(c, d, b) < 0:
+                            u, v = side(c, d, a) / (side(c, d, a) - side(c, d, b)), side(a, b, c) / (side(a, b, c) - side(a, b, d))
+                            at = (a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u)
+                            fresh += 1
+                            cut[here].append((m, u, -7000 - fresh, at)); cut[i].append((n, v, -7000 - fresh, at))
+            ways.append((w, t, k, p)); boxes.append(box(p)); new.append(w["id"])
+        names.add(clean(l[0][1].get("name", "-")))
+        UNDER[:] = [u for u in UNDER if u[0]["id"] not in new]
+    for i, l in cut.items():
+        w, t, k, p = ways[i]
+        n, p = list(w["nodes"]), list(p)
+        for m, u, q, c in sorted(l, reverse=True): n.insert(m + 1, q); p.insert(m + 1, c)
+        ways[i] = (dict(w, nodes=n), t, k, p)
+    return ways, names
+
+def stumps(edges, at, log=print):
+    """Takes away the roads that lead nowhere but into a tunnel that is not in the game: the lanes that dive under a square or a bridge, where others stay up."""
+    mouth, gone, far = {q for w, *_ in UNDER for q in w["nodes"]}, 0, 0
+    lost = [p for *_, p in UNDER]
+    while True:
+        inc = incident(edges)
+        ends = [(e, q) for e in edges for q in (e.a, e.b) if q in mouth and len(inc[q]) == 1]
+        blind = {id(e) for e, _ in ends}
+        drop = []
+        for e, q in ends:
+            if e.ring or e.low or id(e) in {id(d) for d in drop}: continue
+            L, around = length(e.pts), box(e.pts, 16)
+            if L < 45 or e.cls == "primary" or (e.one and e.cls in ("secondary", "tertiary")) or beside(e.pts, [f.pts for f in edges if id(f) not in blind and meet(box(f.pts), around)]) > .55:
+                drop.append(e)
+                lost.append(e.pts)
+                mouth.add(e.b if e.a == q else e.a)
+                gone += 1
+                far += L
+        if not drop: break
+        no = {id(e) for e in drop}
+        edges = join([e for e in edges if id(e) not in no], at)
+    wide = 0
+    for e in edges:  # the lanes beside them take over their traffic, so none of them stays a single one
+        if not e.one or e.ring or e.low or e.nf > 1 or e.cls not in ("primary", "secondary") and e.name not in ("QUAI BRANLY", "QUAI DE BERCY"): continue
+        around = box(e.pts, 16)
+        if beside(e.pts, [p for p in lost if meet(box(p), around)]) > .5: e.nf = 2; wide += 1
+    log("roads into tunnels left out:", gone, "stretches,", round(far), "m;", wide, "beside them made wider")
+    return edges
+
 def read(raw):
     out, foot, areas = [], [], []
     for w in load(raw, "streets"):
@@ -108,7 +208,10 @@ def read(raw):
         try: lay = int(re.split(";", t.get("layer", "0"))[0] or 0)
         except ValueError: lay = 0
         if t.get("bridge", "no") != "no": BRIDGED.update(frozenset(k) for k in zip(w["nodes"], w["nodes"][1:]))
-        if t.get("tunnel") in ("yes", "building_passage") or lay < 0 or t.get("covered") == "yes": continue
+        if t.get("tunnel") in ("yes", "building_passage") or lay < 0 or t.get("covered") == "yes":
+            if k in CLASS and k not in ("motorway", "trunk") and h not in ("pedestrian", "steps") and t.get("area") != "yes" and t.get("access") not in ("private", "no", "customers"):
+                UNDER.append((w, t, k, pts))
+            continue
         if h in ("pedestrian", "steps"):
             if t.get("area") == "yes": areas.append((pts, t))
             else: foot.append((pts, w["nodes"], t))
@@ -121,6 +224,8 @@ def read(raw):
 
 def network(raw, log=print):
     ways, foot, areas = read(raw)
+    ways, names = shallow(ways)
+    log("streets under railways, viaducts and other streets:", ", ".join(sorted(names)))
     deg = Counter()
     for w, t, k, pts in ways:
         n = w["nodes"]

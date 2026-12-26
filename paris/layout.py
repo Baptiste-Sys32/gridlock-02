@@ -203,7 +203,7 @@ def build(raw, log=print):
         if e.name == "RUE D'ARCOLE":  # from the quay to the square and on past the cathedral, as nobody can come the other way
             if e.pts[0][1] > e.pts[-1][1]: e.a, e.b, e.pts, e.ids = e.b, e.a, e.pts[::-1], e.ids[::-1]
             e.one, e.nf, e.nb = True, 1, 0
-    E = S.join(E, at)
+    E = S.stumps(S.join(E, at), at, log)
     for b in BRIDGES: add_bridge(E, at, *b)
     add_voie(E, at)
     for k, r in enumerate(LOST): add_road(E, at, *r, k)

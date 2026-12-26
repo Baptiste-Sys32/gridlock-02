@@ -258,11 +258,14 @@ Plants::Plants() {
       {Site::LOUVRE, {-108, 209}, {-30, 213}, 9, 2, 8.5f},   {Site::LOUVRE, {28, 214}, {92, 219}, 8, 2, 8.5f},  // and towards the road
       {Site::GARE_MONTPARNASSE, {-110, -78}, {-110, -255}, 19, 0, 10.5f}, {Site::GARE_MONTPARNASSE, {112, -118}, {112, -248}, 14, 0, 10.5f},
       {Site::AUSTERLITZ, {-86, -8}, {-86, -118}, 12, 0, 10}, {Site::AUSTERLITZ, {54, -14}, {54, -118}, 11, 0, 10},
+      {-1, {-3097.2f, -860.9f}, {-3190.2f, -762.9f}, 17, 0, 11.5f}, {-1, {-3102.9f, -866.3f}, {-3195.9f, -768.3f}, 17, 0, 11.5f},  // -1: a place on the map. The promenade on the Quai Branly, on either side of the bridge
+      {-1, {-3252.2f, -695.9f}, {-3324.2f, -621.9f}, 13, 0, 11.5f}, {-1, {-3257.9f, -701.3f}, {-3329.9f, -627.3f}, 13, 0, 11.5f},
   };
   for (auto &w : ROW)
     for (int i = 0; i < w.n; i++) {
       Rng z(w.n * 131 + i * 17 + (int)w.a.x);
-      vec2 p = sites()[w.site].world(w.a + (w.b - w.a) * ((float)i / (w.n - 1)));
+      vec2 p = w.a + (w.b - w.a) * ((float)i / (w.n - 1));
+      if (w.site >= 0) p = sites()[w.site].world(p);
       if (P.zone(p.x, p.y) < 0 || siteAt(p, true) >= 0) continue;  // not settle(): the plan has the whole palace with its courts down as one house
       const float y = P.land(p.x, p.y) + CURB;
       const float h = w.tall * z.r(.93f, 1.07f);
