@@ -49,8 +49,8 @@ sudo apt install git clang libx11-dev libgl-dev libasound2-dev libcairo2 libxran
 Then:
 
 ```sh
-git clone -b paris https://github.com/Baptiste-Sys32/gridlock-02.git
-cd gridlock-02
+git clone -b paris https://github.com/Baptiste-Sys32/paris-02.git
+cd paris-02
 clang++ -std=c++17 -O2 gridlock.cpp -o paris-02 \
   -lX11 -lGL -lasound -lpthread -ldl -lm
 ./paris-02
@@ -116,7 +116,7 @@ The scripts that made these tables are in [`paris/`](paris/).
 
 ## The New York game
 
-The New York version stays on the [`main`](https://github.com/Baptiste-Sys32/gridlock-02/tree/main) branch, with its metro, trams, airport and jobs. It is not developed further here.
+The New York version stays on the [`main`](https://github.com/Baptiste-Sys32/paris-02/tree/main) branch, with its metro, trams, airport and jobs. It is not developed further here.
 
 ## Credits
 
