@@ -15,6 +15,7 @@ struct CityKit {
   const Paris &P = paris();
   const City &C = city();
   float x0 = 0, z0 = 0, x1 = 0, z1 = 0;
+  std::vector<int> dug;  // the openings of the metro that reach into it
   static constexpr float STEP = Paris::STEP;
   CityKit(Kit &kit, Look l) : k(kit), look(l), nr(l == NEAR), m(&kit.mesh) {}
 
@@ -86,11 +87,10 @@ struct CityKit {
     }
   }
   void without(const Shape &s, size_t from, float lift) {  // the same, but not over the stairs that lead below the street
-    for (size_t i = from; i < gMetro.mouth.size(); i++) {
-      const StairMouth &q = gMetro.mouth[i];
+    for (size_t i = from; i < dug.size(); i++) {
+      const StairMouth &q = gMetro.mouth[dug[i]];
       const vec2 c{(q.x0 + q.x1) * .5f, (q.z0 + q.z1) * .5f};
-      const float hx = (q.x1 - q.x0) * .5f, hz = (q.z1 - q.z0) * .5f, R = hx + hz;
-      if (c.x + R < x0 || c.x - R > x1 || c.y + R < z0 || c.y - R > z1) continue;
+      const float hx = (q.x1 - q.x0) * .5f, hz = (q.z1 - q.z0) * .5f;
       Shape rest = s;
       for (int k = 0; k < 4 && rest.n > 2; k++) {  // cut off what lies beyond each of its sides, go on with what is left
         const vec2 n = k == 0 ? vec2{q.cs, q.sn} : k == 1 ? vec2{-q.sn, q.cs} : k == 2 ? vec2{-q.cs, -q.sn} : vec2{q.sn, -q.cs};
@@ -1931,20 +1931,21 @@ struct CityKit {
       const float step = look == SHELL ? 32 : 8;
       auto at = [&](float s, float v, float y) { const vec2 p = o + b.u * s + b.in * v; return vec3{p.x, y, p.y}; };
       auto top = [&](float s) { const vec2 p = o + b.u * s; return (P.zone(p.x, p.y) < Paris::ROAD ? P.level(p.x, p.y) + 1.4f : P.land(p.x, p.y) + 2.8f); };
-      float lo = 1e9f, hi = -1e9f;
+      float lo = 1e9f, hi = -1e9f;  // lo: the lowest ground along it, or the bed of the river
       for (float s = s0; s < s1 - .1f; s += step) {
         const float e = std::min(s1, s + step), ya = top(s + .1f), yb = top(e - .1f), f = std::min(ya, yb) - 6;
+        for (float q : {s + .1f, (s + e) * .5f, e - .1f}) lo = std::min(lo, P.y((o + b.u * q).x, (o + b.u * q).y));
         if (const vec2 h = o + b.u * ((s + e) * .5f); P.zone(h.x, h.y) == Paris::WATER) {  // open to the boats
-          lo = std::min({lo, ya, yb}), hi = std::max({hi, ya, yb});
+          hi = std::max({hi, ya, yb});
           continue;
         }
         m.st = lime(.84f);
         m.quad(at(s, .3f, f), at(e, .3f, f), at(e, .3f, yb), at(s, .3f, ya));
         m.st = granite();
         m.quad(at(s, .38f, ya), at(e, .38f, yb), at(e, -.3f, yb), at(s, -.3f, ya));
-        lo = std::min({lo, ya, yb}), hi = std::max({hi, ya, yb});
+        hi = std::max({hi, ya, yb});
       }
-      if (nr) k.solid(SOL_BOX, at((s0 + s1) * .5f, -.2f, 0), {(s1 - s0) * .5f, 0, .5f}, atan2f(b.u.y, b.u.x), lo - 14, hi + 40, hi + 40, SF_CONCRETE);
+      if (nr) k.solid(SOL_BOX, at((s0 + s1) * .5f, -.2f, 0), {(s1 - s0) * .5f, 0, .5f}, atan2f(b.u.y, b.u.x), lo - 1, hi + 40, hi + 40, SF_CONCRETE);  // no deeper: the metro turns round beyond it
     }
   }
   static const int RIMS = 40;
@@ -2088,6 +2089,11 @@ struct CityKit {
     const float w = look == SHELL ? City::TILE * 4 : City::TILE;
     const int n = look == SHELL ? City::TX / 4 : City::TX;
     x0 = Paris::X0 + (a % n) * w, z0 = Paris::Z0 + (a / n) * w, x1 = x0 + w, z1 = z0 + w;
+    for (size_t i = 0; nr && i < gMetro.mouth.size(); i++) {
+      const StairMouth &q = gMetro.mouth[i];
+      const float R = (q.x1 - q.x0 + q.z1 - q.z0) * .5f, x = (q.x0 + q.x1) * .5f, z = (q.z0 + q.z1) * .5f;
+      if (x + R >= x0 && x - R <= x1 && z + R >= z0 && z - R <= z1) dug.push_back((int)i);
+    }
   }
   void build(int a) {
     frame(a);

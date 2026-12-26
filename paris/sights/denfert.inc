@@ -13,7 +13,6 @@ static void vault(int i, vec2 &lo, vec2 &hi) {  // the ground it takes in the wo
 }
 static void dig() {  // tells the ground where it is hollow, and where it is open
   const Site &s = sites()[Site::DENFERT];
-  gMetro.mask.assign((size_t)MetroMap::MX * MetroMap::MZ, 0);
   auto stamp = [&](float x0, float x1, float z0, float z1, int bit) {
     for (float z = z0; z <= z1; z += 3)
       for (float x = x0; x <= x1; x += 3) {
@@ -21,13 +20,22 @@ static void dig() {  // tells the ground where it is hollow, and where it is ope
         if (const int c = MetroMap::cell(w.x, w.y); c >= 0) gMetro.mask[c] |= bit;
       }
   };
-  stamp(-56, 62, 48, 166, 1);
+  stamp(-56, 62, 48, 166, 4);
   for (int e = 0; e < 2; e++) {
     const vec2 c = stairs(e), w = s.world(c);
     const float h = SHAFT + .05f;
     gMetro.mouth.push_back({w.x - h, w.x + h, w.y - h, w.y + h, s.r.x, s.r.y});
-    stamp(c.x - 3, c.x + 3, c.y - 3, c.y + 3, 3);
+    stamp(c.x - 3, c.x + 3, c.y - 3, c.y + 3, 2 | 4);
   }
+  gMetro.sortMouths();
+  // Where the galleries and rooms are, for whoever has to know them from the metro: the way through, the blind gallery, and what is wider.
+  const float base = paris().land(s.at.x, s.at.y) + CURB;
+  auto piece = [&](vec2 a, vec2 b, float r, float y1) { gMetro.vault.push_back({s.world(a), s.world(b), r, base + DEEP - 1.5f, base + y1}); };
+  static const vec2 way[] = {{26, 53}, {26, 74}, {40, 86}, {40, 120}, {30, 130}, {30, 143}, {14, 143}, {9, 150}, {9, 158}, {-6, 158}, {-6, 128}, {-20, 120}, {-37, 120}, {-37, 106}, {-46, 98}, {-46, 78}, {-39, 72}, {-39, 53}};
+  for (int i = 0; i + 1 < (int)(sizeof way / sizeof *way); i++) piece(way[i], way[i + 1], 2.5f, DEEP + 4);
+  piece({40, 105}, {56, 105}, 2.5f, DEEP + 4), piece({56, 105}, {56, 118}, 2.5f, DEEP + 4);
+  for (vec3 q : {vec3{30, 142.3f, 6.5f}, vec3{9, 158, 5}, vec3{-6, 145, 6}, vec3{-37, 120, 8}, vec3{-46, 89, 5.7f}, vec3{-39, 65, 5.7f}}) piece({q.x, q.y}, {q.x, q.y}, q.z, DEEP + 4.5f);
+  for (int e = 0; e < 2; e++) piece(stairs(e), stairs(e), 4.2f, DEEP + 4), piece(stairs(e), stairs(e), SHAFT + 1, TOP + 1);
 }
 // A flat ring at height y between a circle of radius r (twelve corners) and the outline out(angle), seen from above or from below.
 template <class F> void ringTo(vec2 c, float r, float y, bool up, F &&out) {
