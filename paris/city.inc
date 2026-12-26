@@ -634,7 +634,7 @@ struct City {
           bool ok = j < k;
           if (ok) {
             const vec2 h = p + u * (L * (j + .5f) / k), o = h - in * 1.2f, far = h - in * 2.4f;
-            ok = graves ? P.zone(o.x, o.y) >= Paris::ROAD && P.zone(h.x + in.x, h.y + in.y) >= 0 : P.zone(o.x, o.y) >= 0 && P.zone(h.x + in.x, h.y + in.y) >= 0 && soilAt(far.x, far.y) < COVER;
+            ok = graves ? P.zone(o.x, o.y) >= Paris::ROAD && P.zone(h.x + in.x, h.y + in.y) >= 0 && siteAt(h, false) < 0 : P.zone(o.x, o.y) >= 0 && P.zone(h.x + in.x, h.y + in.y) >= 0 && soilAt(far.x, far.y) < COVER;
             for (auto &g : gate) ok &= len(g.p - h) > g.r;
             if (graves && ok)
               for (auto &b : P.span)  // the footpaths of a bridge stay open too
@@ -733,6 +733,7 @@ struct City {
         if (const auto &q = P.street[b.street]; b.dry && Paris::inside(a.p, q.at((b.s0 + b.s1) * .5f))) above.push_back(&b);
       auto open = [&](vec2 p, float edge, float side) {  // inside by that much, away from other paths and from under the bridge
         if (p.x < a.lo.x || p.x > a.hi.x || p.y < a.lo.y || p.y > a.hi.y || !Paris::inside(a.p, p) || Paris::toEdge(a.p, p) < edge || P.zone(p.x, p.y) < 0) return false;
+        if (siteAt(p, false) >= 0 || siteAt(p, true) >= 0) return false;  // a landmark stands there
         for (auto *b : above) {
           const auto &q = P.street[b->street];
           if (Paris::toLine(q.p, p) < q.hw + q.sw + side) return false;

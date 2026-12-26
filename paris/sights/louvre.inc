@@ -616,6 +616,123 @@ void louvre_court() {  // the pyramid with its three small ones
   solid({-w - .3f, -1, s_ - 1}, {w + .3f, H + .3f, zf});
   lamp({0, 7, 0}, vec3{1, .78f, .48f} * 30, 48);
 }
+// The garden round the arch: yew hedges that fan out from it over the lawns, bronze figures between them, beds of flowers, clipped trees in white tubs.
+// The rows of limes along the wings are planted by Plants (paris/plant.inc).
+void louvre_garden() {
+  const vec2 c{-2.5f, 232};
+  const float turn = .105f;  // the arch and its axis
+  const vec2 ax{-sinf(turn), cosf(turn)}, rt{cosf(turn), sinf(turn)};
+  const Paris &P = paris();
+  std::vector<const Paris::Area *> green;
+  for (auto &q : P.cover)
+    if (q.kind == Paris::LAWN && len((q.lo + q.hi) * .5f - s.at) < 460) green.push_back(&q);
+  auto lawn = [&](vec2 l) {
+    if (l.x < -113 - (l.y - 205) * .04f || l.x > 88 - (l.y - 222) * .04f) return false;  // there the limes stand
+    const vec2 w = s.world(l);
+    for (auto *q : green)
+      if (w.x > q->lo.x && w.x < q->hi.x && w.y > q->lo.y && w.y < q->hi.y && Paris::inside(q->p, w)) return true;
+    return false;
+  };
+  auto ray = [&](float side, float deg) { return ax * cosf(deg * PI / 180) + rt * (side * sinf(deg * PI / 180)); };
+  const Finish yew = S(0x33482a, M_LEAF, .9f, 0, 1);
+  auto hedge = [&](vec2 a, vec2 b) {
+    const float L = len(b - a), W = .72f, H = 1.4f;
+    const vec2 u = (b - a) * (1 / L), n{-u.y * W, u.x * W};
+    const int m_ = std::max(1, (int)(L / (nr ? 6 : 16)));
+    m.st = yew;
+    auto at_ = [&](vec2 q, float y) { return vec3{q.x, ground(q.x, q.y) + y, q.y}; };
+    for (int i = 0; i < m_; i++) {
+      const vec2 p = a + u * (L * i / m_), q = a + u * (L * (i + 1) / m_);
+      m.quad(at_(p + n, -.3f), at_(q + n, -.3f), at_(q + n, H), at_(p + n, H)), m.quad(at_(q - n, -.3f), at_(p - n, -.3f), at_(p - n, H), at_(q - n, H));
+      m.quad(at_(p + n, H), at_(q + n, H), at_(q - n, H), at_(p - n, H));
+    }
+    m.quad(at_(a - n, -.3f), at_(a + n, -.3f), at_(a + n, H), at_(a - n, H)), m.quad(at_(b + n, -.3f), at_(b - n, -.3f), at_(b - n, H), at_(b + n, H));
+    const vec2 o = (a + b) * .5f;
+    const float g = ground(o.x, o.y);
+    solidTurned({o.x, 0, o.y}, L * .5f, W, atan2f(u.y, u.x), g - 1, g + H - .05f, SF_WOOD);
+  };
+  static const float FAN[7] = {9, 18, 28, 39, 51, 64, 78};
+  static const unsigned BLOOM[5] = {0xb5333a, 0xe3b52c, 0xe6e0d2, 0x9b3f78, 0xd9713a};
+  Rng r(31);
+  int statue = 0;
+  for (float side : {-1.f, 1.f}) {
+    for (int i = 0; i < 7; i++) {
+      const vec2 d = ray(side, FAN[i]), n{-d.y * 1.7f, d.x * 1.7f};
+      float from = -1;
+      for (float q = 26; q < 178; q += 1) {
+        const vec2 p = c + d * q;
+        const bool on = lawn(p) && lawn(p + n) && lawn(p - n);
+        if (on && from < 0) from = q;
+        if (!on && from >= 0) {
+          if (q - from > 10) hedge(c + d * (from + 1.5f), c + d * (q - 2.5f));
+          from = -1;
+        }
+      }
+    }
+    for (int i = 0; i < 6; i++) {
+      const vec2 d = ray(side, (FAN[i] + FAN[i + 1]) * .5f), n{-d.y, d.x};
+      float in = 0;  // where the lawn begins
+      for (float q = 26; q < 120 && !in; q += 1)
+        if (lawn(c + d * q + n * 3.f) && lawn(c + d * q - n * 3.f) && lawn(c + d * (q + 5))) in = q;
+      if (!in) continue;
+      {  // a bed of flowers, one colour with a rim of green
+        const vec2 b = c + d * (in + 3.2f);
+        const float g = ground(b.x, b.y), wide = std::min(4.2f, (in + 3) * .12f + 1);
+        const unsigned col = BLOOM[(i * 2 + (side > 0)) % 5];
+        if (!nr) {  // from afar a strip of their colour
+          const vec2 A = b - n * wide - d * 1.4f, B = b + n * wide - d * 1.4f, C = b + n * wide + d * 1.4f, D = b - n * wide + d * 1.4f;
+          auto up = [&](vec2 q) { return vec3{q.x, ground(q.x, q.y) + .42f, q.y}; };
+          m.st = S(col, M_CLOTH, .95f), m.quad(up(A), up(B), up(C), up(D)), m.quad(up(D), up(C), up(B), up(A));
+        }
+        for (float z = -1.4f; z < 1.5f && nr; z += .7f)
+          for (float x = -wide; x <= wide; x += .8f) {
+            const bool rim = fabsf(z) > 1.3f || fabsf(x) > wide - .7f;
+            const vec2 q = b + n * (x + r.r(-.12f, .12f)) + d * (z + r.r(-.1f, .1f));
+            const float h = rim ? .2f : r.r(.24f, .36f), k_ = .46f;
+            m.crown({q.x, g + h * .8f, q.y}, {k_, h, k_}, rgb(rim ? 0x4d6a2e : col), r.r(0, 3));
+          }
+      }
+      for (float q : {in + 22, in + 62}) {  // figures of women in dark bronze, on low stones in the grass
+        const vec2 b = c + d * (q + (i & 1) * 8.f);
+        if (!lawn(b) || !lawn(b + n * 1.6f) || !lawn(b - n * 1.6f) || !lawn(b + d * 2.f)) continue;
+        const float g = ground(b.x, b.y), a = atan2f(-d.x, -d.y);
+        static const Pose POSE[4] = {STAND, SEATED, RAISE, STAND};
+        const Pose p = POSE[statue++ % 4];
+        Turned t(*this, {b.x, g, b.y}, -a);
+        m.st = stone(0xc9c0ae, .6f, .01f), box({-.62f, -.4f, -.55f}, {.62f, .55f, .55f}, 4);
+        m.st = S(0x3c3a30, M_METAL, .42f, 0, .55f);
+        if (nr) figure({0, .55f, 0}, 1.95f, 0, p);
+        else box({-.24f, .55f, -.2f}, {.24f, 2.4f, .2f}, 4);
+        solidTurned({b.x, 0, b.y}, .62f, .55f, -a, g - 1, g + (p == SEATED ? 1.8f : 2.4f));
+      }
+    }
+    // white tubs with clipped trees, two rows along the way through the arch
+    for (float z : {-24.f, -13.f, 13.f, 24.f, 35.f}) {
+      const vec2 b = c + ax * z + rt * (side * (z < 0 ? 13.5f : 12.f));
+      const float g = ground(b.x, b.y);
+      Turned t(*this, {b.x, g, b.y}, turn);
+      m.st = S(0xe4e2d8, M_PLAIN, .6f), box({-.55f, .08f, -.55f}, {.55f, 1.0f, .55f}, 4);
+      if (nr) {
+        for (float x : {-.55f, .55f})
+          for (float y : {-.55f, .55f}) box({x - .06f, -.1f, y - .06f}, {x + .06f, 1.1f, y + .06f}, 0), m.ball({x, 1.16f, y}, {.07f, .08f, .07f}, 6, 4);
+        m.st = S(0x5b4a38, M_PLAIN, .9f), m.cyl({0, .95f, 0}, {0, 1.9f, 0}, .07f, .06f, 6, false);
+      }
+      m.st = yew, m.ball({0, 2.45f, 0}, {.85f, .82f, .85f}, nr ? 12 : 5, nr ? 8 : 3);
+      solidTurned({b.x, 0, b.y}, .6f, .6f, turn, g - 1, g + 3);
+    }
+    if (nr) {  // lamps and benches beside the way
+      const float yaw = atan2f(s.r.y, s.r.x) + turn;
+      for (int i = 0; i < 5; i++) {
+        const float z = i == 0 ? -19.f : 18.5f + i * 26;
+        const vec2 w = s.world(c + ax * z + rt * (side * 11.f));
+        k.prop(PR_OLDLAMP, {w.x, P.land(w.x, w.y) + CURB, w.y}, yaw);
+        if (i < 1) continue;
+        const vec2 q = s.world(c + ax * (z + 13) + rt * (side * 10.4f));
+        k.prop(PR_BENCH, {q.x, P.land(q.x, q.y) + CURB, q.y}, yaw + (side > 0 ? PI / 2 : -PI / 2));
+      }
+    }
+  }
+}
 // The small arch before the Tuileries: three ways through and one across, eight columns of pink marble, a chariot with four horses.
 void louvre_carrousel() {
   const vec2 c{-2.5f, 232};
@@ -708,7 +825,7 @@ void louvre() {
   const float tN = PI / 2, tS = -PI / 2;                                                     // and those which look north and south
   auto slab = [&](std::vector<vec2> p, float y0, float y1) { solidPrism(p, y0, y1); };
   if (part == 0) return louvre_court();
-  if (part == 13) return louvre_carrousel();
+  if (part == 13) return louvre_garden(), louvre_carrousel();
 
   // ---- the Cour Carree, 172 m square outside, 120 inside ----
   if (part == 1) {

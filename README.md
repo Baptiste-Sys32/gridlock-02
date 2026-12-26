@@ -11,7 +11,7 @@ This is the game from Bijan Bowen’s Claude Opus 5.6 test. The entire game live
 
 ## Paris-02 (the `paris` branch)
 
-This branch holds **Paris-02**, which replaces New York with Paris at true scale: about 10 by 9 km of real streets, hills, squares and bridges. It is built in stages. So far there are the ground, the streets with their houses, shops and trees, the parks, the boats on the Seine, traffic, people, the city map and the first landmarks: from the Eiffel Tower, Notre-Dame and the Louvre to the big stations, with a funicular to ride at Montmartre and catacombs to walk through under Denfert-Rochereau. There are no metro, trams, jobs or races yet. The New York game is on the `main` branch.
+This branch holds **Paris-02**, which replaces New York with Paris at true scale: about 10 by 9 km of real streets, hills, squares and bridges. It is built in stages. So far there are the ground, the streets with their houses, shops and trees, the parks, the boats on the Seine, traffic, people, the city map and 39 landmarks: from the Eiffel Tower, Notre-Dame and the Louvre to the Luxembourg garden, the Place des Vosges and all the big stations, with a funicular to ride at Montmartre and catacombs to walk through under Denfert-Rochereau. There are no metro, trams, jobs or races yet. The New York game is on the `main` branch.
 
 Build it under its own name, so that both games can stay on one computer. It keeps its own saved game in a folder called `PARIS-02`:
 

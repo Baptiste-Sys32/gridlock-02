@@ -8,7 +8,7 @@
 struct Site {
   enum Id { EIFFEL, ARC, NOTRE_DAME, LOUVRE, CONCORDE, SACRE_COEUR, OPERA, INVALIDES, PANTHEON, POMPIDOU, GRAND_PALAIS, MONTPARNASSE, BASTILLE, REPUBLIQUE, GARE_NORD, GARE_EST, GARE_LYON, TROCADERO,
     FUNICULAR, LUXEMBOURG, TUILERIES, LACHAISE, DENFERT, HOTEL_DE_VILLE, MADELEINE, JUSTICE, ORSAY, LIBRARY, SAINT_JACQUES, VENDOME, WINDMILL, SAINT_SULPICE, ASSEMBLY, SAINT_EUSTACHE,
-    PALAIS_ROYAL, INSTITUT, AUSTERLITZ, SAINT_LAZARE, BERCY, DEFENSE, VOSGES, SITES };
+    PALAIS_ROYAL, INSTITUT, AUSTERLITZ, SAINT_LAZARE, BERCY, DEFENSE, VOSGES, GARE_MONTPARNASSE, SITES };
   // The frame of a landmark: x to the right of somebody who stands before its front and looks at it, y up from the pavement, z out of the front
   // towards him. bearing: the compass direction in which the front looks.
   struct Part {
@@ -57,4 +57,20 @@ static int siteAt(vec2 p, bool bare) {
       if (Site::in(o, l)) return i;
   }
   return -1;
+}
+// Before the great doors and gates no car parks, and no cabinet, bin or post stands in the way or in the picture.
+static bool keepClear(vec2 p) {
+  struct Gate {
+    int site;
+    vec2 at;
+    float r;
+  };
+  static const Gate GATE[] = {{Site::PALAIS_ROYAL, {26.5f, 93}, 12}, {Site::PALAIS_ROYAL, {-62, -95}, 6}, {Site::INSTITUT, {0, 38}, 14}, {Site::JUSTICE, {-12, 62}, 13},
+                              {Site::LUXEMBOURG, {0, -100}, 10},     {Site::LACHAISE, {-157, 353}, 14},   {Site::WINDMILL, {0, 6}, 13},     {Site::ASSEMBLY, {0, 38}, 12},
+                              {Site::TUILERIES, {0, 352}, 14}};
+  for (auto &g : GATE) {
+    const Site &s = sites()[g.site];
+    if (s.name && len(s.world(g.at) - p) < g.r) return true;
+  }
+  return false;
 }

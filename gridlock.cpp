@@ -82750,7 +82750,7 @@ static const std::vector<std::vector<ParisBay>> &parisBays() {
           if (s > b - 2.4f) break;
           vec2 d;
           const vec2 c = q.at(s, &d), p = c + vec2{-d.y, d.x} * (g * (q.hw - 1.08f));
-          if ((w && s > w->s0 - 4 && s < w->s1 + 4) || P.zone(p.x, p.y) != Paris::ROAD || P.byMouth(p, ParisBay::L * .5f + 2.6f)) continue;  // the way into a street for walkers stays open
+          if ((w && s > w->s0 - 4 && s < w->s1 + 4) || P.zone(p.x, p.y) != Paris::ROAD || P.byMouth(p, ParisBay::L * .5f + 2.6f) || keepClear(p)) continue;  // the way into a street for walkers stays open
           bool room = true;
           for (int k = 0; k < 4; k++) {
             const vec2 e = p + d * (k & 1 ? 2.3f : -2.3f) + vec2{-d.y, d.x} * (k & 2 ? .85f : -.85f);

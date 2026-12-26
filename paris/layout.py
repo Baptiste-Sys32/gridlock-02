@@ -207,6 +207,15 @@ def build(raw, log=print):
     for b in BRIDGES: add_bridge(E, at, *b)
     add_voie(E, at)
     for k, r in enumerate(LOST): add_road(E, at, *r, k)
+    # Two streets come to the Place des Vosges through a passage under its pavilions, where nobody drives: they end before it.
+    for name, back in (("RUE DE BEARN", 8.5), ("RUE DE BIRAGUE", 5.5)):
+        for e in [e for e in E if e.name == name and min(math.dist(q, (2095, -350)) for q in (e.pts[0], e.pts[-1])) < 100]:
+            if sum(map(math.dist, e.pts, e.pts[1:])) < 20: E.remove(e); continue
+            k = 0 if math.dist(e.pts[0], (2095, -350)) < math.dist(e.pts[-1], (2095, -350)) else -1
+            a, b = e.pts[k], e.pts[1 if k == 0 else -2]
+            assert math.dist(a, b) > back + 5, name
+            e.pts[k] = tuple(p + (q - p) * back / math.dist(a, b) for p, q in zip(a, b))
+            at[e.a if k == 0 else e.b] = e.pts[k]
     E, J = S.usable(E, at, log)
     for e in E:
         S.widths(e)

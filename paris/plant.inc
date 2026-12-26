@@ -245,6 +245,30 @@ Plants::Plants() {
     return true;
   };
   for (auto &q : v) put(q);
+  // Rows the survey does not know: from a to b in the frame of a landmark, how many, kind, height.
+  struct Row {
+    int site;
+    vec2 a, b;
+    int n, kind;
+    float tall;
+  };
+  static const Row ROW[] = {
+      {Site::LOUVRE, {-127, 206}, {-133, 354}, 17, 2, 9.5f}, {Site::LOUVRE, {-118, 210}, {-124, 358}, 17, 2, 9.5f},  // the Carrousel garden: limes along both wings
+      {Site::LOUVRE, {102, 224}, {97, 366}, 16, 2, 9.5f},    {Site::LOUVRE, {93, 228}, {88, 362}, 15, 2, 9.5f},
+      {Site::LOUVRE, {-108, 209}, {-30, 213}, 9, 2, 8.5f},   {Site::LOUVRE, {28, 214}, {92, 219}, 8, 2, 8.5f},  // and towards the road
+      {Site::GARE_MONTPARNASSE, {-110, -78}, {-110, -255}, 19, 0, 10.5f}, {Site::GARE_MONTPARNASSE, {112, -118}, {112, -248}, 14, 0, 10.5f},
+      {Site::AUSTERLITZ, {-86, -8}, {-86, -118}, 12, 0, 10}, {Site::AUSTERLITZ, {54, -14}, {54, -118}, 11, 0, 10},
+  };
+  for (auto &w : ROW)
+    for (int i = 0; i < w.n; i++) {
+      Rng z(w.n * 131 + i * 17 + (int)w.a.x);
+      vec2 p = sites()[w.site].world(w.a + (w.b - w.a) * ((float)i / (w.n - 1)));
+      if (P.zone(p.x, p.y) < 0 || siteAt(p, true) >= 0) continue;  // not settle(): the plan has the whole palace with its courts down as one house
+      const float y = P.land(p.x, p.y) + CURB;
+      const float h = w.tall * z.r(.93f, 1.07f);
+      const int g = C.soilAt(p.x, p.y);
+      put({{p.x, y, p.y}, h * wideOf(w.kind), h, z.r(0, TAU), (uint8_t)w.kind, g == City::PAVED || g == City::ROADWAY});
+    }
   // Broad streets beyond the city limits, of which the survey knows nothing.
   for (int i = 0; i < (int)P.street.size(); i++) {
     const auto &q = P.street[i];

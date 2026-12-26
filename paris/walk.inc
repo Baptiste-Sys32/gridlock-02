@@ -142,10 +142,41 @@ inline void WalkNet::build() {
       }
     }
   }
+  // The great gardens, of which the plan shows no paths: their main walks, in the frame of the landmark. Each was walked from end to end.
+  struct Alley {
+    int site;
+    std::vector<vec2> p;
+  };
+  static const Alley ALLEY[] = {
+      {Site::TUILERIES, {{0, 352}, {0, 300}, {0, 256}, {-46, 240}, {-46, 182}, {0, 162}, {0, 60}, {0, -125}, {0, -165}, {-27, -184}, {-28, -236}, {0, -256}, {0, -335}}},
+      {Site::TUILERIES, {{9, 300}, {46, 240}, {46, 182}, {9, 162}, {9, -160}, {34, -184}, {34, -238}, {9, -256}}},
+      {Site::TUILERIES, {{-15, 150}, {-15, -125}}},
+      {Site::TUILERIES, {{-108, -125}, {-15, -125}, {0, -125}, {108, -125}}},
+      {Site::TUILERIES, {{-108, -125}, {-108, 60}, {0, 60}, {75, 60}}},
+      {Site::TUILERIES, {{75, 60}, {100, 60}, {100, -125}}},
+      {Site::LUXEMBOURG, {{31, 72}, {31, 166}, {31, 290}, {0, 303}, {-17, 330}, {-17, 440}}},
+      {Site::LUXEMBOURG, {{-31, 72}, {-31, 166}, {-31, 290}, {0, 303}, {17, 330}, {17, 440}}},
+      {Site::LUXEMBOURG, {{-31, 72}, {0, 70}, {31, 72}, {84, 74}, {88, 40}, {84, -40}, {84, -72}}},
+      {Site::LUXEMBOURG, {{31, 166}, {93, 166}, {130, 170}, {150, 160}, {205, 105}, {222, 98}}},
+      {Site::LUXEMBOURG, {{31, 290}, {110, 230}, {130, 170}}},
+      {Site::LUXEMBOURG, {{88, 40}, {84, 62}, {160, 66}}},
+      {Site::LUXEMBOURG, {{-31, 290}, {-110, 300}, {-190, 300}, {-250, 300}, {-330, 300}}},
+      {Site::LUXEMBOURG, {{-31, 166}, {-93, 166}, {-190, 166}}},
+      {Site::LUXEMBOURG, {{-260, 90}, {-190, 60}, {-190, 166}, {-190, 300}, {-190, 420}}},
+      {Site::LOUVRE, {{-2.5f, 200}, {-3, 232}, {-10, 300}, {-18, 372}}},
+      {Site::LOUVRE, {{3.6f, 215}, {3.6f, 232}, {-3, 290}, {-12, 372}}},
+  };
+  std::vector<Paris::Walk> walks = P.walk;
+  for (auto &q : ALLEY) {
+    Paris::Walk w{};
+    w.park = true;
+    for (vec2 l : q.p) w.p.push_back(sites()[q.site].world(l));
+    walks.push_back(w);
+  }
   // paths and streets without cars; where two begin at one point they share it
   std::map<std::pair<int, int>, int> spot;
   std::vector<std::pair<int, vec2>> ends;
-  for (auto &w : P.walk) {
+  for (auto &w : walks) {
     int last = -1;
     vec2 was{};
     for (size_t i = 0; i < w.p.size(); i++) {

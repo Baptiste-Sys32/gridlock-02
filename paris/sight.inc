@@ -436,6 +436,27 @@ struct SightKit {
 #include "sights/trocadero.inc"
 #include "sights/funicular.inc"
 #include "sights/denfert.inc"
+#include "sights/garemontparnasse.inc"
+#include "sights/vosges.inc"
+#include "sights/bercy.inc"
+#include "sights/saintlazare.inc"
+#include "sights/austerlitz.inc"
+#include "sights/institut.inc"
+#include "sights/palaisroyal.inc"
+#include "sights/sainteustache.inc"
+#include "sights/assembly.inc"
+#include "sights/saintsulpice.inc"
+#include "sights/windmill.inc"
+#include "sights/vendome.inc"
+#include "sights/saintjacques.inc"
+#include "sights/library.inc"
+#include "sights/orsay.inc"
+#include "sights/justice.inc"
+#include "sights/madeleine.inc"
+#include "sights/hoteldeville.inc"
+#include "sights/lachaise.inc"
+#include "sights/tuileries.inc"
+#include "sights/luxembourg.inc"
 };
 static void landmark(Kit &k, int id, int part, bool nr) {
   SightKit q(k, id, part, nr);
@@ -460,6 +481,27 @@ static void landmark(Kit &k, int id, int part, bool nr) {
     case Site::TROCADERO: q.trocadero(); break;
     case Site::FUNICULAR: q.funicular(); break;
     case Site::DENFERT: q.denfert(); break;
+    case Site::GARE_MONTPARNASSE: q.garemontparnasse(); break;
+    case Site::VOSGES: q.vosges(); break;
+    case Site::BERCY: q.bercy(); break;
+    case Site::SAINT_LAZARE: q.saintlazare(); break;
+    case Site::AUSTERLITZ: q.austerlitz(); break;
+    case Site::INSTITUT: q.institut(); break;
+    case Site::PALAIS_ROYAL: q.palaisroyal(); break;
+    case Site::SAINT_EUSTACHE: q.sainteustache(); break;
+    case Site::ASSEMBLY: q.assembly(); break;
+    case Site::SAINT_SULPICE: q.saintsulpice(); break;
+    case Site::WINDMILL: q.windmill(); break;
+    case Site::VENDOME: q.vendome(); break;
+    case Site::SAINT_JACQUES: q.saintjacques(); break;
+    case Site::LIBRARY: q.library(); break;
+    case Site::ORSAY: q.orsay(); break;
+    case Site::JUSTICE: q.justice(); break;
+    case Site::MADELEINE: q.madeleine(); break;
+    case Site::HOTEL_DE_VILLE: q.hoteldeville(); break;
+    case Site::LACHAISE: q.lachaise(); break;
+    case Site::TUILERIES: q.tuileries(); break;
+    case Site::LUXEMBOURG: q.luxembourg(); break;
     default: break;
   }
 }

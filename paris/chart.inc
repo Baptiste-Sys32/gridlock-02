@@ -183,7 +183,11 @@ inline void Chart::names() {
     std::string s = q.name;
     for (char &c : s) c = (char)toupper(c);
     bool same = false;
-    for (auto &o : quarters()) same |= s == o.name && len(o.p - q.at) < 500;
+    for (auto &o : quarters()) {
+      std::string a = s, b = o.name;  // PERE-LACHAISE is PERE LACHAISE
+      for (auto *t : {&a, &b}) std::replace(t->begin(), t->end(), '-', ' ');
+      same |= a == b && len(o.p - q.at) < 500;
+    }
     if (!same && own.size() < own.capacity()) own.push_back(s), marks.push_back({own.back().c_str(), q.at, 2});
   }
   // Where the names of the streets go: the middle of every long straight part, not twice within 450 m.

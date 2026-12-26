@@ -44,10 +44,10 @@ void pantheon_man(vec3 p, float h, float turn, int kind = 0) {
   m.X = keep;
 }
 // Letters cut into stone, h high, the middle of the line at (x, y) on a wall that looks along +z. Only those that the building needs.
-void pantheon_words(const char *t, float x, float y, float z, float h, float pitch) {
-  static const char *const G[26] = {"awe gi", 0, "txvpfbdj", "auxtjda", "eauy kn", 0, "txvpfbdjom", "au ey ko", "wc", 0, 0, "uae", "aumye", "auey", "bdjtxvpfb", "auxtnk", 0, "auxtnk me", "txvplnjdbf", "uy wc", "upfbdjty", 0, 0, "ue ay", 0, 0};  // lines over a grid of five by five points
+void pantheon_words(const char *t, float x, float y, float z, float h, float pitch, float bold = 1) {
+  static const char *const G[26] = {"awe gi", 0, "txvpfbdj", "auxtjda", "eauy kn", 0, "txvpfbdjom", "au ey ko", "wc", 0, 0, "uae", "aumye", "auey", "bdjtxvpfb", "auxtnk", 0, "auxtnk me", "txvplnjdbf", "uy wc", "upfbdjty", 0, "ubmdy", "ue ay", 0, 0};  // lines over a grid of five by five points
   const int n = (int)strlen(t);
-  const float s_ = h / 4, w = h * .062f;
+  const float s_ = h / 4, w = h * .062f * bold;
   for (int i = 0; i < n; i++) {
     const char *g_ = t[i] >= 'A' && t[i] <= 'Z' ? G[t[i] - 'A'] : nullptr;
     if (!g_) continue;
