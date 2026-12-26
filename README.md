@@ -110,7 +110,7 @@ Streets, water, parks and names come from [OpenStreetMap](https://www.openstreet
 
 Where the street trees, benches, bins, kiosks and other street furniture stand comes from the [open data of the City of Paris](https://opendata.paris.fr), © Ville de Paris. The trees of the state gardens and the drinking fountains come from OpenStreetMap. The packed table, [`paris/things.inc`](paris/things.inc), is under the same licence.
 
-The routes, stations and entrances of the metro come from OpenStreetMap too, © OpenStreetMap contributors. The network calculated from them, [`paris/metro.inc`](paris/metro.inc), is under the same licence.
+The routes, stations and entrances of the metro come from OpenStreetMap too, © OpenStreetMap contributors. The two tables calculated from them, [`paris/metro.inc`](paris/metro.inc) and [`paris/rooms.inc`](paris/rooms.inc), are under the same licence.
 
 The scripts that made these tables are in [`paris/`](paris/).
 
