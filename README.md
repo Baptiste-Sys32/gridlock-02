@@ -109,7 +109,9 @@ Streets, water, parks and names come from [OpenStreetMap](https://www.openstreet
 
 Where the street trees, benches, bins, kiosks and other street furniture stand comes from the [open data of the City of Paris](https://opendata.paris.fr), © Ville de Paris. The trees of the state gardens and the drinking fountains come from OpenStreetMap. The packed table, [`paris/things.inc`](paris/things.inc), is under the same licence.
 
-The scripts that made both tables are in [`paris/`](paris/).
+The routes, stations and entrances of the metro come from OpenStreetMap too, © OpenStreetMap contributors. The network calculated from them, [`paris/metro.inc`](paris/metro.inc), is under the same licence.
+
+The scripts that made these tables are in [`paris/`](paris/).
 
 ## The New York game
 
@@ -121,4 +123,4 @@ The New York version stays on the [`main`](https://github.com/Baptiste-Sys32/gri
 
 ## License
 
-The code is released into the public domain (The Unlicense). See the [LICENSE](LICENSE) file. The two data tables named under Map data are under the Open Database License.
+The code is released into the public domain (The Unlicense). See the [LICENSE](LICENSE) file. The data tables named under Map data are under the Open Database License.
