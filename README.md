@@ -1,156 +1,124 @@
-# GRIDLOCK '02
+# Paris-02
 
-New York City, fall 2002. Skate through Hell’s Kitchen, take a cab through Midtown, or cross the bridge into New Jersey. There are twelve jobs to play through and a whole city to explore between them.
+An open-world game set in Paris in the autumn of 2002: walk, skate, ride and drive through the real street plan at true scale, about 10 by 9 km. Fork of [GRIDLOCK '02](https://github.com/OminousIndustries/gridlock-02), a New York game in one C++17 file. This fork replaces New York with Paris. It is unfinished: [what is still missing](#not-there-yet).
 
-<p align="center">
-  <a href="hells-kitchen.jpg"><img src="hells-kitchen.jpg" width="49%" alt="Skating toward a block party in Hell’s Kitchen"></a>
-  <a href="midtown.jpg"><img src="midtown.jpg" width="49%" alt="Driving a yellow cab through Midtown at dusk"></a>
-</p>
+![The Eiffel Tower across the Seine, with a bridge, traffic and people on the quay](docs/eiffel-tower.jpg)
 
-This is the game from Bijan Bowen’s Claude Opus 5.6 test. The entire game lives in [`gridlock.cpp`](gridlock.cpp). It generates the streets, vehicles, people, sound effects and music at startup.
+| Boulevard Saint-Germain | Place des Vosges |
+| --- | --- |
+| ![A boulevard with shops, benches and plane trees](docs/boulevard.jpg) | ![Brick houses over arcades beside a garden](docs/place-des-vosges.jpg) |
+| **The Seine at dusk** | **A rainy night at the foot of Montmartre** |
+| ![Two sightseeing boats between the Louvre and the Orsay museum](docs/seine-dusk.jpg) | ![A red windmill with lights, reflected in a wet street](docs/windmill-rain.jpg) |
 
-## Paris-02 (the `paris` branch)
+The pictures come from the game, at the Ultra graphics level.
 
-This branch holds **Paris-02**, which replaces New York with Paris at true scale: about 10 by 9 km of real streets, hills, squares and bridges. It is built in stages. So far there are the ground, the streets with their houses, shops and trees, the parks, the boats on the Seine, traffic, people, the city map and 39 landmarks: from the Eiffel Tower, Notre-Dame and the Louvre to the Luxembourg garden, the Place des Vosges and all the big stations, with a funicular to ride at Montmartre and catacombs to walk through under Denfert-Rochereau. There are no metro, trams, jobs or races yet. The New York game is on the `main` branch.
+## What is in it now
 
-Build it under its own name, so that both games can stay on one computer. It keeps its own saved game in a folder called `PARIS-02`:
+- **Streets**: the real streets with their names, real hills, squares, roundabouts, bridges and traffic lights. The riverside road along the Seine is open to cars, as it was in 2002.
+- **Houses**: twelve styles, chosen by quarter and street, with shop fronts of 22 trades, cafe terraces and lit windows. Shop names are made up.
+- **39 landmarks**: among them the Eiffel Tower, the Louvre, Notre-Dame, the Arc de Triomphe, Sacre-Coeur, the Opera, the Luxembourg garden and the big stations.
+- **Montmartre funicular**: walk into a cabin while its doors are open and ride up or down.
+- **Catacombs**: the stairs are at Place Denfert-Rochereau, in the eastern of the two toll houses.
+- **The Seine**: sightseeing boats, barges, houseboats and a police launch. You can stand on a moving boat and go along with it.
+- **Street life**: people on the pavements and in the gardens, traffic, trees, benches and kiosks where the city has them.
+- **Things to drive**: cars, vans, motorcycles, scooters, BMX bikes and a skateboard. Parked cars can be taken too. Crashes bend the bodywork, the police give chase, and tricks and crashes can be replayed.
+- **Time and weather**: day turns into night, and hour, rain and fog can be set in the options.
+- **City map**: street names, landmarks, hospitals and police stations. You can zoom and set a pin.
+
+![The city map of the game with the Seine, parks and street names](docs/city-map.jpg)
+
+## Not there yet
+
+Paris is built in stages. These parts are planned or being built:
+
+- All 16 metro lines and the RER A, with their real routes, station names and today's trains. This is the current work.
+- Trams, a cable line, an airport and underground car parks.
+- Jobs and races. For now you can only roam.
+- More French cars, taxis and buses of 2002.
+
+Some leftovers of New York are still in the game, such as the print on the player's shirt.
+
+## Build and run on Linux
+
+Paris has been tested on Linux only. You need a graphics driver with OpenGL 4.1, Clang, and the development headers of X11, OpenGL and ALSA. On Debian or Ubuntu:
 
 ```sh
+sudo apt install git clang libx11-dev libgl-dev libasound2-dev libcairo2 libxrandr2
+```
+
+Then:
+
+```sh
+git clone -b paris https://github.com/Baptiste-Sys32/gridlock-02.git
+cd gridlock-02
 clang++ -std=c++17 -O2 gridlock.cpp -o paris-02 \
   -lX11 -lGL -lasound -lpthread -ldl -lm
 ./paris-02
 ```
 
-The rest of this page describes the New York game.
+Compiling takes a few minutes and needs the `paris/` folder beside `gridlock.cpp`. `libcairo2` draws the lettering and must be there when the game runs. `libxrandr2` is optional: with it the game follows the refresh rate of the monitor, without it the game assumes 60 Hz.
 
-**Map data**: streets, water, parks and names come from [OpenStreetMap](https://www.openstreetmap.org/copyright), © OpenStreetMap contributors. The packed table made from them, [`paris/data.inc`](paris/data.inc), is available under the [Open Database License](https://opendatacommons.org/licenses/odbl/1-0/). Where the trees, benches, bins, kiosks and other street furniture stand comes from the [open data of the City of Paris](https://opendata.paris.fr), packed in [`paris/things.inc`](paris/things.inc) under the same licence. The heights in it come from IGN, the French mapping agency (Licence Ouverte 2.0). The scripts that made the table are in [`paris/`](paris/).
+The macOS code is still in the file, but it is untested with Paris. The command for it is at the top of [`gridlock.cpp`](gridlock.cpp).
 
-## Run it on macOS
-
-You’ll need Apple’s Command Line Tools. If you don’t have them, run `xcode-select --install` in Terminal first.
-
-Choose **Code → Download ZIP**, unzip the folder, then open Terminal in the folder containing `gridlock.cpp` and run
-
-```sh
-clang++ -std=c++17 -O2 gridlock.cpp -o gridlock \
-  -framework Cocoa -framework OpenGL -framework CoreText \
-  -framework CoreGraphics -framework AudioToolbox
-./gridlock
-```
-
-The game uses macOS frameworks and needs no extra assets or libraries.
-
-## Run it on Linux
-
-You’ll need Clang along with the X11, OpenGL and ALSA development headers (`clang`, `libx11-dev`, `libgl-dev`, `libasound2-dev` on Debian/Ubuntu) and `libcairo2` installed at runtime (loaded via `dlopen`). With `libxrandr2` present, the game follows your monitor's refresh rate; without it, it assumes 60 Hz.
-
-```sh
-clang++ -std=c++17 -O2 gridlock.cpp -o gridlock \
-  -lX11 -lGL -lasound -lpthread -ldl -lm
-./gridlock
-```
-
-Press **F11** to toggle full screen.
-
-## First ride
-
-Press **G** to grab your skateboard, **W** to push and **Space** to ollie. Land a trick or wreck a car, then hit **Z** to watch the replay.
+## Controls
 
 | Key | Action |
 | --- | --- |
-| WASD or arrow keys | Move or steer |
+| W A S D or arrow keys | Move or steer |
 | Mouse | Look around |
 | F | Get in or out of a vehicle |
 | G | Get on or off the skateboard |
-| Space | Jump, ollie, hop or use the handbrake |
+| Space | Jump, ollie, hop or handbrake |
 | Shift | Sprint, manual or wheelie |
-| E | Talk, buy something or answer the phone |
+| J K L U I O N M | Tricks on the skateboard, BMX and motorcycle |
+| J, K | On foot: punch, kick |
+| X | On foot: crouch. At the wheel: hazard lights |
 | Q, E | At the wheel: blinkers left and right |
-| X | At the wheel: hazard lights |
-| M | Open the city map (T: transport map) |
+| E | On the skateboard: hold on to the bumper of a car |
+| H | Horn |
+| R | Put the car back on its wheels |
+| B | Radio or music |
+| C, V | Change the camera, look back |
 | Z | Replay the last trick, stunt or crash |
+| M | City map |
 | Tab | Show all controls |
-| Esc | Pause |
+| P or Esc | Pause |
+| F11 | Full screen |
 
-## The metro
-
-A metro modelled on Paris runs under the city: seven lines that bend, climb and dive between their stations. Walk down the stairs, wait for the doors to open and step in; there is no key to press. While the doors are shut nobody gets on or off. At the end of a line the train goes into the tunnel, turns round and comes back, and you can stay on board.
-
-| Line | Modelled on | Stops |
-| --- | --- | --- |
-| **1** | Driverless MP 05, platform doors | Javits Center, Times Square, Bryant Park, Grand Central, 2 Av-45 |
-| **6** | MP 73 on tyres, over the Hudson on a bridge | Rampart St, Union Hill, Bergenline, Boulevard East (all New Jersey), 10 Av-47 (at the skate block), 8 Av-47, Rockefeller, Lexington-47 |
-| **8** | MF 77: five white cars with bulging sides and a blue front | Pershing Road (in the open, beside the C1), Bergenline, Liberty Pl, Bridge Plaza, Pleasant Av (all New Jersey) |
-| **10** | MF 19, the newest trains | 59 Street, 3 Av-53, Lexington-47, Grand Central, 2 Av-34 |
-| **12** | MF 67, the old classic | Columbus Circle, 7 Av-53, 8 Av-47, Times Square, 5 Av-34 |
-| **14** | Driverless MP 05, platform doors | Airport, Rampart St, Valley Market, Temple Park, Hilltop, Pleasant Av (all New Jersey) |
-| **RER A** | Double-deck MI 09, under the river from one side of the map to the other | Airport, Bergenline (both New Jersey), Times Square, Grand Central, 2 Av-41 |
-
-Change lines on foot, underground, at Times Square (1, 12, RER A), Grand Central (1, 10, RER A), 8 Av-47 (6, 12), Lexington-47 (6, 10), Bergenline (6, 8, RER A), Pleasant Av (8, 14), Rampart St (6, 14) and Airport (14, RER A). Pershing Road on Line 8 is a short walk along the square from the cable line's station of the same name. Yellow signs and coloured lines on the floor show the way. The ticket halls have small shops, murals and, in some of them, somebody playing the keyboard.
-
-## Trams and the cable line
-
-| Line | Route | Stops |
-| --- | --- | --- |
-| **T3a** | 12th Avenue | 57 St, 50 St, 46 St, 42 St, 38 St, Javits-34 St |
-| **T9** | 34th Street, from river to river | 12 Av, 10 Av, 8 Av, Herald Square, 5 Av, Lexington Av, 2 Av, 1 Av |
-| **C1** | Cabins for ten on a rope over the Hudson | Javits-34 St, Pershing Road, Bergenline Av, Boulevard East |
-
-The cabins of the C1 never stop. In a station each one lets go of the rope, rolls on a rail and creeps along the platform under a row of driven tyres: step in while its doors are open. One comes about every half minute, and the whole way across takes about seven minutes. Between the stations the rope lies in the grooves of the wheels on the poles, and where it would pull upwards the wheels hold it down from above. The stop on Bergenline Avenue stands in a small park with a cafe, and next to it is a car park for those who ride on.
-
-The city map (**M**) marks the stations. Press **T** there for the transport map, which shows only the lines, stops and changes.
-
-## Union Hill
-
-West of Bergenline Avenue in New Jersey stand two hills with narrow, winding streets in the manner of Montmartre: tall houses wall to wall, lanes and long stairs. The south one has a square with a white domed church at the top. In the valley between them is a covered market. The north one has a vineyard, a wide square with a fountain on the summit, and a park with a lake: a footbridge hangs across the water to a rock with a small round temple on it. Metro line 14 climbs from one hill to the other.
-
-## Palisade Airport
-
-South-west of Union Hill, at the end of Airport Rd, lies an airport with one runway. Six jets of four invented airlines land, park, take passengers and leave again on a timetable that repeats every twelve minutes.
-
-The terminal has three floors, joined by escalators and two glass lifts:
-
-- **Level 0**: arrivals. Baggage claim with four belts, customs, car hire, currency exchange, post office, first aid and a meeting point.
-- **Level 1**: 14 rows of check-in desks, eight security lanes, a tax-free shop you walk through, a street of shops with moving walkways, and gates A1 to A6.
-- **Level 2**: a brasserie, a food court, a lounge, a play area with a ball pit, and telescopes over the runway.
-
-The boards show which flight is boarding. Press E at any cafe counter to buy food, or at first aid to be patched up.
-
-Walk through the jet bridge on level 1 while the doors are open and you are on the flight: it taxis, takes off, and after a short fade comes back in to land at the same gate. You cannot fly a jet yourself. On the apron stand baggage tugs, fuel trucks and boarding stairs that you can drive. Go onto the runway and the police come. There is also a control tower, hangars, cargo sheds, a fire station, and a taxi rank outside arrivals.
-
-Line 14 and the RER A both start under the forecourt; the RER A is the quick way to Times Square.
-
-## Cars
-
-Besides the game's own makes, a few real ones drive around, without badges: the DeLorean, Tesla Model 3, Model Y and Model X, Honda Civic, Toyota Prius, Aston Martin DB5, 1967 Ford Mustang Fastback, Lamborghini Countach, Citroën 2CV, BYD Seal and Dolphin, Rivian R1T and Rivian's electric delivery van, here for a parcel firm that does not exist. The Countach's doors swing up, and the 2CV is most at home in the narrow streets of Union Hill. Very rarely a DeLorean turns up with extra hardware on the back. Take it to 88 mph.
-
-Every parked car is a real one: at the kerb, in car parks, in front of houses, on the docks. Walk up and take it. Some are locked, then a window has to go.
-
-## Underground car parks
-
-Three car parks lie under Manhattan. Drive in and out by the ramps, or walk in through the glass lift pavilions on the street; the lifts stop at every level. All cars down there can be taken. On the map they are marked with a blue P.
-
-- **Bryant Park Garage**: four levels under the park, in from W 42 St, out to W 40 St. Electric cars charge on level 2.
-- **The Well**: a spiral of five turns round an open shaft, under the fountain on the hotel square, ramp on W 58 St. A small collection of rare cars stands at the very bottom.
-- **Convention Center Parking**: five levels, both ramps on 11 Av, with a corner for motorcycles.
-
-A bar over each ramp keeps out trucks and buses.
+Keys are taken by their place on the keyboard, so nothing has to be set on a French one: W A S D are Z Q S D there, Q is A, Z is W and M is the comma key. The game shows the letters that are printed on your keys.
 
 ## Graphics
 
-The Graphics page is in the title and pause menus. **Auto** chooses a level for the computer; Low, Medium, High and Ultra set everything at once, and changing a single row turns the level to Custom.
+The Graphics page is in the title and pause menus. **Auto** chooses a level for the computer. Low, Medium, High and Ultra set everything at once: picture size, shadows, edge smoothing, reflections and how far away houses are drawn in full. Changing a single row turns the level to Custom.
 
-| | Low | Medium | High | Ultra |
-| --- | --- | --- | --- | --- |
-| Picture width | up to 1280 | up to 1700 | full window | up to 1.35 times the window, scaled down |
-| Shadow maps | 1024 | 2048 | 4096 | 4096, softer edges |
-| Edge smoothing | 2x | 4x | 4x | 8x |
-| Reflections | wet streets only | puddles, rivers, streets at night | sharper puddles | everything at full size |
-| Buildings in full detail | 110 m | 150 m | 250 m | 400 m |
+With Auto, Low and Medium the picture gets smaller when the computer cannot keep up. High and Ultra give way much less, so they run slowly on a weak graphics chip. **Traffic** takes cars off the streets. **Benchmark** measures every level, and Auto then uses the result. It can only be started from the title menu.
 
-With Auto, Low and Medium the picture gets smaller when the computer cannot keep up. High and Ultra give way much less, so on a slow computer they run slowly.
+## Saved game
 
-- **Traffic** takes cars off the streets: 100, 75, 50 or 25 percent.
-- **Benchmark** (from the title page) flies through five places at every level, shows the frame rates and writes them to `benchmark.txt` beside the saved game. Auto then uses the result.
+`~/.local/share/PARIS-02/save.txt`, or `$XDG_DATA_HOME/PARIS-02/save.txt` if that variable is set to an absolute path. The graphics settings and the benchmark result are in the same folder. Saved games of the New York version are in another folder and are not touched.
 
-Progress is saved in `~/Library/Application Support/GRIDLOCK 02/save.txt` on macOS, or `$XDG_DATA_HOME/GRIDLOCK 02/save.txt` on Linux when `XDG_DATA_HOME` is an absolute path (otherwise `~/.local/share/GRIDLOCK 02/save.txt`).
+## How it is made
+
+The game is one C++ file, [`gridlock.cpp`](gridlock.cpp), plus the tables and parts for Paris in [`paris/`](paris/). The game has no picture, model or sound files: streets, houses, vehicles, people, sound effects and music are made by the program when it runs. The street plan is packed into a table of about 1 MB by the Python scripts in the same folder.
+
+The original game and this fork were both written with Claude.
+
+## Map data
+
+Streets, water, parks and names come from [OpenStreetMap](https://www.openstreetmap.org/copyright), © OpenStreetMap contributors. The heights come from IGN, the French mapping agency (RGE ALTI, Licence Ouverte 2.0). The packed table made from them, [`paris/data.inc`](paris/data.inc), is available under the [Open Database License](https://opendatacommons.org/licenses/odbl/1-0/).
+
+Where the street trees, benches, bins, kiosks and other street furniture stand comes from the [open data of the City of Paris](https://opendata.paris.fr), © Ville de Paris. The trees of the state gardens and the drinking fountains come from OpenStreetMap. The packed table, [`paris/things.inc`](paris/things.inc), is under the same licence.
+
+The scripts that made both tables are in [`paris/`](paris/).
+
+## The New York game
+
+The New York version stays on the [`main`](https://github.com/Baptiste-Sys32/gridlock-02/tree/main) branch, with its metro, trams, airport and jobs. It is not developed further here.
+
+## Credits
+
+[GRIDLOCK '02](https://github.com/OminousIndustries/gridlock-02) was made by Claude Opus 5.6 for a test by Bijan Bowen. Driving, skating, crashes, police and sound come from that game.
+
+## License
+
+The code is released into the public domain (The Unlicense). See the [LICENSE](LICENSE) file. The two data tables named under Map data are under the Open Database License.
